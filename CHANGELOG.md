@@ -4,6 +4,19 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2026-12-17
+
+### Changed
+
+- **Faster stream search.** With many CloudStream providers installed, at most
+  five query at the same time and the whole search stops after 40 seconds, so
+  slow addons no longer stall the list. Per-provider timeouts are tighter
+  (search 12s / detail 15s / links 30s) and results still stream in as they
+  arrive.
+- **Shorter source list.** Each provider group collapses to its best four links
+  behind a "Show N more" row, and identical magnets/direct URLs returned by
+  several providers are deduplicated.
+
 ## [1.1.0] - 2026-12-17
 
 ### Added
