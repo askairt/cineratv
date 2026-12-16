@@ -26,6 +26,7 @@ import io.github.askairt.cineratv.model.StreamSource
 import io.github.askairt.cineratv.model.StreamQueryState
 import io.github.askairt.cineratv.model.SubtitleTrack
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.ProducerScope
@@ -34,6 +35,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 
 class CineraRepository(
   private val protocolClient: StremioProtocolClient,
@@ -42,6 +46,16 @@ class CineraRepository(
   private val addonDao: AddonDao,
   private val recentStreamDao: RecentStreamDao
 ) {
+
+  /**
+   * How many CloudStream providers may query at once, and how long the whole
+   * addon+provider phase may take before remaining sources are cut off. A repo
+   * with many providers is the slow case; the window keeps it bounded.
+   */
+  private companion object {
+    const val PROVIDER_PARALLELISM = 5
+    const val PROVIDER_WINDOW_MS = 40_000L
+  }
 
   val libraryItems: Flow<List<MediaItem>> = libraryDao.observeLibrary().map { list ->
     list.map {
@@ -259,27 +273,37 @@ class CineraRepository(
 
     send(snapshot(finished = false))
 
-    coroutineScope {
-      addons.forEach { addon ->
-        launch(Dispatchers.IO) {
-      val addonResult = protocolClient.fetchStreams(
+    // Every CloudStream provider runs search -> detail -> link extraction, and a
+    // large extension repo installs dozens of them. Losing the cap means each is
+    // allowed to hold the network for tens of seconds at the same time, which is
+    // exactly the "streams take forever and half the sources stall" wall. So:
+    // - only a handful of providers query at once (semaphore),
+    // - the whole addon+provider phase is cut short at PROVIDER_WINDOW_MS and the
+    //   picker keeps whatever already arrived.
+    val providerGate = Semaphore(PROVIDER_PARALLELISM)
+    val jobs = mutableListOf<Job>()
+
+    addons.forEach { addon ->
+      jobs += launch(Dispatchers.IO) {
+        val addonResult = protocolClient.fetchStreams(
           baseUrl = addon.baseUrl,
           addonName = addon.name,
           type = type,
           mediaOrEpisodeId = mediaOrEpisodeId
         )
-          synchronized(lock) {
-            addonResult.onSuccess { sources.addAll(it) }
-              .onFailure { errors.add("${addon.name}: ${it.message ?: "Request failed"}") }
-            pending.remove(addon.name)
-            resolved.add(addon.name)
-          }
-          send(snapshot(finished = false))
+        synchronized(lock) {
+          addonResult.onSuccess { sources.addAll(it) }
+            .onFailure { errors.add("${addon.name}: ${it.message ?: "Request failed"}") }
+          pending.remove(addon.name)
+          resolved.add(addon.name)
         }
+        send(snapshot(finished = false))
       }
+    }
 
-      providers.forEach { api ->
-        launch(Dispatchers.IO) {
+    providers.forEach { api ->
+      jobs += launch(Dispatchers.IO) {
+        providerGate.withPermit {
           val providerResult = runCatching {
             CloudStreamResolver.resolveOne(
               api = api,
@@ -300,6 +324,12 @@ class CineraRepository(
         }
       }
     }
+
+    // Wait for every source to answer, but only up to the window. Anything still
+    // running when it closes is cancelled below; the user already has results and
+    // can re-search if they want the slow tail.
+    withTimeoutOrNull(PROVIDER_WINDOW_MS) { jobs.forEach { it.join() } }
+    jobs.filter { it.isActive }.forEach { it.cancel() }
 
     send(snapshot(finished = true))
   }

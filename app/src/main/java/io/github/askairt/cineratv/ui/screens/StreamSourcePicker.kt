@@ -76,6 +76,9 @@ import io.github.askairt.cineratv.ui.theme.TerracottaAccent
 private const val PANEL_SLIDE_MS = 220
 private const val PANEL_FADE_MS = 180
 
+/** Links shown per provider before the group collapses behind a "Show N more" row. */
+private const val MAX_VISIBLE_PER_GROUP = 4
+
 /**
  * How a source is labelled and coloured. The picker is not torrent-only: a
  * direct file, a magnet and an "open Netflix" pointer are three different
@@ -238,6 +241,31 @@ fun StreamSourceRow(
   }
 }
 
+/** Footer that unfolds the rest of a long provider group. */
+@Composable
+private fun MoreStreamsRow(count: Int, onClick: () -> Unit, tag: String) {
+  TvFocusableSurface(
+    onClick = onClick,
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag(tag),
+    shape = RoundedCornerShape(12.dp)
+  ) { isFocused ->
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(vertical = 10.dp),
+      horizontalArrangement = Arrangement.Center
+    ) {
+      Text(
+        text = "Show $count more",
+        style = MaterialTheme.typography.labelLarge,
+        color = if (isFocused) ProjectorAmber else ProjectorAmber.copy(alpha = 0.75f)
+      )
+    }
+  }
+}
+
 /**
  * The list itself: kind filters, source grouping, and progressive results.
  * Shared by the detail page picker and the in-player episode picker so both
@@ -268,6 +296,11 @@ fun StreamSourceList(
   // A filter can outlive the list it applied to (retry, source switch). Fall
   // back to "all" rather than showing an empty screen with no explanation.
   val activeFamily = selectedFamily?.takeIf { it in availableFamilies }
+
+  // Long provider groups are collapsed to their best few links; the row footer
+  // expands one. Keyed by group name so a group that grows mid-search stays in
+  // whichever state the user left it.
+  val expandedGroups = remember { mutableStateOf(setOf<String>()) }
 
   val visibleGroups = remember(groups, activeFamily) {
     if (activeFamily == null) groups else groups.filter { it.family == activeFamily }
@@ -339,12 +372,27 @@ fun StreamSourceList(
             )
           }
         }
-        items(group.streams, key = { "${tagPrefix}_${it.id}" }) { stream ->
+        val expanded = group.name in expandedGroups.value
+        val shownStreams = if (expanded || group.streams.size <= MAX_VISIBLE_PER_GROUP) {
+          group.streams
+        } else {
+          group.streams.take(MAX_VISIBLE_PER_GROUP)
+        }
+        items(shownStreams, key = { "${tagPrefix}_${it.id}" }) { stream ->
           StreamSourceRow(
             stream = stream,
             onClick = { onSelect(stream) },
             tag = "${tagPrefix}_item_${stream.id}"
           )
+        }
+        if (!expanded && group.streams.size > MAX_VISIBLE_PER_GROUP) {
+          item(key = "group_more_${group.name}") {
+            MoreStreamsRow(
+              count = group.streams.size - MAX_VISIBLE_PER_GROUP,
+              onClick = { expandedGroups.value = expandedGroups.value + group.name },
+              tag = "${tagPrefix}_more_${group.name}"
+            )
+          }
         }
       }
     }
@@ -591,7 +639,7 @@ fun StreamPickerPage(
           }
 
           else -> {
-            if (query.isSearching) {
+            if (query.isSearching && !query.finished) {
               SearchingSourcesRow(query)
               Spacer(Modifier.height(8.dp))
             }

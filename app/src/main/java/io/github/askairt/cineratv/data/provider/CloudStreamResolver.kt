@@ -27,9 +27,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 object CloudStreamResolver {
 
-  private const val SEARCH_TIMEOUT_MS = 20_000L
-  private const val LOAD_TIMEOUT_MS = 25_000L
-  private const val LINKS_TIMEOUT_MS = 45_000L
+  private const val SEARCH_TIMEOUT_MS = 12_000L
+  private const val LOAD_TIMEOUT_MS = 15_000L
+  private const val LINKS_TIMEOUT_MS = 30_000L
 
   /** How many search hits are opened before giving up on a provider. */
   private const val MAX_CANDIDATES_TO_OPEN = 3

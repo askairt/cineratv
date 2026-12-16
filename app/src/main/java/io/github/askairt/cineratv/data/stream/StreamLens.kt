@@ -60,8 +60,13 @@ object StreamLens {
       filtered.filter { !isTrimmable(it) || it.id in kept }
     }
 
-    return sorted(capped, order)
+    // Same magnet or direct URL served by several providers is one link. Sort
+    // first so the best-ranked copy survives the dedupe.
+    return sorted(capped, order).distinctBy { it.dedupeKey() }
   }
+
+  /** The actual thing being played: magnet URI for torrents, URL otherwise. */
+  private fun StreamSource.dedupeKey(): String = url ?: magnetUri ?: id
 
   private fun sorted(streams: List<StreamSource>, order: StreamSortOrder): List<StreamSource> =
     when (order) {
