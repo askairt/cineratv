@@ -1,0 +1,6 @@
+{
+  "name": "Cinera TV",
+  "description": "Android TV-first movie and TV catalog with Cinemeta metadata, open Stremio-compatible addons, local magnet streaming, and built-in Media3 ExoPlayer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

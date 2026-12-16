@@ -1,0 +1,6 @@
+{
+  "summary":  "Implementation plan for Cinera TV, an Android TV-first (Android 6.0+) movie and TV catalog app with Cinemeta metadata, open Stremio-compatible custom addon URLs, built-in Media3 ExoPlayer, local libtorrent4j sequential magnet streaming, Room local watchlist/history persistence, D-pad/mouse/touch navigation, Cinema Dark amber design, and a Gradle APK copy task.",
+  "updatedAt":  "2026-12-15T08:39:25.394001606Z",
+  "requestFeedback":  true,
+  "userFacing":  true
+}
