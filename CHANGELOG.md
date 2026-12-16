@@ -1,0 +1,52 @@
+# Changelog
+
+All notable changes to Cinera TV are documented in this file.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.1.0] - 2026-12-17
+
+### Added
+
+- **CloudStream (`.cs3`) extension providers.** New Sources tab installs addons
+  from community repositories (the bundled `MegaProvider` registers them); their
+  streams, official watch links and episode lists plug straight into the player.
+- **Player gestures.** Single tap toggles the controls; double tap seeks -10s on
+  the left / +10s on the right / toggles play-pause in the middle; a vertical
+  swipe on the left edge adjusts volume and on the right edge adjusts brightness,
+  each with an on-screen HUD.
+- **Subtitle customization.** The subtitle drawer now has caption style controls
+  (colour, size, background) that persist between sessions, and "Off" now also
+  disables subtitles embedded in the stream container.
+- **Fill-mode caption fix.** Captions are rendered in a Compose overlay, so the
+  "Fill" screen mode no longer zooms and crops them off the edges.
+- **Compact transport dock.** Rebuilt the player OSD with a bottom seek/transport
+  dock, a settings rail (audio, subtitles, P2P, screen mode, speed, episodes) and
+  a slimmer seek bar.
+- **Phone support.** Responsive scaling for portrait phones, landscape-only
+  immersive playback, and picture-in-picture that shows video only.
+- **Android 6/7 compatibility.** Bundled ISRG Root X1/X2 certificates and a TLS
+  1.2/1.3-capable socket wrapper so posters and metadata load from Let's Encrypt
+  hosts on Android 6; torrent streaming is guarded with a clear "unsupported"
+  message below Android 9 (the libtorrent4j native engine needs API 28+).
+- **CI & signed releases.** GitHub Actions build/unit-test every push and publish
+  a signed APK + Android App Bundle for every `v*` tag.
+
+### Changed
+
+- Stream picking moved into an edge-anchored, translucent right-side drawer that
+  reuses the last provider/addon for the next episode.
+
+### Fixed
+
+- Subtitle "Off" actually turns off embedded captions.
+- Fill screen mode no longer crops captions.
+- Posters/downloads from Let's Encrypt hosts now load on Android 6/7.
+
+## [1.0.0] - 2026-12-15
+
+### Added
+
+- Initial release: Android TV + phone app with an Open Cinema catalogue, Stremio
+  addon support, BitTorrent (magnet) streaming via libtorrent4j and Media3
+  playback with picture-in-picture.

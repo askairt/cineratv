@@ -19,3 +19,5 @@ debug.keystore
 .android-preview/
 *.apk
 /library/build/
+*.jks
+keystore.properties

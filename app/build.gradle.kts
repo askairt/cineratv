@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
@@ -13,22 +15,36 @@ android {
     applicationId = "io.github.askairt.cineratv"
     minSdk = 23
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    // Bump on each release. CI overrides versionName from the git tag and
+    // versionCode can be overridden with -PversionCode=N.
+    versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 2
+    versionName = (project.findProperty("versionName") as String?) ?: "1.1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
-  // Release signing is opt-in: set KEYSTORE_PATH, STORE_PASSWORD, KEY_PASSWORD and KEY_ALIAS
-  // in the environment to sign release builds. Without them the release build is left unsigned.
+  // Release signing is opt-in. It resolves from, in priority order:
+  //   1. KEYSTORE_PATH / STORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD env vars
+  //      (used by GitHub Actions after decoding the KEYSTORE_BASE64 secret);
+  //   2. a root-level keystore.properties file (local builds; gitignored).
+  // Without either, the release build is left unsigned.
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH")
-      if (keystorePath != null) {
-        storeFile = file(keystorePath)
-        storePassword = System.getenv("STORE_PASSWORD")
-        keyAlias = System.getenv("KEY_ALIAS") ?: "upload"
-        keyPassword = System.getenv("KEY_PASSWORD")
+      val keystoreProps = Properties().apply {
+        val f = rootProject.file("keystore.properties")
+        if (f.exists()) f.inputStream().use { load(it) }
+      }
+      val envPath = System.getenv("KEYSTORE_PATH")
+      val propPath = keystoreProps.getProperty("storeFile")
+      val resolvedPath = envPath ?: propPath
+      if (resolvedPath != null) {
+        val f = rootProject.file(resolvedPath)
+        if (f.exists()) {
+          storeFile = f
+          storePassword = System.getenv("STORE_PASSWORD") ?: keystoreProps.getProperty("storePassword")
+          keyAlias = System.getenv("KEY_ALIAS") ?: keystoreProps.getProperty("keyAlias") ?: "cineratv"
+          keyPassword = System.getenv("KEY_PASSWORD") ?: keystoreProps.getProperty("keyPassword")
+        }
       }
     }
   }
@@ -38,8 +54,9 @@ android {
       isCrunchPngs = false
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      if (System.getenv("KEYSTORE_PATH") != null) {
-        signingConfig = signingConfigs.getByName("release")
+      val releaseSigning = signingConfigs.getByName("release")
+      if (releaseSigning.storeFile != null && releaseSigning.storePassword != null && releaseSigning.keyPassword != null) {
+        signingConfig = releaseSigning
       }
     }
     debug {
