@@ -1,6 +1,7 @@
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
+  alias(libs.plugins.kotlin.serialization)
   alias(libs.plugins.google.devtools.ksp)
 }
 
@@ -57,6 +58,27 @@ android {
     includeInApk = false
     includeInBundle = true
   }
+
+  // The vendored extension API drags in JSON/HTML/JS/crypto jars with duplicate
+  // META-INF entries. Only the first copy is needed at runtime.
+  packaging {
+    resources {
+      excludes += setOf(
+        "META-INF/DEPENDENCIES",
+        "META-INF/INDEX.LIST",
+        "META-INF/LICENSE*",
+        "META-INF/NOTICE*",
+        "META-INF/*.kotlin_module",
+        "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
+        "META-INF/services/javax.annotation.processing.Processor"
+      )
+    }
+  }
+
+  androidResources {
+    // Rhino and Jackson ship non-code assets that some extractors read.
+    noCompress += listOf("json", "js")
+  }
 }
 
 // Some unused dependencies are commented out below instead of being removed.
@@ -110,6 +132,12 @@ dependencies {
   implementation(libs.libtorrent4j.android.x86)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
+  implementation(libs.kotlinx.serialization.json)
+  implementation(project(":library"))
+  // The CloudStream host-compatibility layer builds its HTTP client from NiceHttp.
+  implementation(libs.nicehttp)
+  implementation(libs.jsoup)
+  implementation(libs.kotlinx.datetime)
   implementation(libs.logging.interceptor)
   implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)

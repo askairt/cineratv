@@ -65,6 +65,8 @@ import io.github.askairt.cineratv.R
 import io.github.askairt.cineratv.di.AppContainer
 import io.github.askairt.cineratv.model.MediaType
 import io.github.askairt.cineratv.model.PlaybackRequest
+import io.github.askairt.cineratv.ui.components.ImmersiveSystemBars
+import io.github.askairt.cineratv.ui.components.LockLandscape
 import io.github.askairt.cineratv.ui.screens.AddonsSettingsScreen
 import io.github.askairt.cineratv.ui.screens.DetailScreen
 import io.github.askairt.cineratv.ui.screens.DiscoverScreen
@@ -76,6 +78,7 @@ import io.github.askairt.cineratv.ui.theme.CinemaObsidian
 import io.github.askairt.cineratv.ui.theme.CinemaOutline
 import io.github.askairt.cineratv.ui.theme.CinemaSurface
 import io.github.askairt.cineratv.ui.theme.CinemaSurfaceElevated
+import io.github.askairt.cineratv.ui.theme.LocalUiMetrics
 import io.github.askairt.cineratv.ui.theme.ProjectorAmber
 import io.github.askairt.cineratv.ui.viewmodel.AddonsAndMagnetViewModel
 import io.github.askairt.cineratv.ui.viewmodel.CineraViewModelFactory
@@ -114,7 +117,7 @@ fun CineraApp(
   onIncomingMagnetConsumed: () -> Unit
 ) {
   val factory = remember(container) {
-    CineraViewModelFactory(container.repository, container.torrentEngine)
+    CineraViewModelFactory(container.repository, container.torrentEngine, container.appContext)
   }
   val homeViewModel: HomeViewModel = viewModel(factory = factory)
   val discoverViewModel: DiscoverViewModel = viewModel(factory = factory)
@@ -165,12 +168,20 @@ fun CineraApp(
 
   val isFullscreenRoute = currentRoute == ROUTE_PLAYER
 
+  // Player owns the whole panel: status/navigation bars would otherwise eat a
+  // fifth of a phone screen and are pointless on TV.
+  ImmersiveSystemBars(enabled = isFullscreenRoute)
+  // The player is a wide layout; never render it in phone portrait.
+  LockLandscape(enabled = isFullscreenRoute)
+
   BoxWithConstraints(
     modifier = Modifier
       .fillMaxSize()
       .background(CinemaObsidian)
   ) {
-    val isWideLayout = maxWidth >= 680.dp
+    // Real screen width, not the scaled dp space: the theme shrinks dp on phones,
+    // which would otherwise drag a 600dp tablet toward the 680dp breakpoint.
+    val isWideLayout = LocalUiMetrics.current.widthDp >= 680
     val showBottomBar = !isFullscreenRoute && !isWideLayout && TopDestinations.any { it.route == currentRoute }
     val showLeftRail = !isFullscreenRoute && isWideLayout
 

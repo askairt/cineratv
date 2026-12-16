@@ -1,5 +1,7 @@
 package io.github.askairt.cineratv.ui.screens
 
+import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -11,7 +13,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,7 +29,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
@@ -36,22 +36,20 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,12 +64,8 @@ import io.github.askairt.cineratv.model.PlaybackRequest
 import io.github.askairt.cineratv.model.StreamKind
 import io.github.askairt.cineratv.model.StreamSource
 import io.github.askairt.cineratv.ui.components.CinemaChip
-import io.github.askairt.cineratv.ui.components.StreamFilterSortBar
-import io.github.askairt.cineratv.ui.components.StreamSortOption
-import io.github.askairt.cineratv.ui.components.StreamSourceMetadataRow
 import io.github.askairt.cineratv.ui.components.TvActionButton
 import io.github.askairt.cineratv.ui.components.TvFocusableSurface
-import io.github.askairt.cineratv.ui.components.filterAndSortStreams
 import io.github.askairt.cineratv.ui.theme.CinemaObsidian
 import io.github.askairt.cineratv.ui.theme.CinemaOutline
 import io.github.askairt.cineratv.ui.theme.CinemaSurface
@@ -80,6 +74,33 @@ import io.github.askairt.cineratv.ui.theme.ProjectorAmber
 import io.github.askairt.cineratv.ui.theme.StreamReadyEmerald
 import io.github.askairt.cineratv.ui.theme.TerracottaAccent
 import io.github.askairt.cineratv.ui.viewmodel.DetailViewModel
+
+/**
+ * Hands an external "watch on X" link to the provider's own app, preferring the
+ * TV build when one is installed. Returns false when nothing on the device can
+ * open it, so the caller can report that instead of failing silently.
+ */
+private fun launchExternalStream(
+  context: android.content.Context,
+  stream: StreamSource
+): Boolean {
+  val raw = stream.externalUrl ?: return false
+
+  // The intent: form carries its own fallback (S.browser_fallback_url), and only
+  // it can address a TV app directly; a plain https link would just open a browser.
+  if (raw.startsWith("intent:", ignoreCase = true)) {
+    return runCatching {
+      val intent = Intent.parseUri(raw, Intent.URI_INTENT_SCHEME)
+      context.startActivity(intent)
+      true
+    }.getOrDefault(false)
+  }
+
+  return runCatching {
+    context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(raw)))
+    true
+  }.getOrDefault(false)
+}
 
 @Composable
 fun DetailScreen(
@@ -95,6 +116,7 @@ fun DetailScreen(
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val isInLibrary by viewModel.isInLibrary.collectAsStateWithLifecycle()
+  val context = LocalContext.current
 
   LaunchedEffect(mediaType, mediaId) {
     viewModel.load(mediaType, mediaId)
@@ -321,30 +343,47 @@ fun DetailScreen(
           }
         }
 
-        // Stream Sources Selection Overlay (D-pad + Mouse + Touch friendly)
-        if (uiState.showStreamSheet) {
-          StreamPickerOverlay(
-            targetLabel = uiState.streamTargetLabel,
-            isLoading = uiState.isLoadingStreams,
-            streams = uiState.streams,
-            addonErrors = uiState.streamAddonErrors,
-            onSelectStream = { stream ->
+        // Stream Sources sidebar. Kept composed while hidden so the slide-out
+        // animation can run; `visible` drives both enter and exit.
+        StreamPickerPage(
+          visible = uiState.showStreamSheet,
+          targetLabel = uiState.streamTargetLabel,
+          query = uiState.streamQuery,
+          onSelectStream = { stream ->
+            if (stream.kind == StreamKind.EXTERNAL_LINK) {
+              val opened = launchExternalStream(context, stream)
+              if (!opened) {
+                Toast.makeText(
+                  context,
+                  "${stream.externalService ?: stream.title} is not installed on this device.",
+                  Toast.LENGTH_SHORT
+                ).show()
+              }
+            } else {
               viewModel.buildPlaybackRequest(stream)?.let { req ->
                 viewModel.dismissStreamPicker()
                 onStartPlayback(req)
               }
-            },
-            onOpenAddons = {
-              viewModel.dismissStreamPicker()
-              onOpenAddons()
-            },
-            onOpenMagnet = {
-              viewModel.dismissStreamPicker()
-              onOpenMagnetLauncher()
-            },
-            onDismiss = viewModel::dismissStreamPicker
-          )
-        }
+            }
+          },
+          onRetry = {
+            val episode = uiState.streamTargetEpisode
+            if (episode != null) {
+              viewModel.openStreamPickerForEpisode(episode)
+            } else {
+              viewModel.openStreamPickerForMovie()
+            }
+          },
+          onOpenAddons = {
+            viewModel.dismissStreamPicker()
+            onOpenAddons()
+          },
+          onOpenMagnet = {
+            viewModel.dismissStreamPicker()
+            onOpenMagnetLauncher()
+          },
+          onDismiss = viewModel::dismissStreamPicker
+        )
       }
     }
   }
@@ -616,255 +655,6 @@ private fun EpisodeCardRow(
         tint = if (isFocused) ProjectorAmber else MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.size(28.dp)
       )
-    }
-  }
-}
-
-@Composable
-private fun StreamPickerOverlay(
-  targetLabel: String,
-  isLoading: Boolean,
-  streams: List<StreamSource>,
-  addonErrors: List<String>,
-  onSelectStream: (StreamSource) -> Unit,
-  onOpenAddons: () -> Unit,
-  onOpenMagnet: () -> Unit,
-  onDismiss: () -> Unit
-) {
-  Box(
-    modifier = Modifier
-      .fillMaxSize()
-      .background(CinemaObsidian.copy(alpha = 0.82f))
-      .padding(24.dp)
-      .testTag("stream_picker_overlay"),
-    contentAlignment = Alignment.Center
-  ) {
-    Surface(
-      modifier = Modifier
-        .widthIn(max = 720.dp)
-        .fillMaxWidth()
-        .fillMaxHeight(0.84f),
-      shape = RoundedCornerShape(22.dp),
-      color = CinemaSurface,
-      border = BorderStroke(1.5.dp, ProjectorAmber.copy(alpha = 0.65f))
-    ) {
-      Column(
-        modifier = Modifier
-          .fillMaxSize()
-          .padding(22.dp)
-      ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = "Available Streams",
-              style = MaterialTheme.typography.headlineMedium,
-              color = MaterialTheme.colorScheme.onBackground
-            )
-            Text(
-              text = targetLabel,
-              style = MaterialTheme.typography.bodyMedium,
-              color = ProjectorAmber,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis
-            )
-          }
-          IconButton(
-            onClick = onDismiss,
-            modifier = Modifier
-              .size(48.dp)
-              .testTag("stream_picker_close")
-          ) {
-            Icon(
-              imageVector = Icons.Filled.Close,
-              contentDescription = "Close streams",
-              tint = MaterialTheme.colorScheme.onSurface
-            )
-          }
-        }
-
-        Spacer(Modifier.height(14.dp))
-
-        when {
-          isLoading -> {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-              Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CircularProgressIndicator(color = ProjectorAmber)
-                Spacer(Modifier.height(12.dp))
-                Text(
-                  text = "Querying enabled stream addons…",
-                  style = MaterialTheme.typography.bodyLarge,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-              }
-            }
-          }
-          streams.isEmpty() -> {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-              Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.widthIn(max = 460.dp)
-              ) {
-                Icon(
-                  imageVector = Icons.Filled.Extension,
-                  contentDescription = null,
-                  tint = ProjectorAmber,
-                  modifier = Modifier.size(44.dp)
-                )
-                Text(
-                  text = "No Streams Returned",
-                  style = MaterialTheme.typography.titleLarge,
-                  color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                  text = "Connect a Stremio-compatible stream addon in Addons or paste a magnet / direct video URL directly.",
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (addonErrors.isNotEmpty()) {
-                  Text(
-                    text = addonErrors.joinToString("\n"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error
-                  )
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                  TvActionButton(
-                    label = "Manage Addons",
-                    icon = Icons.Filled.Extension,
-                    onClick = onOpenAddons,
-                    tag = "stream_empty_addons_cta"
-                  )
-                  TvActionButton(
-                    label = "Paste Magnet",
-                    icon = Icons.Filled.Link,
-                    onClick = onOpenMagnet,
-                    primary = false,
-                    tag = "stream_empty_magnet_cta"
-                  )
-                }
-              }
-            }
-          }
-          else -> {
-            var qualityFilter by remember { mutableStateOf("All") }
-            var sortOption by remember { mutableStateOf(StreamSortOption.SEEDERS) }
-            val visibleStreams = remember(streams, qualityFilter, sortOption) {
-              filterAndSortStreams(streams, qualityFilter, sortOption)
-            }
-
-            StreamFilterSortBar(
-              streams = streams,
-              qualityFilter = qualityFilter,
-              onQualityFilterChange = { qualityFilter = it },
-              sortOption = sortOption,
-              onSortOptionChange = { sortOption = it }
-            )
-            Spacer(Modifier.height(10.dp))
-
-            if (visibleStreams.isEmpty()) {
-              Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text(
-                  text = "No streams match $qualityFilter filter.",
-                  style = MaterialTheme.typography.bodyLarge,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-              }
-            } else {
-              LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(vertical = 4.dp)
-              ) {
-                items(visibleStreams, key = { it.id }) { stream ->
-                TvFocusableSurface(
-                  onClick = { onSelectStream(stream) },
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("stream_item_${stream.id}"),
-                  shape = RoundedCornerShape(14.dp),
-                  focusedScale = 1.02f
-                ) { isFocused ->
-                  Row(
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                  ) {
-                    Column(
-                      horizontalAlignment = Alignment.CenterHorizontally,
-                      modifier = Modifier.width(68.dp)
-                    ) {
-                      Box(
-                        modifier = Modifier
-                          .clip(RoundedCornerShape(8.dp))
-                          .background(
-                            if (stream.kind == StreamKind.MAGNET_OR_TORRENT) {
-                              TerracottaAccent.copy(alpha = 0.22f)
-                            } else {
-                              StreamReadyEmerald.copy(alpha = 0.22f)
-                            }
-                          )
-                          .padding(horizontal = 8.dp, vertical = 4.dp)
-                      ) {
-                        Text(
-                          text = stream.qualityBadge,
-                          style = MaterialTheme.typography.labelMedium,
-                          color = if (stream.kind == StreamKind.MAGNET_OR_TORRENT) {
-                            TerracottaAccent
-                          } else {
-                            StreamReadyEmerald
-                          }
-                        )
-                      }
-                      Spacer(Modifier.height(4.dp))
-                      Text(
-                        text = if (stream.kind == StreamKind.MAGNET_OR_TORRENT) "MAGNET" else "HTTP",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                      )
-                    }
-
-                    Column(modifier = Modifier.weight(1f)) {
-                      Text(
-                        text = stream.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = if (isFocused) ProjectorAmber else MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                      )
-                      Spacer(Modifier.height(3.dp))
-                      Text(
-                        text = stream.description,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                      )
-                      Spacer(Modifier.height(6.dp))
-                      StreamSourceMetadataRow(stream = stream)
-                    }
-
-                    Icon(
-                      imageVector = Icons.Filled.PlayArrow,
-                      contentDescription = "Play stream",
-                      tint = if (isFocused) ProjectorAmber else MaterialTheme.colorScheme.onSurfaceVariant,
-                      modifier = Modifier.size(28.dp)
-                    )
-                  }
-                }
-              }
-            }
-            }
-          }
-        }
-      }
     }
   }
 }

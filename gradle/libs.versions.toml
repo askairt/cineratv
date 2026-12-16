@@ -41,6 +41,22 @@ googleid = "1.1.1"
 media3 = "1.5.1"
 libtorrent4j = "2.1.0-39"
 
+# --- vendored CloudStream extension API (:library) ---
+androidxAnnotation = "1.10.0"
+buildkonfig = "0.21.2"
+jacksonModuleKotlin = "2.13.1"
+jsoup = "1.22.1"
+kotlinxAtomicfu = "0.33.0"
+kotlinxDatetime = "0.8.0"
+kotlinxIoCore = "0.9.1"
+kotlinxSerializationJson = "1.11.0"
+ksoup = "0.2.6"
+ktor = "3.5.0"
+newpipeextractor = "v0.26.3"
+nicehttp = "0.4.18"
+rhino = "1.8.1"
+cryptography = "0.6.0"
+
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -105,8 +121,34 @@ libtorrent4j-android-arm = { group = "org.libtorrent4j", name = "libtorrent4j-an
 libtorrent4j-android-x8664 = { group = "org.libtorrent4j", name = "libtorrent4j-android-x86_64", version.ref = "libtorrent4j" }
 libtorrent4j-android-x86 = { group = "org.libtorrent4j", name = "libtorrent4j-android-x86", version.ref = "libtorrent4j" }
 
+# --- vendored CloudStream extension API (:library) ---
+androidx-annotation = { module = "androidx.annotation:annotation", version.ref = "androidxAnnotation" }
+jackson-module-kotlin = { module = "com.fasterxml.jackson.module:jackson-module-kotlin", version.ref = "jacksonModuleKotlin" }
+jsoup = { module = "org.jsoup:jsoup", version.ref = "jsoup" }
+kotlinx-atomicfu = { module = "org.jetbrains.kotlinx:atomicfu", version.ref = "kotlinxAtomicfu" }
+kotlinx-datetime = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version.ref = "kotlinxDatetime" }
+kotlinx-io-core = { module = "org.jetbrains.kotlinx:kotlinx-io-core", version.ref = "kotlinxIoCore" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinxSerializationJson" }
+ksoup = { module = "com.fleeksoft.ksoup:ksoup", version.ref = "ksoup" }
+ktor-http = { module = "io.ktor:ktor-http", version.ref = "ktor" }
+newpipeextractor = { module = "com.github.teamnewpipe:NewPipeExtractor", version.ref = "newpipeextractor" }
+nicehttp = { module = "com.github.Blatzar:NiceHttp", version.ref = "nicehttp" }
+rhino = { module = "org.mozilla:rhino", version.ref = "rhino" }
+kotlin-reflect = { module = "org.jetbrains.kotlin:kotlin-reflect", version.ref = "kotlin" }
+cryptography-core = { module = "dev.whyoleg.cryptography:cryptography-core", version.ref = "cryptography" }
+cryptography-provider-optimal = { module = "dev.whyoleg.cryptography:cryptography-provider-optimal", version.ref = "cryptography" }
+
+
+[bundles]
+cryptography = ["cryptography-core", "cryptography-provider-optimal"]
+
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
+android-multiplatform-library = { id = "com.android.kotlin.multiplatform.library", version.ref = "agp" }
+buildkonfig = { id = "com.codingfeline.buildkonfig", version.ref = "buildkonfig" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 google-devtools-ksp = { id = "com.google.devtools.ksp", version.ref = "googleDevtoolsKsp" }

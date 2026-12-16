@@ -1,4 +1,4 @@
-package io.github.askairt.cineratv.ui.viewmodel
+﻿package io.github.askairt.cineratv.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -6,7 +6,16 @@ import androidx.lifecycle.viewModelScope
 import io.github.askairt.cineratv.data.local.InstalledAddonEntity
 import io.github.askairt.cineratv.data.local.RecentStreamEntity
 import io.github.askairt.cineratv.data.local.WatchHistoryEntity
+import io.github.askairt.cineratv.data.provider.CloudStreamHost
+import io.github.askairt.cineratv.data.provider.CloudStreamResolver
+import io.github.askairt.cineratv.data.provider.ProviderCatalog
+import io.github.askairt.cineratv.data.provider.ProviderEntry
+import io.github.askairt.cineratv.data.provider.ProviderPrefs
+import io.github.askairt.cineratv.data.provider.ProviderRepo
 import io.github.askairt.cineratv.data.repository.CineraRepository
+import io.github.askairt.cineratv.data.stream.StreamLens
+import io.github.askairt.cineratv.data.stream.StreamPrefs
+import io.github.askairt.cineratv.data.stream.StreamSortOrder
 import io.github.askairt.cineratv.model.AddonDirectoryItem
 import io.github.askairt.cineratv.model.CatalogShelf
 import io.github.askairt.cineratv.model.EpisodeItem
@@ -15,6 +24,7 @@ import io.github.askairt.cineratv.model.MediaItem
 import io.github.askairt.cineratv.model.MediaType
 import io.github.askairt.cineratv.model.PlaybackRequest
 import io.github.askairt.cineratv.model.StreamKind
+import io.github.askairt.cineratv.model.StreamQueryState
 import io.github.askairt.cineratv.model.StreamSource
 import io.github.askairt.cineratv.model.SubtitleTrack
 import io.github.askairt.cineratv.player.TorrentStreamEngine
@@ -164,10 +174,10 @@ data class DetailUiState(
   val showStreamSheet: Boolean = false,
   val streamTargetLabel: String = "",
   val streamTargetEpisode: EpisodeItem? = null,
-  val isLoadingStreams: Boolean = false,
-  val streams: List<StreamSource> = emptyList(),
-  val streamAddonErrors: List<String> = emptyList()
-)
+  val streamQuery: StreamQueryState = StreamQueryState()
+) {
+  val isLoadingStreams: Boolean get() = streamQuery.isSearching && streamQuery.streams.isEmpty()
+}
 
 class DetailViewModel(private val repository: CineraRepository) : ViewModel() {
   private val _uiState = MutableStateFlow(DetailUiState())
@@ -230,30 +240,36 @@ class DetailViewModel(private val repository: CineraRepository) : ViewModel() {
     _uiState.update { it.copy(showStreamSheet = false) }
   }
 
+  private var streamJob: Job? = null
+
   private fun fetchStreams(
     type: MediaType,
     targetId: String,
     targetLabel: String,
     episode: EpisodeItem?
   ) {
-    viewModelScope.launch {
+    streamJob?.cancel()
+    streamJob = viewModelScope.launch {
       _uiState.update {
         it.copy(
           showStreamSheet = true,
           streamTargetLabel = targetLabel,
           streamTargetEpisode = episode,
-          isLoadingStreams = true,
-          streams = emptyList(),
-          streamAddonErrors = emptyList()
+          streamQuery = StreamQueryState()
         )
       }
-      val (streams, errors) = repository.queryAllStreams(type, targetId)
-      _uiState.update {
-        it.copy(
-          isLoadingStreams = false,
-          streams = streams,
-          streamAddonErrors = errors
-        )
+      val detail = _uiState.value.detail
+      repository.queryStreamsProgressively(
+        type = type,
+        mediaOrEpisodeId = targetId,
+        // Extension providers search by title and need the year to reject sequels
+        // and same-name remakes, so both travel with the request.
+        title = detail?.title.orEmpty(),
+        year = detail?.releaseInfo.orEmpty(),
+        season = episode?.season,
+        episode = episode?.episode
+      ).collect { snapshot ->
+        _uiState.update { it.copy(streamQuery = snapshot) }
       }
     }
   }
@@ -281,7 +297,11 @@ class DetailViewModel(private val repository: CineraRepository) : ViewModel() {
       logoUrl = resolvedLogo,
       streamUrl = if (stream.kind == StreamKind.DIRECT_HTTP) stream.url else null,
       magnetUri = if (stream.kind == StreamKind.MAGNET_OR_TORRENT) stream.magnetUri else null,
-      fileIdx = stream.fileIdx
+      fileIdx = stream.fileIdx,
+      headers = stream.headers,
+      providerName = stream.providerName,
+      addonName = stream.addonName,
+      releaseYear = detail.releaseInfo
     )
   }
 }
@@ -296,12 +316,33 @@ data class AddonsUiState(
   val importedCollection: List<AddonDirectoryItem> = emptyList(),
   val statusMessage: String? = null,
   val isError: Boolean = false,
-  val cacheSizeBytes: Long = 0L
+  val cacheSizeBytes: Long = 0L,
+  // CloudStream extension providers
+  val isLoadingProviders: Boolean = false,
+  val providers: List<ProviderEntry> = emptyList(),
+  val repositories: List<ProviderRepo> = emptyList(),
+  val repoInput: String = "",
+  val providerBusyName: String? = null,
+  val providerMessage: String? = null,
+  val providerError: Boolean = false,
+  /** Registered-and-enabled providers, i.e. what the stream picker will actually query. */
+  val activeProviderCount: Int = 0,
+  /** Filters the available list; a 753-entry catalogue is unusable without it. */
+  val providerQuery: String = "",
+  /** How many available providers are currently materialised in the UI. */
+  val providerPageSize: Int = 40,
+  // Stream picker limits
+  /** Empty means the user has not restricted quality; UI shows all chips on. */
+  val allowedQualities: Set<String> = emptySet(),
+  /** 0 means unlimited. */
+  val maxPerQuality: Int = 0,
+  val streamSortOrder: StreamSortOrder = StreamSortOrder.QUALITY
 )
 
 class AddonsAndMagnetViewModel(
   private val repository: CineraRepository,
-  private val torrentEngine: TorrentStreamEngine
+  private val torrentEngine: TorrentStreamEngine,
+  private val appContext: android.content.Context
 ) : ViewModel() {
 
   val installedAddons: StateFlow<List<InstalledAddonEntity>> = repository.installedAddons
@@ -311,7 +352,12 @@ class AddonsAndMagnetViewModel(
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
   private val _uiState = MutableStateFlow(
-    AddonsUiState(curatedDirectory = repository.getCuratedLegalAddonDirectory())
+    AddonsUiState(
+      curatedDirectory = repository.getCuratedLegalAddonDirectory(),
+      allowedQualities = StreamPrefs.allowedQualities() ?: emptySet(),
+      maxPerQuality = StreamPrefs.maxPerQuality(),
+      streamSortOrder = StreamPrefs.sortOrder()
+    )
   )
   val uiState: StateFlow<AddonsUiState> = _uiState.asStateFlow()
 
@@ -501,6 +547,177 @@ class AddonsAndMagnetViewModel(
       }
     }
   }
+
+  // --- CloudStream extension providers ---
+
+  /**
+   * The catalogue is ~750 entries. Parsing it is cheap; handing every row to
+   * Compose in one frame is not, so only the first page is materialised and the
+   * rest arrive on demand.
+   */
+  fun refreshProviders() {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isLoadingProviders = true, providerMessage = null, providerError = false) }
+      runCatching {
+        CloudStreamHost.boot(appContext)
+        CloudStreamHost.loadInstalled(appContext)
+        val repos = ProviderCatalog.repositories()
+        val providers = ProviderCatalog.availableProviders(appContext)
+        repos to providers
+      }.onSuccess { (repos, providers) ->
+        _uiState.update {
+          it.copy(
+            isLoadingProviders = false,
+            repositories = repos,
+            providers = providers,
+            providerPageSize = PAGE_SIZE,
+            activeProviderCount = CloudStreamResolver.enabledProviders().size
+          )
+        }
+      }.onFailure { err ->
+        _uiState.update {
+          it.copy(
+            isLoadingProviders = false,
+            providerMessage = err.message ?: "Could not reach the provider repositories",
+            providerError = true
+          )
+        }
+      }
+    }
+  }
+
+  fun updateRepoInput(value: String) {
+    _uiState.update { it.copy(repoInput = value, providerMessage = null, providerError = false) }
+  }
+
+  fun updateProviderQuery(value: String) {
+    // Reset paging: a new filter has a different list, so keeping the old window
+    // would show the first N of a list the user is no longer looking at.
+    _uiState.update { it.copy(providerQuery = value, providerPageSize = PAGE_SIZE) }
+  }
+
+  fun showMoreProviders() {
+    _uiState.update { it.copy(providerPageSize = it.providerPageSize + PAGE_SIZE) }
+  }
+
+  fun addRepository() {
+    val input = _uiState.value.repoInput.trim()
+    if (input.isBlank()) return
+    viewModelScope.launch {
+      _uiState.update { it.copy(isLoadingProviders = true, providerMessage = null) }
+      ProviderCatalog.addRepository(appContext, input)
+        .onSuccess { repo ->
+          _uiState.update {
+            it.copy(repoInput = "", providerMessage = "Added ${repo.name}", providerError = false)
+          }
+          refreshProviders()
+        }
+        .onFailure { err ->
+          _uiState.update {
+            it.copy(
+              isLoadingProviders = false,
+              providerMessage = err.message ?: "Not a provider repository",
+              providerError = true
+            )
+          }
+        }
+    }
+  }
+
+  fun removeRepository(repo: ProviderRepo) {
+    viewModelScope.launch {
+      ProviderCatalog.removeRepository(repo.url)
+      refreshProviders()
+    }
+  }
+
+  fun installProvider(entry: ProviderEntry) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(providerBusyName = entry.internalName, providerMessage = null) }
+      ProviderCatalog.install(appContext, entry)
+        .onSuccess { registered ->
+          val message = if (registered > 0) {
+            "${entry.displayName} installed, $registered provider(s) registered"
+          } else {
+            "${entry.displayName} installed but registered no providers"
+          }
+          _uiState.update {
+            it.copy(providerBusyName = null, providerMessage = message, providerError = registered == 0)
+          }
+          ProviderPrefs.setEnabled(entry.displayName, true)
+          refreshProviders()
+        }
+        .onFailure { err ->
+          _uiState.update {
+            it.copy(
+              providerBusyName = null,
+              providerMessage = "${entry.displayName}: ${err.message ?: "install failed"}",
+              providerError = true
+            )
+          }
+        }
+    }
+  }
+
+  fun uninstallProvider(entry: ProviderEntry) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(providerBusyName = entry.internalName) }
+      ProviderCatalog.uninstall(appContext, entry)
+      _uiState.update {
+        it.copy(providerBusyName = null, providerMessage = "Removed ${entry.displayName}")
+      }
+      refreshProviders()
+    }
+  }
+
+  /**
+   * Toggling is local and instant: every provider already on disk is loaded at
+   * startup, so enabling one is only a preference change, not an install.
+   */
+  fun toggleProvider(entry: ProviderEntry, enabled: Boolean) {
+    ProviderPrefs.setEnabled(entry.displayName, enabled)
+    _uiState.update { current ->
+      current.copy(
+        providers = current.providers.map {
+          if (it.internalName == entry.internalName) it.copy(enabled = enabled) else it
+        }
+      )
+    }
+  }
+
+  // --- Stream picker limits ---
+
+  /**
+   * An empty allow-list means "everything", so turning every chip off would
+   * hide all torrents with no way back. Refuse the last removal instead.
+   */
+  fun toggleQuality(quality: String, enabled: Boolean) {
+    val current = _uiState.value.allowedQualities.ifEmpty { StreamPrefs.ALL_QUALITIES.toSet() }
+    val next = if (enabled) current + quality else current - quality
+    if (next.isEmpty()) {
+      _uiState.update {
+        it.copy(providerMessage = "Keep at least one quality enabled.", providerError = true)
+      }
+      return
+    }
+    StreamPrefs.setAllowedQualities(next)
+    _uiState.update { it.copy(allowedQualities = next, providerMessage = null) }
+  }
+
+  fun setMaxPerQuality(value: Int) {
+    val clamped = value.coerceIn(0, StreamPrefs.MAX_PER_QUALITY)
+    StreamPrefs.setMaxPerQuality(clamped)
+    _uiState.update { it.copy(maxPerQuality = clamped) }
+  }
+
+  fun setStreamSortOrder(order: StreamSortOrder) {
+    StreamPrefs.setSortOrder(order)
+    _uiState.update { it.copy(streamSortOrder = order) }
+  }
+
+  private companion object {
+    const val PAGE_SIZE = 40
+  }
 }
 
 data class PlayerUiState(
@@ -517,6 +734,7 @@ data class PlayerUiState(
   val pendingEpisodeForStreams: EpisodeItem? = null,
   val pendingEpisodeStreams: List<StreamSource> = emptyList(),
   val isLoadingPendingEpisodeStreams: Boolean = false,
+  val pendingEpisodeDone: Boolean = false,
   val pendingEpisodeErrors: List<String> = emptyList()
 )
 
@@ -632,16 +850,86 @@ class PlayerViewModel(
           pendingEpisodeForStreams = episode,
           pendingEpisodeStreams = emptyList(),
           pendingEpisodeErrors = emptyList(),
-          isLoadingPendingEpisodeStreams = true
+          isLoadingPendingEpisodeStreams = true,
+          pendingEpisodeDone = false
         )
       }
-      val (streams, errors) = repository.queryAllStreams(req.mediaType, episode.id)
+      repository.queryStreamsProgressively(
+        type = req.mediaType,
+        mediaOrEpisodeId = episode.id,
+        title = req.title,
+        year = req.releaseYear,
+        season = episode.season,
+        episode = episode.episode
+      ).collect { snapshot ->
+        _uiState.update {
+          it.copy(
+            pendingEpisodeStreams = snapshot.streams,
+            pendingEpisodeErrors = snapshot.errors,
+            isLoadingPendingEpisodeStreams = !snapshot.finished,
+            pendingEpisodeDone = snapshot.finished
+          )
+        }
+      }
+    }
+  }
+
+  /**
+   * Switches to [episode] using the same source that produced the current
+   * stream. The link itself cannot be reused (a torrent's infoHash is per
+   * episode), so the episode is re-searched and the best link from the same
+   * provider is auto-played. If that provider has nothing, the stream drawer
+   * opens with whatever the other sources returned.
+   */
+  fun playNextEpisode(episode: EpisodeItem) {
+    val req = _uiState.value.request ?: return
+    val preferredProvider = req.providerName
+    val preferredAddon = req.addonName
+    episodeStreamsJob?.cancel()
+    episodeStreamsJob = viewModelScope.launch {
       _uiState.update {
         it.copy(
-          pendingEpisodeStreams = streams,
-          pendingEpisodeErrors = errors,
-          isLoadingPendingEpisodeStreams = false
+          pendingEpisodeForStreams = episode,
+          pendingEpisodeStreams = emptyList(),
+          pendingEpisodeErrors = emptyList(),
+          isLoadingPendingEpisodeStreams = true,
+          pendingEpisodeDone = false
         )
+      }
+      var autoPlayed = false
+      repository.queryStreamsProgressively(
+        type = req.mediaType,
+        mediaOrEpisodeId = episode.id,
+        title = req.title,
+        year = req.releaseYear,
+        season = episode.season,
+        episode = episode.episode
+      ).collect { snapshot ->
+        if (autoPlayed) return@collect
+        val candidate = snapshot.streams
+          .filter { s ->
+            (preferredProvider != null && s.providerName == preferredProvider) ||
+              (preferredAddon != null && s.addonName == preferredAddon)
+          }
+          .maxWithOrNull(
+            compareBy<StreamSource> { StreamLens.qualityRankOf(it.qualityBadge) }
+              .thenBy { it.seeders ?: 0 }
+          )
+        if (candidate != null) {
+          autoPlayed = true
+          // Launch outside this collector: startPlayback cancels
+          // episodeStreamsJob, which is the job we are currently running in.
+          viewModelScope.launch { playEpisodeStream(episode, candidate) }
+        } else {
+          _uiState.update {
+            it.copy(
+              pendingEpisodeStreams = snapshot.streams,
+              pendingEpisodeErrors = snapshot.errors,
+              isLoadingPendingEpisodeStreams = !snapshot.finished,
+              pendingEpisodeDone = snapshot.finished
+            )
+          }
+        }
       }
     }
   }
@@ -653,7 +941,8 @@ class PlayerViewModel(
         pendingEpisodeForStreams = null,
         pendingEpisodeStreams = emptyList(),
         pendingEpisodeErrors = emptyList(),
-        isLoadingPendingEpisodeStreams = false
+        isLoadingPendingEpisodeStreams = false,
+        pendingEpisodeDone = false
       )
     }
   }
@@ -672,6 +961,10 @@ class PlayerViewModel(
       streamUrl = if (stream.kind == StreamKind.DIRECT_HTTP) stream.url else null,
       magnetUri = if (stream.kind == StreamKind.MAGNET_OR_TORRENT) stream.magnetUri else null,
       fileIdx = stream.fileIdx,
+      headers = stream.headers,
+      providerName = stream.providerName,
+      addonName = stream.addonName,
+      releaseYear = currentReq.releaseYear,
       startPositionMs = 0L
     )
     startPlayback(nextReq)
@@ -745,7 +1038,8 @@ class PlayerViewModel(
 
 class CineraViewModelFactory(
   private val repository: CineraRepository,
-  private val torrentEngine: TorrentStreamEngine
+  private val torrentEngine: TorrentStreamEngine,
+  private val appContext: android.content.Context
 ) : ViewModelProvider.Factory {
   @Suppress("UNCHECKED_CAST")
   override fun <T : ViewModel> create(modelClass: Class<T>): T = when {
@@ -753,7 +1047,7 @@ class CineraViewModelFactory(
     modelClass.isAssignableFrom(DiscoverViewModel::class.java) -> DiscoverViewModel(repository) as T
     modelClass.isAssignableFrom(DetailViewModel::class.java) -> DetailViewModel(repository) as T
     modelClass.isAssignableFrom(AddonsAndMagnetViewModel::class.java) ->
-      AddonsAndMagnetViewModel(repository, torrentEngine) as T
+      AddonsAndMagnetViewModel(repository, torrentEngine, appContext) as T
     modelClass.isAssignableFrom(PlayerViewModel::class.java) ->
       PlayerViewModel(repository, torrentEngine) as T
     else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

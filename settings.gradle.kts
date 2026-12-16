@@ -19,9 +19,12 @@ dependencyResolutionManagement {
   repositories {
     google()
     mavenCentral()
+    // NewPipeExtractor and NiceHttp are consumed by the vendored extension API.
+    maven("https://jitpack.io")
   }
 }
 
 rootProject.name = "Cinera TV"
 
 include(":app")
+include(":library")

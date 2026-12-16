@@ -10,6 +10,7 @@ import io.github.askairt.cineratv.data.local.WatchHistoryDao
 import io.github.askairt.cineratv.data.local.WatchHistoryEntity
 import io.github.askairt.cineratv.data.network.OpenCinemaCatalog
 import io.github.askairt.cineratv.data.network.StremioProtocolClient
+import io.github.askairt.cineratv.data.provider.CloudStreamResolver
 import io.github.askairt.cineratv.model.AddonDirectoryItem
 import io.github.askairt.cineratv.model.AddonManifest
 import io.github.askairt.cineratv.model.CINEMETA_BASE_URL
@@ -18,13 +19,21 @@ import io.github.askairt.cineratv.model.MediaDetail
 import io.github.askairt.cineratv.model.MediaItem
 import io.github.askairt.cineratv.model.MediaType
 import io.github.askairt.cineratv.model.OPENSUBTITLES_V3_BASE_URL
+import io.github.askairt.cineratv.data.stream.StreamLens
+import io.github.askairt.cineratv.data.stream.StreamPrefs
+import io.github.askairt.cineratv.data.stream.StreamSortOrder
 import io.github.askairt.cineratv.model.StreamSource
+import io.github.askairt.cineratv.model.StreamQueryState
 import io.github.askairt.cineratv.model.SubtitleTrack
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 class CineraRepository(
   private val protocolClient: StremioProtocolClient,
@@ -176,16 +185,63 @@ class CineraRepository(
 
   suspend fun queryAllStreams(
     type: MediaType,
-    mediaOrEpisodeId: String
-  ): Pair<List<StreamSource>, List<String>> = coroutineScope {
-    val collected = mutableListOf<StreamSource>()
+    mediaOrEpisodeId: String,
+    title: String = "",
+    year: String = "",
+    season: Int? = null,
+    episode: Int? = null
+  ): Pair<List<StreamSource>, List<String>> {
+    var last = StreamQueryState()
+    queryStreamsProgressively(type, mediaOrEpisodeId, title, year, season, episode)
+      .collect { last = it }
+    return last.streams to last.errors
+  }
+
+  /**
+   * Same search as [queryAllStreams], but emits a snapshot whenever a source
+   * answers. The picker needs this: Torrentio replies in about a second while a
+   * scraping provider can take forty, and they must not share a deadline.
+   */
+  fun queryStreamsProgressively(
+    type: MediaType,
+    mediaOrEpisodeId: String,
+    title: String = "",
+    year: String = "",
+    season: Int? = null,
+    episode: Int? = null
+  ): Flow<StreamQueryState> = channelFlow {
+    // Mutable accumulators are shared by the worker coroutines below, so every
+    // read and write is taken under the same lock.
+    val lock = Any()
+    val sources = mutableListOf<StreamSource>()
     val errors = mutableListOf<String>()
+    val resolved = mutableListOf<String>()
+    val pending = mutableListOf<String>()
 
-    // 1. Built-in legal Open Cinema streams
+    fun snapshot(finished: Boolean): StreamQueryState = synchronized(lock) {
+      // Trim here, not in the UI: a 250-link torrent addon must never be handed
+      // to Compose at full size just to be filtered afterwards.
+      val trimmed = StreamLens.apply(
+        streams = sources.toList(),
+        allowedQualities = StreamPrefs.allowedQualities(),
+        maxPerQuality = StreamPrefs.maxPerQuality(),
+        order = StreamSortOrder.SOURCE
+      )
+      StreamQueryState(
+        streams = trimmed,
+        errors = errors.toList(),
+        pendingSources = pending.toList(),
+        resolvedSources = resolved.toList(),
+        finished = finished,
+        rawStreamCount = sources.size
+      )
+    }
+
+    // 1. Built-in legal Open Cinema streams. Local, so they lead the list.
     val baseId = mediaOrEpisodeId.substringBefore(":")
-    collected.addAll(OpenCinemaCatalog.getStreamsForId(baseId))
+    sources.addAll(OpenCinemaCatalog.getStreamsForId(baseId))
 
-    // 2. Enabled user-installed Stremio-compatible stream addons
+    // 2. Enabled user-installed Stremio-compatible stream addons.
     val addons = addonDao.getEnabledAddons().filter { addon ->
       val resources = addon.resourcesCsv.split(",").map { it.trim().lowercase() }
       val types = addon.typesCsv.split(",").map { it.trim().lowercase() }
@@ -194,26 +250,58 @@ class CineraRepository(
       supportsStream && supportsType
     }
 
-    val deferred = addons.map { addon ->
-      async {
-        addon.name to protocolClient.fetchStreams(
+    // 3. CloudStream extension providers, when any are installed and enabled.
+    // They cannot be keyed by TMDB/IMDB id, so they need a title to search for.
+    val providers = if (title.isNotBlank()) CloudStreamResolver.enabledProviders() else emptyList()
+
+    pending.addAll(addons.map { it.name })
+    pending.addAll(providers.map { it.name })
+
+    send(snapshot(finished = false))
+
+    coroutineScope {
+      addons.forEach { addon ->
+        launch(Dispatchers.IO) {
+      val addonResult = protocolClient.fetchStreams(
           baseUrl = addon.baseUrl,
           addonName = addon.name,
           type = type,
           mediaOrEpisodeId = mediaOrEpisodeId
         )
+          synchronized(lock) {
+            addonResult.onSuccess { sources.addAll(it) }
+              .onFailure { errors.add("${addon.name}: ${it.message ?: "Request failed"}") }
+            pending.remove(addon.name)
+            resolved.add(addon.name)
+          }
+          send(snapshot(finished = false))
+        }
+      }
+
+      providers.forEach { api ->
+        launch(Dispatchers.IO) {
+          val providerResult = runCatching {
+            CloudStreamResolver.resolveOne(
+              api = api,
+              title = title,
+              year = year,
+              isSeries = type == MediaType.SERIES,
+              season = season,
+              episode = episode
+            )
+          }
+          synchronized(lock) {
+            providerResult.onSuccess { sources.addAll(it) }
+              .onFailure { errors.add("${api.name}: ${it.message ?: it::class.java.simpleName}") }
+            pending.remove(api.name)
+            resolved.add(api.name)
+          }
+          send(snapshot(finished = false))
+        }
       }
     }
 
-    deferred.awaitAll().forEach { (addonName, result) ->
-      result.onSuccess { streams ->
-        collected.addAll(streams)
-      }.onFailure { err ->
-        errors.add("$addonName: ${err.message ?: "Request failed"}")
-      }
-    }
-
-    collected to errors
+    send(snapshot(finished = true))
   }
 
   suspend fun fetchOnlineSubtitles(
@@ -282,25 +370,6 @@ class CineraRepository(
   suspend fun setAddonEnabled(id: String, enabled: Boolean) = addonDao.setEnabled(id, enabled)
 
   suspend fun removeAddon(id: String) = addonDao.deleteById(id)
-
-  suspend fun seedDefaultTorrentioAddon() {
-    val manifestUrl = "https://torrentio.strem.fun/language=indonesian,japanese|qualityfilter=1080p/manifest.json"
-    val baseUrl = manifestUrl.removeSuffix("/manifest.json")
-    addonDao.upsert(
-      InstalledAddonEntity(
-        id = "com.stremio.torrentio.addon",
-        manifestUrl = manifestUrl,
-        baseUrl = baseUrl,
-        name = "Torrentio",
-        description = "Torrent streams (Indonesian & Japanese priority, 1080p filter).",
-        version = "0.0.15",
-        logoUrl = "https://torrentio.strem.fun/images/logo_v1.png",
-        resourcesCsv = "stream",
-        typesCsv = "movie,series,anime,other",
-        enabled = true
-      )
-    )
-  }
 
   /**
    * Curated directory of strictly legal, open-protocol Stremio addons (no piracy sources).

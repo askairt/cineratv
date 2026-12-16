@@ -1,80 +1,35 @@
 # Cinera TV
 
-An Android TV-first movie and TV catalog app. Browsing is powered by Cinemeta metadata and open
-Stremio-compatible addons; playback runs through Media3 ExoPlayer, with local magnet streaming
-supported by an embedded libtorrent4j engine and a local HTTP range server.
+Android TV media center: Stremio-compatible stream addons, BitTorrent streaming,
+and CloudStream (`.cs3`) extension providers.
 
-## Features
+## License
 
-- **Home / Discover / Library** — TV-optimized focus-driven UI built with Compose
-- **Cinemeta catalog** — open metadata for movies and series
-- **Stremio addons** — install any Stremio-compatible addon via its `manifest.json`
-- **Stream selection** — metadata, quality and size filters with sorting
-- **Magnet & direct URL** — paste a `magnet:` link or an HTTP(S) stream
-- **Playback** — Media3 ExoPlayer with HLS/DASH support and audio track selection
-- **Local library** — bookmarks persisted with Room
+Cinera TV is licensed under the **GNU General Public License v3.0**. See [LICENSE](LICENSE).
 
-## Requirements
+This is a consequence of architecture, not a preference. The app links against the
+CloudStream extension API (`library/`), which is GPL-3.0, and loads `.cs3`
+extensions that are built against it. A binary that combines those parts has to be
+distributed under the same terms.
 
-- JDK 17
-- Android SDK with **platform 36.1** and **build-tools 36.0.0**
-- Android Studio (recommended) or the Gradle wrapper
+### Third-party components
 
-## Getting started
+| Component | Location | License |
+|---|---|---|
+| CloudStream extension API (vendored from `recloudstream/cloudstream`) | `library/` | GPL-3.0, see `library/LICENSE` and `library/NOTICE-CloudStream.md` |
+| CloudStream host-compatibility layer (derived from `itswill00/bitstream`) | `app/src/main/java/com/lagradost/` | GPL-3.0 |
+| libtorrent4j | Gradle dependency | BSD-3-Clause |
 
-1. Point the build at your SDK by creating `local.properties`:
+Files under `library/` and `app/src/main/java/com/lagradost/` are upstream-derived.
+Do not strip their notices, and prefer keeping them close to upstream so real
+extensions keep linking against the expected binary surface.
 
-   ```properties
-   sdk.dir=C\:\\path\\to\\Android\\Sdk
-   ```
+## Content sources
 
-   (Or set the `ANDROID_HOME` environment variable instead.)
+Cinera TV ships **no media sources**. It ships one extension, `MegaProvider`,
+which registers community extension repositories. Which providers get installed is
+a user decision made in the Sources screen; the app contains no baked-in provider
+list and no API keys for content services.
 
-2. Build the debug APK:
-
-   ```sh
-   ./gradlew assembleDebug        # macOS / Linux
-   gradlew.bat assembleDebug      # Windows
-   ```
-
-   The APK is written to `app/build/outputs/apk/debug/` and copied to
-   `CineraTV-debug.apk` in the project root.
-
-3. Install on a device or emulator:
-
-   ```sh
-   adb install -r CineraTV-debug.apk
-   ```
-
-## Release builds
-
-Release signing is opt-in and configured entirely through environment variables. With none of
-them set, `assembleRelease` produces an unsigned APK.
-
-| Variable | Required | Purpose |
-| --- | --- | --- |
-| `KEYSTORE_PATH` | yes | Path to your `.jks` keystore; setting it enables signing |
-| `STORE_PASSWORD` | yes | Keystore password |
-| `KEY_PASSWORD` | yes | Key password |
-| `KEY_ALIAS` | no | Key alias, defaults to `upload` |
-
-```sh
-KEYSTORE_PATH=/path/to/release.jks STORE_PASSWORD=... KEY_PASSWORD=... ./gradlew assembleRelease
-```
-
-## Project layout
-
-```
-app/src/main/java/io/github/askairt/cineratv/
-├── data/        # Room database, network clients, repositories
-├── di/          # Manual dependency container
-├── model/       # Domain models
-├── player/      # Torrent engine and local HTTP range server
-└── ui/          # Compose screens, components, theme, view models
-```
-
-## Notes
-
-- `minSdk` is 23 and `targetSdk` is 36.
-- Cleartext HTTP is permitted so local addons and the embedded range server can be reached.
-- The app declares optional leanback support, so it installs on phones and tablets as well as TV.
+The built-in Open Cinema catalog contains only Creative Commons and public-domain
+films.

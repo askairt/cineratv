@@ -1,6 +1,7 @@
 package io.github.askairt.cineratv
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -10,8 +11,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
+import io.github.askairt.cineratv.data.provider.BundledExtensions
 import io.github.askairt.cineratv.di.AppContainer
 import io.github.askairt.cineratv.ui.CineraApp
+import io.github.askairt.cineratv.ui.components.PipMode
 import io.github.askairt.cineratv.ui.theme.CineraTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -23,6 +26,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    PipMode.isActive = isInPictureInPictureMode
     appContainer = AppContainer(applicationContext)
     extractMagnetIntent(intent)
     seedDefaultPluginsIfNeeded()
@@ -49,16 +53,35 @@ class MainActivity : ComponentActivity() {
     extractMagnetIntent(intent)
   }
 
+  override fun onPictureInPictureModeChanged(
+    isInPictureInPictureMode: Boolean,
+    newConfig: Configuration
+  ) {
+    super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+    PipMode.isActive = isInPictureInPictureMode
+  }
+
   private fun seedDefaultPluginsIfNeeded() {
     val prefs = getSharedPreferences("cinera_prefs", MODE_PRIVATE)
-    val key = "seeded_torrentio_id_jp_1080p"
-    if (!prefs.getBoolean(key, false)) {
+
+    // Torrentio used to be installed automatically on first launch. It is now a
+    // catalogue entry the user installs deliberately, so remove the copy this app
+    // seeded earlier (and only that copy, which the old flag identifies).
+    val legacySeedKey = "seeded_torrentio_id_jp_1080p"
+    val unseededKey = "torrentio_unseeded_v1"
+    if (prefs.getBoolean(legacySeedKey, false) && !prefs.getBoolean(unseededKey, false)) {
       lifecycleScope.launch(Dispatchers.IO) {
         runCatching {
-          appContainer.repository.seedDefaultTorrentioAddon()
-          prefs.edit().putBoolean(key, true).apply()
+          appContainer.repository.removeAddon("com.stremio.torrentio.addon")
+          prefs.edit().putBoolean(unseededKey, true).apply()
         }
       }
+    }
+
+    // Extension sources load from disk on every launch: it is local work, and the
+    // stream picker must not depend on the Sources screen having been opened.
+    lifecycleScope.launch(Dispatchers.IO) {
+      runCatching { BundledExtensions.installAndLoad(applicationContext) }
     }
   }
 

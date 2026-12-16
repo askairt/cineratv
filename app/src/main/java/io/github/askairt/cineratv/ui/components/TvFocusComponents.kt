@@ -71,6 +71,7 @@ import io.github.askairt.cineratv.ui.theme.CinemaObsidian
 import io.github.askairt.cineratv.ui.theme.CinemaOutline
 import io.github.askairt.cineratv.ui.theme.CinemaSurfaceElevated
 import io.github.askairt.cineratv.ui.theme.CinemaSurfaceHigh
+import io.github.askairt.cineratv.ui.theme.LocalUiMetrics
 import io.github.askairt.cineratv.ui.theme.ProjectorAmber
 import io.github.askairt.cineratv.ui.theme.StreamReadyEmerald
 
@@ -149,6 +150,7 @@ fun TvActionButton(
     label = "btn_scale"
   )
 
+  val compactUi = LocalUiMetrics.current.isCompact
   val containerColor = when {
     primary && isFocused -> MaterialTheme.colorScheme.onPrimaryContainer
     primary -> MaterialTheme.colorScheme.primary
@@ -162,7 +164,7 @@ fun TvActionButton(
     modifier = modifier
       .testTag(tag)
       .scale(scale)
-      .heightIn(min = 48.dp)
+      .heightIn(min = if (compactUi) 40.dp else 48.dp)
       .clip(RoundedCornerShape(12.dp))
       .focusable(interactionSource = interactionSource)
       .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
@@ -171,7 +173,10 @@ fun TvActionButton(
     border = BorderStroke(if (isFocused) 2.dp else 1.dp, borderColor)
   ) {
     Row(
-      modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+      modifier = Modifier.padding(
+        horizontal = if (compactUi) 14.dp else 20.dp,
+        vertical = if (compactUi) 9.dp else 12.dp
+      ),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.Center
     ) {
@@ -212,6 +217,7 @@ fun CinemaChip(
     label = "chip_scale"
   )
 
+  val compactUi = LocalUiMetrics.current.isCompact
   val bgColor = when {
     selected -> MaterialTheme.colorScheme.primary
     isFocused -> CinemaSurfaceElevated
@@ -228,7 +234,7 @@ fun CinemaChip(
     modifier = modifier
       .testTag(tag)
       .scale(scale)
-      .heightIn(min = 48.dp)
+      .heightIn(min = if (compactUi) 38.dp else 48.dp)
       .clip(RoundedCornerShape(24.dp))
       .focusable(interactionSource = interactionSource)
       .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
@@ -238,8 +244,18 @@ fun CinemaChip(
   ) {
     Box(
       modifier = Modifier.padding(
-        horizontal = if (compact) 12.dp else 18.dp,
-        vertical = if (compact) 6.dp else 10.dp
+        horizontal = when {
+          compactUi && compact -> 10.dp
+          compactUi -> 14.dp
+          compact -> 12.dp
+          else -> 18.dp
+        },
+        vertical = when {
+          compactUi && compact -> 4.dp
+          compactUi -> 8.dp
+          compact -> 6.dp
+          else -> 10.dp
+        }
       ),
       contentAlignment = Alignment.Center
     ) {
@@ -607,92 +623,5 @@ private fun StreamMetaPill(
       maxLines = 1,
       overflow = TextOverflow.Ellipsis
     )
-  }
-}
-
-enum class StreamSortOption(val label: String) {
-  DEFAULT("Default"),
-  SEEDERS("Seeders"),
-  QUALITY("Quality");
-
-  fun next(): StreamSortOption {
-    val all = entries
-    return all[(ordinal + 1) % all.size]
-  }
-}
-
-private fun qualityRank(badge: String): Int = when (badge.uppercase()) {
-  "4K" -> 5
-  "1080P" -> 4
-  "720P" -> 3
-  "480P" -> 2
-  "HLS", "HD" -> 1
-  else -> 0
-}
-
-fun filterAndSortStreams(
-  streams: List<StreamSource>,
-  qualityFilter: String,
-  sortOption: StreamSortOption
-): List<StreamSource> {
-  val filtered = if (qualityFilter == "All") {
-    streams
-  } else {
-    streams.filter { it.qualityBadge.equals(qualityFilter, ignoreCase = true) }
-  }
-  return when (sortOption) {
-    StreamSortOption.DEFAULT -> filtered
-    StreamSortOption.SEEDERS -> filtered.sortedWith(
-      compareByDescending<StreamSource> { it.seeders ?: -1 }
-        .thenByDescending { qualityRank(it.qualityBadge) }
-    )
-    StreamSortOption.QUALITY -> filtered.sortedWith(
-      compareByDescending<StreamSource> { qualityRank(it.qualityBadge) }
-        .thenByDescending { it.seeders ?: -1 }
-    )
-  }
-}
-
-@Composable
-fun StreamFilterSortBar(
-  streams: List<StreamSource>,
-  qualityFilter: String,
-  onQualityFilterChange: (String) -> Unit,
-  sortOption: StreamSortOption,
-  onSortOptionChange: (StreamSortOption) -> Unit,
-  modifier: Modifier = Modifier
-) {
-  val availableQualities = remember(streams) {
-    val preferredOrder = listOf("4K", "1080p", "720p", "480p", "HLS", "HD")
-    val present = streams.mapNotNull { it.qualityBadge.takeIf(String::isNotBlank) }.distinct()
-    val sorted = preferredOrder.filter { p -> present.any { it.equals(p, ignoreCase = true) } } +
-      present.filter { p -> preferredOrder.none { it.equals(p, ignoreCase = true) } }
-    listOf("All") + sorted
-  }
-
-  LazyRow(
-    modifier = modifier.fillMaxWidth(),
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-    verticalAlignment = Alignment.CenterVertically
-  ) {
-    item(key = "sort_toggle") {
-      CinemaChip(
-        label = "Sort: ${sortOption.label}",
-        selected = sortOption != StreamSortOption.DEFAULT,
-        onClick = { onSortOptionChange(sortOption.next()) },
-        tag = "stream_sort_toggle",
-        compact = true
-      )
-    }
-
-    items(availableQualities, key = { "q_$it" }) { quality ->
-      CinemaChip(
-        label = quality,
-        selected = qualityFilter.equals(quality, ignoreCase = true),
-        onClick = { onQualityFilterChange(quality) },
-        tag = "stream_filter_$quality",
-        compact = true
-      )
-    }
   }
 }

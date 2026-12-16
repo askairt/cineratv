@@ -54,7 +54,14 @@ data class MediaDetail(
 
 enum class StreamKind {
   DIRECT_HTTP,
-  MAGNET_OR_TORRENT
+  MAGNET_OR_TORRENT,
+
+  /**
+   * A "where to watch" pointer rather than a playable file: the app hands it to
+   * the provider's own app or website. Used by guide addons such as WatchHub,
+   * which answer with Netflix/Prime/HBO deep links instead of stream URLs.
+   */
+  EXTERNAL_LINK
 }
 
 data class StreamSource(
@@ -72,7 +79,22 @@ data class StreamSource(
   val seeders: Int? = null,
   val fileSize: String? = null,
   val audioLanguages: List<String> = emptyList(),
-  val indexer: String? = null
+  val indexer: String? = null,
+  /**
+   * Request headers the CDN expects (Referer, Origin, User-Agent...). Scraper
+   * providers are useless without them: the host answers 403 to a bare request.
+   * Only consulted on the DIRECT_HTTP path.
+   */
+  val headers: Map<String, String> = emptyMap(),
+  /** Name of the extension provider that produced this source, when it did. */
+  val providerName: String? = null,
+  /**
+   * Target for [StreamKind.EXTERNAL_LINK]: an `intent://` URI when a TV app can
+   * take it, otherwise an `https://` page. Null for playable sources.
+   */
+  val externalUrl: String? = null,
+  /** Streaming service name reported by the guide addon, e.g. "Netflix". */
+  val externalService: String? = null
 )
 
 data class AddonCatalogDef(
@@ -80,6 +102,25 @@ data class AddonCatalogDef(
   val id: String,
   val name: String
 )
+
+/**
+ * One snapshot of a stream search. Sources answer at very different speeds, so
+ * the picker renders partial snapshots instead of waiting for the slowest addon:
+ * Torrentio replies in ~1s, a scraping provider can take 40s.
+ */
+data class StreamQueryState(
+  val streams: List<StreamSource> = emptyList(),
+  val errors: List<String> = emptyList(),
+  /** Addons/providers still being queried, by display name. */
+  val pendingSources: List<String> = emptyList(),
+  /** Sources that answered, including ones that answered with nothing. */
+  val resolvedSources: List<String> = emptyList(),
+  val finished: Boolean = false,
+  /** Links before the user's quality cap, so the UI can say what was hidden. */
+  val rawStreamCount: Int = 0
+) {
+  val isSearching: Boolean get() = pendingSources.isNotEmpty()
+}
 
 data class AddonManifest(
   val id: String,
@@ -130,7 +171,17 @@ data class PlaybackRequest(
   val streamUrl: String? = null,
   val magnetUri: String? = null,
   val fileIdx: Int? = null,
-  val startPositionMs: Long = 0L
+  val startPositionMs: Long = 0L,
+  val headers: Map<String, String> = emptyMap(),
+  /**
+   * Provider that produced this stream. Set for extension-backed playback so the
+   * player can attach that provider's video interceptor (cookie/token injection).
+   */
+  val providerName: String? = null,
+  /** Addon (Torrentio, WatchHub...) that produced the stream, for same-source episode switches. */
+  val addonName: String? = null,
+  /** Release year of the title, used to re-query extension providers per episode. */
+  val releaseYear: String = ""
 )
 
 const val CINEMETA_BASE_URL = "https://v3-cinemeta.strem.io"

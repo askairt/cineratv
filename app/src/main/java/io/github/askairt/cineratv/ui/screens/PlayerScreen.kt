@@ -1,7 +1,16 @@
-package io.github.askairt.cineratv.ui.screens
+﻿package io.github.askairt.cineratv.ui.screens
 
+import android.app.PictureInPictureParams
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.util.Rational
 import android.view.KeyEvent as AndroidKeyEvent
+import android.view.View
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
@@ -17,9 +26,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -100,8 +107,13 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import io.github.askairt.cineratv.R
@@ -111,13 +123,22 @@ import io.github.askairt.cineratv.model.StreamKind
 import io.github.askairt.cineratv.model.StreamSource
 import io.github.askairt.cineratv.model.SubtitleTrack
 import io.github.askairt.cineratv.player.TorrentStreamState
+import io.github.askairt.cineratv.ui.components.PipMode
+import io.github.askairt.cineratv.ui.components.findActivity
+import io.github.askairt.cineratv.ui.player.PlayerAudioOption
+import io.github.askairt.cineratv.ui.player.PlayerAudioPanel
+import io.github.askairt.cineratv.ui.player.PlayerEpisodeStreamPanel
+import io.github.askairt.cineratv.ui.player.PlayerEpisodesPanel
+import io.github.askairt.cineratv.ui.player.PlayerGestureSurface
+import io.github.askairt.cineratv.ui.player.PlayerOverlay
+import io.github.askairt.cineratv.ui.player.PlayerScreenMode
+import io.github.askairt.cineratv.ui.player.PlayerSubtitleOverlay
+import io.github.askairt.cineratv.ui.player.PlayerSubtitlePanel
+import io.github.askairt.cineratv.ui.player.SubtitleStyle
 import io.github.askairt.cineratv.ui.components.CinemaChip
-import io.github.askairt.cineratv.ui.components.StreamFilterSortBar
-import io.github.askairt.cineratv.ui.components.StreamSortOption
 import io.github.askairt.cineratv.ui.components.StreamSourceMetadataRow
 import io.github.askairt.cineratv.ui.components.TvActionButton
 import io.github.askairt.cineratv.ui.components.TvFocusableSurface
-import io.github.askairt.cineratv.ui.components.filterAndSortStreams
 import java.util.Locale
 import io.github.askairt.cineratv.ui.components.formatBytes
 import io.github.askairt.cineratv.ui.components.formatDurationMs
@@ -130,6 +151,7 @@ import io.github.askairt.cineratv.ui.theme.StreamReadyEmerald
 import io.github.askairt.cineratv.ui.theme.TerracottaAccent
 import io.github.askairt.cineratv.ui.viewmodel.PlayerViewModel
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -143,11 +165,12 @@ fun PlayerScreen(
   val torrentState by viewModel.torrentState.collectAsStateWithLifecycle()
 
   val rootFocusRequester = remember { FocusRequester() }
+  val activity = context.findActivity()
   var showControls by remember { mutableStateOf(true) }
   var showSubtitlePicker by remember { mutableStateOf(false) }
   var showAudioPicker by remember { mutableStateOf(false) }
   var showEpisodesDrawer by remember { mutableStateOf(false) }
-  var audioTracks by remember { mutableStateOf<List<AudioTrackOption>>(emptyList()) }
+  var audioTracks by remember { mutableStateOf<List<PlayerAudioOption>>(emptyList()) }
   var isPlaying by remember { mutableStateOf(true) }
   var isBuffering by remember { mutableStateOf(true) }
   var currentPositionMs by remember { mutableLongStateOf(0L) }
@@ -156,11 +179,50 @@ fun PlayerScreen(
   var playerError by remember { mutableStateOf<String?>(null) }
   var lastInteractionTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
   var loadedUrlKey by remember { mutableStateOf<String?>(null) }
+  var telemetryEnabled by remember { mutableStateOf(true) }
+  var screenMode by remember { mutableStateOf(PlayerScreenMode.FIT) }
+  val playerViewRef = remember { mutableStateOf<PlayerView?>(null) }
+  val inPip = PipMode.isActive
 
+  val prefs = remember(context) {
+    context.getSharedPreferences("cinera_prefs", Context.MODE_PRIVATE)
+  }
+  var subtitleStyle by remember { mutableStateOf(SubtitleStyle.load(prefs)) }
+  var subtitleCues by remember { mutableStateOf<List<String>>(emptyList()) }
+  val audioManager = remember(context) {
+    context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+  }
+  var brightnessLevel by remember {
+    mutableFloatStateOf(readInitialBrightness(activity, context))
+  }
+
+  // Extension providers are useless without their request headers: most CDNs
+  // answer 403 when the Referer/Origin the extractor negotiated is missing.
+  // The factory reads the latest headers from a holder, so switching sources never
+  // rebuilds (and never re-buffers) the player.
+  val headerHolder = remember {
+    java.util.concurrent.atomic.AtomicReference<Map<String, String>>(emptyMap())
+  }
   val exoPlayer = remember(context) {
-    ExoPlayer.Builder(context).build().apply {
-      playWhenReady = true
+    val httpFactory = object : DataSource.Factory {
+      override fun createDataSource(): DataSource =
+        DefaultHttpDataSource.Factory()
+          .setDefaultRequestProperties(headerHolder.get())
+          .setAllowCrossProtocolRedirects(true)
+          .setUserAgent(
+            "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) " +
+              "Chrome/120.0.0.0 Safari/537.36"
+          )
+          .createDataSource()
     }
+    ExoPlayer.Builder(context)
+      .setMediaSourceFactory(
+        DefaultMediaSourceFactory(DefaultDataSource.Factory(context, httpFactory))
+      )
+      .build()
+      .apply {
+        playWhenReady = true
+      }
   }
 
   // Forward TorrentStreamState.Ready loopback URL to PlayerViewModel
@@ -170,8 +232,11 @@ fun PlayerScreen(
   }
 
   // Load media URL (and seamlessly attach/update selected online subtitle track)
-  LaunchedEffect(uiState.resolvedStreamUrl, uiState.selectedSubtitle) {
+  LaunchedEffect(uiState.resolvedStreamUrl, uiState.selectedSubtitle, uiState.request?.headers) {
     val url = uiState.resolvedStreamUrl ?: return@LaunchedEffect
+    // Set before prepare(): the data source factory is consulted when the media
+    // source is built, which happens on the line below.
+    headerHolder.set(uiState.request?.headers.orEmpty())
     val isSameVideo = loadedUrlKey == url
     val preservePos = if (isSameVideo) {
       exoPlayer.currentPosition.coerceAtLeast(0L)
@@ -183,6 +248,7 @@ fun PlayerScreen(
     playerError = null
     isBuffering = true
 
+    subtitleCues = emptyList()
     val mediaItemBuilder = Media3Item.Builder().setUri(Uri.parse(url))
     val sub = uiState.selectedSubtitle
     if (sub != null) {
@@ -197,6 +263,14 @@ fun PlayerScreen(
     }
 
     exoPlayer.setMediaItem(mediaItemBuilder.build())
+    // "Off" must also silence subtitles embedded in the container (many MKV/HLS
+    // streams auto-select one from the device language). Re-enable text tracks
+    // when the user picks an online subtitle.
+    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+      .buildUpon()
+      .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+      .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, sub == null)
+      .build()
     exoPlayer.prepare()
     if (preservePos > 3_000L) {
       exoPlayer.seekTo(preservePos)
@@ -223,6 +297,12 @@ fun PlayerScreen(
 
       override fun onTracksChanged(tracks: Tracks) {
         audioTracks = extractAudioTracks(tracks)
+      }
+
+      override fun onCues(cueGroup: CueGroup) {
+        subtitleCues = cueGroup.cues.mapNotNull { cue ->
+          cue.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        }
       }
 
       override fun onPlayerError(error: PlaybackException) {
@@ -276,20 +356,41 @@ fun PlayerScreen(
     lastInteractionTick = System.currentTimeMillis()
   }
 
-  fun seekRelative(deltaMs: Long) {
+  fun seekRelative(deltaMs: Long, bump: Boolean = true) {
     val target = (exoPlayer.currentPosition + deltaMs).coerceAtLeast(0L)
     exoPlayer.seekTo(if (durationMs > 0L) target.coerceAtMost(durationMs) else target)
     currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-    bumpControls()
+    if (bump) bumpControls()
   }
 
-  fun togglePlayPause() {
-    if (exoPlayer.isPlaying) {
-      exoPlayer.pause()
-    } else {
-      exoPlayer.play()
+  fun togglePlayPause(bump: Boolean = true): Boolean {
+    val willPlay = !exoPlayer.playWhenReady
+    if (willPlay) exoPlayer.play() else exoPlayer.pause()
+    if (bump) bumpControls()
+    return willPlay
+  }
+
+  fun readVolumeFraction(): Float {
+    val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+    val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+    return (current.toFloat() / max.toFloat()).coerceIn(0f, 1f)
+  }
+
+  fun applyVolumeFraction(fraction: Float) {
+    val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+    val index = (fraction.coerceIn(0f, 1f) * max).roundToInt().coerceIn(0, max)
+    runCatching { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, index, 0) }
+  }
+
+  fun applyBrightnessFraction(fraction: Float) {
+    val clamped = fraction.coerceIn(0.01f, 1f)
+    brightnessLevel = clamped
+    val window = activity?.window ?: return
+    runCatching {
+      val attributes = window.attributes
+      attributes.screenBrightness = clamped
+      window.attributes = attributes
     }
-    bumpControls()
   }
 
   fun cycleSpeed() {
@@ -300,7 +401,7 @@ fun PlayerScreen(
     bumpControls()
   }
 
-  fun selectAudioTrack(option: AudioTrackOption) {
+  fun selectAudioTrack(option: PlayerAudioOption) {
     val audioGroups = exoPlayer.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
     val targetGroup = audioGroups.getOrNull(option.groupIndex) ?: return
     val override = TrackSelectionOverride(targetGroup.mediaTrackGroup, listOf(option.trackIndex))
@@ -313,12 +414,89 @@ fun PlayerScreen(
     bumpControls()
   }
 
-  val anyModalOpen = showSubtitlePicker || showAudioPicker || showEpisodesDrawer
+  fun enterPictureInPicture() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
+      // Match the decoded video's aspect ratio so an ultrawide film is not
+      // letterboxed inside a 16:9 thumbnail. Fall back to 16:9 before the
+      // first frame reports its size.
+      val videoSize = exoPlayer.videoSize
+      val ratio = if (videoSize.width > 0 && videoSize.height > 0) {
+        val value = videoSize.width.toFloat() / videoSize.height.toFloat()
+        // The system throws IllegalArgumentException outside 0.418..2.39,
+        // and scope films sit right at or past the upper edge (2.40:1).
+        when {
+          value > 2.38f -> Rational(238, 100)
+          value < 0.42f -> Rational(42, 100)
+          else -> Rational(videoSize.width, videoSize.height)
+        }
+      } else {
+        Rational(16, 9)
+      }
+      val params = PictureInPictureParams.Builder()
+        .setAspectRatio(ratio)
+        .setSeamlessResizeEnabled(true)
+        .build()
+      runCatching { activity.enterPictureInPictureMode(params) }
+        .onFailure {
+          Toast.makeText(context, "Picture-in-Picture is not available right now.", Toast.LENGTH_SHORT).show()
+        }
+    } else {
+      Toast.makeText(
+        context,
+        "Picture-in-Picture needs Android 8 or newer.",
+        Toast.LENGTH_SHORT
+      ).show()
+    }
+    bumpControls()
+  }
+
+  /**
+   * Opens Android's cast/screen-mirroring settings. Stream hand-off to a
+   * Chromecast receiver needs the Cast SDK and a registered app id, which this
+   * build does not ship; mirroring the screen is what actually works today.
+   */
+  fun openCastSettings() {
+    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      Intent(Settings.ACTION_CAST_SETTINGS)
+    } else {
+      Intent(Settings.ACTION_WIRELESS_SETTINGS)
+    }
+    try {
+      context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: Throwable) {
+      Toast.makeText(context, "Cast settings are not available on this device.", Toast.LENGTH_SHORT).show()
+    }
+    bumpControls()
+  }
+
+  val episodeStreamVisible = uiState.pendingEpisodeForStreams != null &&
+    (uiState.pendingEpisodeStreams.isNotEmpty() || uiState.pendingEpisodeDone)
+
+  val anyModalOpen = showSubtitlePicker || showAudioPicker || showEpisodesDrawer || episodeStreamVisible
+
+  // Keep the PlayerView's fit mode in sync with the Screen chip.
+  LaunchedEffect(screenMode) {
+    playerViewRef.value?.resizeMode = screenMode.resizeMode
+  }
+
+  // Entering PiP shrinks the whole composition into the thumbnail; every
+  // overlay must be gone before that happens, or the OSD covers the video.
+  LaunchedEffect(inPip) {
+    if (inPip) {
+      showControls = false
+      showSubtitlePicker = false
+      showAudioPicker = false
+      showEpisodesDrawer = false
+      viewModel.clearPendingEpisodeStreams()
+    }
+  }
 
   BackHandler {
     when {
-      showEpisodesDrawer && uiState.pendingEpisodeForStreams != null -> {
+      episodeStreamVisible -> {
         viewModel.clearPendingEpisodeStreams()
+        showEpisodesDrawer = true
+        bumpControls()
       }
       showEpisodesDrawer -> {
         showEpisodesDrawer = false
@@ -395,14 +573,6 @@ fun PlayerScreen(
           else -> false
         }
       }
-      .clickable(
-        interactionSource = remember { MutableInteractionSource() },
-        indication = null
-      ) {
-        if (!anyModalOpen) {
-          if (showControls) showControls = false else bumpControls()
-        }
-      }
       .testTag("player_screen")
   ) {
     // 1. Media3 Video Surface (renders video + external SRT/VTT subtitles)
@@ -412,6 +582,11 @@ fun PlayerScreen(
           player = exoPlayer
           useController = false
           keepScreenOn = true
+          resizeMode = screenMode.resizeMode
+          // Captions are drawn by PlayerSubtitleOverlay in Compose; hiding the
+          // built-in SubtitleView stops it being zoomed/cropped in Fill mode.
+          subtitleView?.visibility = View.GONE
+          playerViewRef.value = this
         }
       },
       modifier = Modifier.fillMaxSize()
@@ -419,7 +594,7 @@ fun PlayerScreen(
 
     // 2. Logo-Fill Buffering Overlay (shown during initial torrent buffering)
     val magnetWaiting = uiState.isMagnetPlayback && uiState.resolvedStreamUrl == null
-    if (magnetWaiting) {
+    if (magnetWaiting && !inPip) {
       LogoFillBufferingOverlay(
         title = uiState.request?.title ?: "Magnet Stream",
         subtitle = uiState.request?.subtitle.orEmpty(),
@@ -480,8 +655,36 @@ fun PlayerScreen(
         }
       }
     } else {
-      // Center buffering spinner when ExoPlayer buffers mid-stream
-      if (isBuffering) {
+      // 0. Touch gestures on the video surface: single tap toggles the OSD,
+      // double tap seeks -10s/+10s or plays/pauses, vertical swipe on the left
+      // adjusts volume and on the right adjusts brightness.
+      PlayerGestureSurface(
+        enabled = !anyModalOpen && !inPip,
+        onTap = {
+          if (showControls) showControls = false else bumpControls()
+        },
+        onSeekBy = { delta -> seekRelative(delta, bump = false) },
+        onTogglePlayPause = { togglePlayPause(bump = false) },
+        currentBrightness = { brightnessLevel },
+        onBrightnessChange = ::applyBrightnessFraction,
+        currentVolume = ::readVolumeFraction,
+        onVolumeChange = ::applyVolumeFraction
+      )
+
+      // Compose-drawn subtitles: independent of the PlayerView zoom, and
+      // styled by the user's colour/size/background choices.
+      if (!inPip && !anyModalOpen && uiState.selectedSubtitle != null && subtitleCues.isNotEmpty()) {
+        PlayerSubtitleOverlay(
+          cues = subtitleCues,
+          style = subtitleStyle,
+          bottomPadding = if (showControls) 150.dp else 26.dp,
+          modifier = Modifier.align(Alignment.BottomCenter)
+        )
+      }
+
+      // Center buffering spinner when ExoPlayer buffers mid-stream.
+      // Suppressed in PiP: a 54dp spinner fills the thumbnail.
+      if (isBuffering && !inPip) {
         CircularProgressIndicator(
           color = ProjectorAmber,
           modifier = Modifier
@@ -490,298 +693,157 @@ fun PlayerScreen(
         )
       }
 
-      // 4. Custom Cinema Dark OSD (Top Header + Episodes/Subtitles/Speed + Bottom Timeline)
+      val isSeries = uiState.request?.mediaType == MediaType.SERIES && uiState.seriesEpisodes.isNotEmpty()
+
+      // 4. Player OSD: top (back / cast / PiP) and the bottom dock (transport + settings rail).
+      // Never drawn in PiP — the PiP window shows the video only.
       AnimatedVisibility(
-        visible = showControls && !anyModalOpen,
+        visible = showControls && !anyModalOpen && !inPip,
         enter = fadeIn(),
         exit = fadeOut(),
         modifier = Modifier.fillMaxSize()
       ) {
-        val isSeries = uiState.request?.mediaType == MediaType.SERIES && uiState.seriesEpisodes.isNotEmpty()
-        Box(
-          modifier = Modifier
-            .fillMaxSize()
-            .background(
-              Brush.verticalGradient(
-                listOf(
-                  CinemaObsidian.copy(alpha = 0.85f),
-                  Color.Transparent,
-                  CinemaObsidian.copy(alpha = 0.90f)
-                )
-              )
-            )
-            .padding(24.dp)
-        ) {
-          // Top bar: Back + Title + P2P telemetry + Episodes + Subtitles + Speed
-          Row(
-            modifier = Modifier
-              .align(Alignment.TopStart)
-              .fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(14.dp),
-              modifier = Modifier.weight(1f)
-            ) {
-              TvActionButton(
-                label = "Back",
-                icon = Icons.AutoMirrored.Filled.ArrowBack,
-                onClick = onExit,
-                primary = false,
-                tag = "player_back_button"
-              )
-              Column {
-                Text(
-                  text = uiState.request?.title ?: "Now Playing",
-                  style = MaterialTheme.typography.titleLarge,
-                  color = MaterialTheme.colorScheme.onBackground,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis
-                )
-                val sub = uiState.request?.subtitle.orEmpty()
-                if (sub.isNotBlank()) {
-                  Text(
-                    text = sub,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                  )
-                }
-              }
-            }
-
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-              val readyTorrent = torrentState as? TorrentStreamState.Ready
-              if (readyTorrent != null) {
-                Surface(
-                  shape = RoundedCornerShape(10.dp),
-                  color = CinemaSurface.copy(alpha = 0.85f),
-                  border = BorderStroke(1.dp, StreamReadyEmerald.copy(alpha = 0.5f))
-                ) {
-                  Text(
-                    text = "P2P • ${readyTorrent.peers} peers • ${formatBytes(readyTorrent.downloadRateBps)}/s",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = StreamReadyEmerald,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                  )
-                }
-              }
-
-              if (isSeries) {
-                TvActionButton(
-                  label = "Episodes",
-                  icon = Icons.Filled.QueuePlayNext,
-                  onClick = {
-                    viewModel.clearPendingEpisodeStreams()
-                    showEpisodesDrawer = true
-                  },
-                  primary = false,
-                  tag = "player_episodes_button"
-                )
-              }
-
-              val activeAudio = audioTracks.firstOrNull { it.isSelected }
-              TvActionButton(
-                label = activeAudio?.languageCode?.takeIf { it != "UND" }?.let { "Audio: $it" } ?: "Audio",
-                icon = Icons.Filled.Audiotrack,
-                onClick = {
-                  audioTracks = extractAudioTracks(exoPlayer.currentTracks)
-                  showAudioPicker = true
-                },
-                primary = audioTracks.size > 1,
-                tag = "player_audio_button"
-              )
-
-              TvActionButton(
-                label = uiState.selectedSubtitle?.langCode?.uppercase() ?: "Subtitles",
-                icon = Icons.Filled.Subtitles,
-                onClick = {
-                  showSubtitlePicker = true
-                  if (uiState.subtitles.isEmpty() && !uiState.isLoadingSubtitles) {
-                    viewModel.loadOnlineSubtitles()
-                  }
-                },
-                primary = uiState.selectedSubtitle != null,
-                tag = "player_subtitles_button"
-              )
-
-              TvActionButton(
-                label = "${playbackSpeed}x",
-                icon = Icons.Filled.Speed,
-                onClick = ::cycleSpeed,
-                primary = false,
-                tag = "player_speed_button"
-              )
-            }
-          }
-
-          // Bottom Transport & Seek Bar
-          Column(
-            modifier = Modifier
-              .align(Alignment.BottomCenter)
-              .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-          ) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically
-            ) {
-              Text(
-                text = formatDurationMs(currentPositionMs),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurface
-              )
-              Text(
-                text = if (durationMs > 0L) formatDurationMs(durationMs) else "--:--",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-              )
-            }
-
-            Slider(
-              value = if (durationMs > 0L) {
-                (currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-              } else {
-                0f
-              },
-              onValueChange = { fraction ->
-                if (durationMs > 0L) {
-                  val target = (fraction * durationMs).toLong()
-                  exoPlayer.seekTo(target)
-                  currentPositionMs = target
-                  bumpControls()
-                }
-              },
-              colors = SliderDefaults.colors(
-                thumbColor = ProjectorAmber,
-                activeTrackColor = ProjectorAmber,
-                inactiveTrackColor = CinemaOutline
-              ),
-              modifier = Modifier
-                .fillMaxWidth()
-                .testTag("player_seek_slider")
-            )
-
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.Center,
-              verticalAlignment = Alignment.CenterVertically
-            ) {
-              TvActionButton(
-                label = "-10s",
-                icon = Icons.Filled.Replay10,
-                onClick = { seekRelative(-10_000L) },
-                primary = false,
-                tag = "player_rewind_button"
-              )
-              Spacer(Modifier.width(14.dp))
-              TvActionButton(
-                label = if (isPlaying) "Pause" else "Play",
-                icon = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                onClick = ::togglePlayPause,
-                primary = true,
-                tag = "player_play_pause_button"
-              )
-              Spacer(Modifier.width(14.dp))
-              TvActionButton(
-                label = "+10s",
-                icon = Icons.Filled.Forward10,
-                onClick = { seekRelative(10_000L) },
-                primary = false,
-                tag = "player_forward_button"
-              )
-
-              val nextEp = uiState.nextEpisode
-              if (nextEp != null) {
-                Spacer(Modifier.width(14.dp))
-                TvActionButton(
-                  label = "Next: S${nextEp.season}E${nextEp.episode}",
-                  icon = Icons.Filled.SkipNext,
-                  onClick = {
-                    showEpisodesDrawer = true
-                    viewModel.queryStreamsForEpisode(nextEp)
-                  },
-                  primary = false,
-                  tag = "player_next_episode_button"
-                )
-              }
-            }
-          }
-        }
-      }
-
-      // 5. Online Subtitles Picker Overlay
-      if (showSubtitlePicker) {
-        SubtitlePickerOverlay(
-          subtitles = uiState.subtitles,
-          selectedSubtitle = uiState.selectedSubtitle,
-          isLoading = uiState.isLoadingSubtitles,
-          onSelect = { track ->
-            viewModel.selectSubtitle(track)
-            showSubtitlePicker = false
+        PlayerOverlay(
+          title = uiState.request?.title ?: "Now Playing",
+          subtitle = uiState.request?.subtitle.orEmpty(),
+          isPlaying = isPlaying,
+          isBuffering = isBuffering,
+          currentPositionMs = currentPositionMs,
+          durationMs = durationMs,
+          playbackSpeed = playbackSpeed,
+          screenMode = screenMode,
+          telemetryEnabled = telemetryEnabled,
+          torrentState = torrentState,
+          isSeries = isSeries,
+          audioTrackCount = audioTracks.size,
+          subtitleLabel = uiState.selectedSubtitle?.displayLanguage,
+          onBack = onExit,
+          onCast = ::openCastSettings,
+          onPictureInPicture = ::enterPictureInPicture,
+          onTogglePlay = { togglePlayPause() },
+          onSeek = { target ->
+            exoPlayer.seekTo(target)
+            currentPositionMs = target
             bumpControls()
           },
-          onRefresh = { viewModel.loadOnlineSubtitles() },
-          onDismiss = {
-            showSubtitlePicker = false
+          onSeekRelative = { delta -> seekRelative(delta) },
+          onOpenAudio = {
+            audioTracks = extractAudioTracks(exoPlayer.currentTracks)
+            showAudioPicker = true
             bumpControls()
-          }
-        )
-      }
-
-      // 5b. Audio Track Picker Overlay
-      if (showAudioPicker) {
-        AudioTrackPickerOverlay(
-          audioTracks = audioTracks,
-          onSelect = { option ->
-            selectAudioTrack(option)
-            showAudioPicker = false
           },
-          onDismiss = {
-            showAudioPicker = false
+          onOpenSubtitles = {
+            showSubtitlePicker = true
+            if (uiState.subtitles.isEmpty() && !uiState.isLoadingSubtitles) {
+              viewModel.loadOnlineSubtitles()
+            }
             bumpControls()
-          }
-        )
-      }
-
-      // 6. Series Up-Next & Episodes Drawer Overlay
-      if (showEpisodesDrawer) {
-        PlayerEpisodesOverlay(
-          seriesTitle = uiState.request?.title ?: "Episodes",
-          currentEpisodeId = uiState.request?.episodeId,
-          nextEpisodeId = uiState.nextEpisode?.id,
-          episodes = uiState.seriesEpisodes,
-          pendingEpisode = uiState.pendingEpisodeForStreams,
-          pendingStreams = uiState.pendingEpisodeStreams,
-          pendingErrors = uiState.pendingEpisodeErrors,
-          isLoadingPendingStreams = uiState.isLoadingPendingEpisodeStreams,
-          onSelectEpisode = { ep -> viewModel.queryStreamsForEpisode(ep) },
-          onBackToEpisodes = { viewModel.clearPendingEpisodeStreams() },
-          onSelectStream = { ep, stream ->
-            viewModel.saveProgress(
-              exoPlayer.currentPosition.coerceAtLeast(0L),
-              exoPlayer.duration.coerceAtLeast(0L)
-            )
-            loadedUrlKey = null
-            showEpisodesDrawer = false
-            viewModel.playEpisodeStream(ep, stream)
           },
-          onDismiss = {
+          onToggleTelemetry = {
+            telemetryEnabled = !telemetryEnabled
+            bumpControls()
+          },
+          onCycleScreenMode = {
+            screenMode = screenMode.next()
+            bumpControls()
+          },
+          onCycleSpeed = ::cycleSpeed,
+          onOpenEpisodes = {
             viewModel.clearPendingEpisodeStreams()
-            showEpisodesDrawer = false
+            showEpisodesDrawer = true
             bumpControls()
           }
         )
       }
+
+      // 5. Translucent side drawers: episodes on the left, pickers on the right.
+      PlayerEpisodesPanel(
+        visible = showEpisodesDrawer && !inPip,
+        seriesTitle = uiState.request?.title ?: "Episodes",
+        currentEpisodeId = uiState.request?.episodeId,
+        nextEpisodeId = uiState.nextEpisode?.id,
+        episodes = uiState.seriesEpisodes,
+        onSelectEpisode = { ep ->
+          // Same-provider auto-play handles the common case; the stream drawer
+          // only appears if that provider has nothing for this episode.
+          showEpisodesDrawer = false
+          viewModel.playNextEpisode(ep)
+        },
+        onDismiss = {
+          showEpisodesDrawer = false
+          bumpControls()
+        }
+      )
+
+      PlayerAudioPanel(
+        visible = showAudioPicker && !inPip,
+        tracks = audioTracks,
+        onSelect = { option ->
+          selectAudioTrack(option)
+          showAudioPicker = false
+        },
+        onDismiss = {
+          showAudioPicker = false
+          bumpControls()
+        }
+      )
+
+      PlayerSubtitlePanel(
+        visible = showSubtitlePicker && !inPip,
+        subtitles = uiState.subtitles,
+        selectedUrl = uiState.selectedSubtitle?.url,
+        isLoading = uiState.isLoadingSubtitles,
+        style = subtitleStyle,
+        onStyleChange = { next ->
+          subtitleStyle = next
+          next.save(prefs)
+        },
+        onSelect = { track ->
+          viewModel.selectSubtitle(track)
+          showSubtitlePicker = false
+          bumpControls()
+        },
+        onRefresh = { viewModel.loadOnlineSubtitles() },
+        onDismiss = {
+          showSubtitlePicker = false
+          bumpControls()
+        }
+      )
+
+      PlayerEpisodeStreamPanel(
+        visible = episodeStreamVisible && !inPip,
+        episode = uiState.pendingEpisodeForStreams,
+        streams = uiState.pendingEpisodeStreams,
+        errors = uiState.pendingEpisodeErrors,
+        isLoading = uiState.isLoadingPendingEpisodeStreams,
+        onSelectStream = { ep, stream ->
+          viewModel.saveProgress(
+            exoPlayer.currentPosition.coerceAtLeast(0L),
+            exoPlayer.duration.coerceAtLeast(0L)
+          )
+          loadedUrlKey = null
+          viewModel.playEpisodeStream(ep, stream)
+        },
+        onBack = {
+          viewModel.clearPendingEpisodeStreams()
+          showEpisodesDrawer = true
+        },
+        onDismiss = {
+          viewModel.clearPendingEpisodeStreams()
+          bumpControls()
+        }
+      )
     }
   }
+}
+
+private fun readInitialBrightness(activity: android.app.Activity?, context: Context): Float {
+  val windowBrightness = activity?.window?.attributes?.screenBrightness ?: -1f
+  if (windowBrightness >= 0f) return windowBrightness.coerceIn(0.01f, 1f)
+  val systemBrightness = runCatching {
+    Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+  }.getOrDefault(128)
+  return (systemBrightness / 255f).coerceIn(0.01f, 1f)
 }
 
 /**
@@ -988,631 +1050,10 @@ private fun LogoFillBufferingOverlay(
   }
 }
 
-@Composable
-private fun PlayerEpisodesOverlay(
-  seriesTitle: String,
-  currentEpisodeId: String?,
-  nextEpisodeId: String?,
-  episodes: List<EpisodeItem>,
-  pendingEpisode: EpisodeItem?,
-  pendingStreams: List<StreamSource>,
-  pendingErrors: List<String>,
-  isLoadingPendingStreams: Boolean,
-  onSelectEpisode: (EpisodeItem) -> Unit,
-  onBackToEpisodes: () -> Unit,
-  onSelectStream: (EpisodeItem, StreamSource) -> Unit,
-  onDismiss: () -> Unit
-) {
-  val seasons = remember(episodes) {
-    episodes.map { it.season }.distinct().sorted()
-  }
-  val currentEpSeason = remember(episodes, currentEpisodeId) {
-    episodes.firstOrNull { it.id == currentEpisodeId }?.season
-      ?: seasons.firstOrNull { it > 0 }
-      ?: seasons.firstOrNull()
-      ?: 1
-  }
-  var selectedSeason by remember(currentEpSeason) { mutableIntStateOf(currentEpSeason) }
-
-  val visibleEpisodes = remember(episodes, selectedSeason) {
-    val currentIdx = episodes.indexOfFirst { it.id == currentEpisodeId }
-    val seasonList = episodes.filter { it.season == selectedSeason }
-    if (selectedSeason == currentEpSeason && currentIdx >= 0) {
-      // Show upcoming episodes first (from current episode onward), then earlier ones in the season
-      val seasonCurIdx = seasonList.indexOfFirst { it.id == currentEpisodeId }
-      if (seasonCurIdx > 0) {
-        seasonList.subList(seasonCurIdx, seasonList.size) + seasonList.subList(0, seasonCurIdx)
-      } else {
-        seasonList
-      }
-    } else {
-      seasonList
-    }
-  }
-
-  Box(
-    modifier = Modifier
-      .fillMaxSize()
-      .background(CinemaObsidian.copy(alpha = 0.84f))
-      .padding(24.dp)
-      .testTag("player_episodes_overlay"),
-    contentAlignment = Alignment.Center
-  ) {
-    Surface(
-      modifier = Modifier
-        .widthIn(max = 740.dp)
-        .fillMaxWidth()
-        .fillMaxHeight(0.84f),
-      shape = RoundedCornerShape(22.dp),
-      color = CinemaSurface,
-      border = BorderStroke(1.5.dp, ProjectorAmber.copy(alpha = 0.65f))
-    ) {
-      Column(
-        modifier = Modifier
-          .fillMaxSize()
-          .padding(22.dp)
-      ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.weight(1f)
-          ) {
-            if (pendingEpisode != null) {
-              IconButton(
-                onClick = onBackToEpisodes,
-                modifier = Modifier.size(48.dp)
-              ) {
-                Icon(
-                  imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                  contentDescription = "Back to episodes",
-                  tint = ProjectorAmber
-                )
-              }
-            }
-            Column {
-              Text(
-                text = if (pendingEpisode != null) {
-                  "Select Stream • S${pendingEpisode.season}E${pendingEpisode.episode}"
-                } else {
-                  "Up Next & Episodes"
-                },
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground
-              )
-              Text(
-                text = pendingEpisode?.title ?: seriesTitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = ProjectorAmber,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-              )
-            }
-          }
-
-          IconButton(
-            onClick = onDismiss,
-            modifier = Modifier
-              .size(48.dp)
-              .testTag("player_episodes_close")
-          ) {
-            Icon(
-              imageVector = Icons.Filled.Close,
-              contentDescription = "Close episodes drawer",
-              tint = MaterialTheme.colorScheme.onSurface
-            )
-          }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        if (pendingEpisode != null) {
-          // Inline stream picker for the chosen next episode
-          when {
-            isLoadingPendingStreams -> {
-              Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                  CircularProgressIndicator(color = ProjectorAmber)
-                  Spacer(Modifier.height(12.dp))
-                  Text(
-                    text = "Finding streams for S${pendingEpisode.season}E${pendingEpisode.episode}…",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                  )
-                }
-              }
-            }
-            pendingStreams.isEmpty() -> {
-              Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Column(
-                  horizontalAlignment = Alignment.CenterHorizontally,
-                  verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                  Text(
-                    text = "No streams returned for this episode.",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground
-                  )
-                  if (pendingErrors.isNotEmpty()) {
-                    Text(
-                      text = pendingErrors.joinToString("\n"),
-                      style = MaterialTheme.typography.labelSmall,
-                      color = MaterialTheme.colorScheme.error
-                    )
-                  }
-                  TvActionButton(
-                    label = "Back to Episodes",
-                    icon = Icons.AutoMirrored.Filled.ArrowBack,
-                    onClick = onBackToEpisodes,
-                    primary = false,
-                    tag = "player_episode_streams_back"
-                  )
-                }
-              }
-            }
-            else -> {
-              var qualityFilter by remember { mutableStateOf("All") }
-              var sortOption by remember { mutableStateOf(StreamSortOption.SEEDERS) }
-              val visiblePendingStreams = remember(pendingStreams, qualityFilter, sortOption) {
-                filterAndSortStreams(pendingStreams, qualityFilter, sortOption)
-              }
-
-              StreamFilterSortBar(
-                streams = pendingStreams,
-                qualityFilter = qualityFilter,
-                onQualityFilterChange = { qualityFilter = it },
-                sortOption = sortOption,
-                onSortOptionChange = { sortOption = it }
-              )
-              Spacer(Modifier.height(10.dp))
-
-              LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(vertical = 4.dp)
-              ) {
-                items(visiblePendingStreams, key = { it.id }) { stream ->
-                  TvFocusableSurface(
-                    onClick = { onSelectStream(pendingEpisode, stream) },
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .testTag("player_ep_stream_${stream.id}"),
-                    shape = RoundedCornerShape(14.dp),
-                    focusedScale = 1.02f
-                  ) { isFocused ->
-                    Row(
-                      modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                      verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                      Box(
-                        modifier = Modifier
-                          .clip(RoundedCornerShape(8.dp))
-                          .background(
-                            if (stream.kind == StreamKind.MAGNET_OR_TORRENT) {
-                              TerracottaAccent.copy(alpha = 0.22f)
-                            } else {
-                              StreamReadyEmerald.copy(alpha = 0.22f)
-                            }
-                          )
-                          .padding(horizontal = 8.dp, vertical = 4.dp)
-                      ) {
-                        Text(
-                          text = stream.qualityBadge,
-                          style = MaterialTheme.typography.labelMedium,
-                          color = if (stream.kind == StreamKind.MAGNET_OR_TORRENT) {
-                            TerracottaAccent
-                          } else {
-                            StreamReadyEmerald
-                          }
-                        )
-                      }
-                      Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                          text = stream.title,
-                          style = MaterialTheme.typography.titleSmall,
-                          color = if (isFocused) ProjectorAmber else MaterialTheme.colorScheme.onSurface,
-                          maxLines = 1,
-                          overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                          text = stream.description,
-                          style = MaterialTheme.typography.bodyMedium,
-                          color = MaterialTheme.colorScheme.onSurfaceVariant,
-                          maxLines = 2,
-                          overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        StreamSourceMetadataRow(stream = stream)
-                      }
-                      Icon(
-                        imageVector = Icons.Filled.PlayArrow,
-                        contentDescription = "Play episode stream",
-                        tint = if (isFocused) ProjectorAmber else MaterialTheme.colorScheme.onSurfaceVariant
-                      )
-                    }
-                  }
-                }
-              }
-            }
-          }
-        } else {
-          // Season selector chips
-          if (seasons.size > 1) {
-            LazyRow(
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              contentPadding = PaddingValues(bottom = 12.dp)
-            ) {
-              items(seasons, key = { it }) { sNum ->
-                CinemaChip(
-                  label = if (sNum == 0) "Specials" else "Season $sNum",
-                  selected = selectedSeason == sNum,
-                  onClick = { selectedSeason = sNum },
-                  tag = "player_season_chip_$sNum"
-                )
-              }
-            }
-          }
-
-          // Episodes list (Current + Up Next at top!)
-          LazyColumn(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(vertical = 4.dp)
-          ) {
-            items(visibleEpisodes, key = { it.id }) { ep ->
-              val isCurrent = ep.id == currentEpisodeId
-              val isUpNext = ep.id == nextEpisodeId
-              TvFocusableSurface(
-                onClick = { onSelectEpisode(ep) },
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .testTag("player_episode_row_${ep.id}"),
-                shape = RoundedCornerShape(14.dp),
-                focusedScale = 1.02f
-              ) { isFocused ->
-                Row(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(12.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                  Box(
-                    modifier = Modifier
-                      .width(124.dp)
-                      .aspectRatio(16f / 9f)
-                      .clip(RoundedCornerShape(8.dp))
-                      .background(CinemaSurfaceHigh)
-                  ) {
-                    if (!ep.thumbnailUrl.isNullOrBlank()) {
-                      AsyncImage(
-                        model = ep.thumbnailUrl,
-                        contentDescription = ep.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                      )
-                    }
-                    Box(
-                      modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(5.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(CinemaObsidian.copy(alpha = 0.85f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                      Text(
-                        text = "S${ep.season}E${ep.episode}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ProjectorAmber
-                      )
-                    }
-                  }
-
-                  Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Row(
-                      verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                      if (isCurrent) {
-                        Surface(
-                          shape = RoundedCornerShape(6.dp),
-                          color = ProjectorAmber.copy(alpha = 0.22f)
-                        ) {
-                          Text(
-                            text = "NOW PLAYING",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ProjectorAmber,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                          )
-                        }
-                      } else if (isUpNext) {
-                        Surface(
-                          shape = RoundedCornerShape(6.dp),
-                          color = StreamReadyEmerald.copy(alpha = 0.22f)
-                        ) {
-                          Text(
-                            text = "UP NEXT",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StreamReadyEmerald,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                          )
-                        }
-                      }
-                      if (ep.released.isNotBlank()) {
-                        Text(
-                          text = ep.released,
-                          style = MaterialTheme.typography.labelSmall,
-                          color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                      }
-                    }
-
-                    Text(
-                      text = "${ep.episode}. ${ep.title}",
-                      style = MaterialTheme.typography.titleSmall,
-                      color = if (isFocused || isCurrent) ProjectorAmber else MaterialTheme.colorScheme.onSurface,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis
-                    )
-                    if (ep.overview.isNotBlank()) {
-                      Text(
-                        text = ep.overview,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                      )
-                    }
-                  }
-
-                  Icon(
-                    imageVector = Icons.Filled.PlayArrow,
-                    contentDescription = "Watch episode",
-                    tint = if (isFocused || isUpNext) ProjectorAmber else MaterialTheme.colorScheme.onSurfaceVariant
-                  )
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun SubtitlePickerOverlay(
-  subtitles: List<SubtitleTrack>,
-  selectedSubtitle: SubtitleTrack?,
-  isLoading: Boolean,
-  onSelect: (SubtitleTrack?) -> Unit,
-  onRefresh: () -> Unit,
-  onDismiss: () -> Unit
-) {
-  Box(
-    modifier = Modifier
-      .fillMaxSize()
-      .background(CinemaObsidian.copy(alpha = 0.82f))
-      .padding(24.dp)
-      .testTag("subtitle_picker_overlay"),
-    contentAlignment = Alignment.Center
-  ) {
-    Surface(
-      modifier = Modifier
-        .widthIn(max = 600.dp)
-        .fillMaxWidth()
-        .fillMaxHeight(0.80f),
-      shape = RoundedCornerShape(22.dp),
-      color = CinemaSurface,
-      border = BorderStroke(1.5.dp, ProjectorAmber.copy(alpha = 0.65f))
-    ) {
-      Column(
-        modifier = Modifier
-          .fillMaxSize()
-          .padding(22.dp)
-      ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = "Online Subtitles",
-              style = MaterialTheme.typography.headlineMedium,
-              color = MaterialTheme.colorScheme.onBackground
-            )
-            Text(
-              text = "OpenSubtitles v3 (No API Key) & Enabled Subtitle Addons",
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-          }
-          Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(
-              onClick = onRefresh,
-              modifier = Modifier
-                .size(48.dp)
-                .testTag("subtitle_refresh_button")
-            ) {
-              Icon(
-                imageVector = Icons.Filled.Refresh,
-                contentDescription = "Refresh online subtitles",
-                tint = ProjectorAmber
-              )
-            }
-            IconButton(
-              onClick = onDismiss,
-              modifier = Modifier
-                .size(48.dp)
-                .testTag("subtitle_picker_close")
-            ) {
-              Icon(
-                imageVector = Icons.Filled.Close,
-                contentDescription = "Close subtitles",
-                tint = MaterialTheme.colorScheme.onSurface
-              )
-            }
-          }
-        }
-
-        Spacer(Modifier.height(14.dp))
-
-        if (isLoading) {
-          Box(
-            modifier = Modifier
-              .weight(1f)
-              .fillMaxWidth(),
-            contentAlignment = Alignment.Center
-          ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-              CircularProgressIndicator(color = ProjectorAmber)
-              Spacer(Modifier.height(12.dp))
-              Text(
-                text = "Searching online subtitles…",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-              )
-            }
-          }
-        } else {
-          LazyColumn(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(vertical = 4.dp)
-          ) {
-            item(key = "subtitle_off") {
-              val isOff = selectedSubtitle == null
-              TvFocusableSurface(
-                onClick = { onSelect(null) },
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .testTag("subtitle_option_off"),
-                shape = RoundedCornerShape(12.dp),
-                focusedScale = 1.02f
-              ) { isFocused ->
-                Row(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                  Text(
-                    text = "Off (Disable Subtitles)",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = if (isFocused || isOff) ProjectorAmber else MaterialTheme.colorScheme.onSurface
-                  )
-                  if (isOff) {
-                    Icon(
-                      imageVector = Icons.Filled.Check,
-                      contentDescription = "Selected",
-                      tint = ProjectorAmber
-                    )
-                  }
-                }
-              }
-            }
-
-            if (subtitles.isEmpty()) {
-              item(key = "subtitle_empty") {
-                Surface(
-                  modifier = Modifier.fillMaxWidth(),
-                  shape = RoundedCornerShape(12.dp),
-                  color = CinemaSurfaceHigh
-                ) {
-                  Text(
-                    text = "No online subtitles found for this video. Subtitles require a movie or episode selected from the catalog (with an IMDb ID).",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp)
-                  )
-                }
-              }
-            } else {
-              items(subtitles, key = { it.id + it.url }) { track ->
-                val isSelected = selectedSubtitle?.url == track.url
-                TvFocusableSurface(
-                  onClick = { onSelect(track) },
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("subtitle_option_${track.id}"),
-                  shape = RoundedCornerShape(12.dp),
-                  focusedScale = 1.02f
-                ) { isFocused ->
-                  Row(
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                  ) {
-                    Box(
-                      modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(ProjectorAmber.copy(alpha = 0.2f))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                      Text(
-                        text = track.langCode.uppercase().take(3),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ProjectorAmber
-                      )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                      Text(
-                        text = track.displayLanguage,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = if (isFocused || isSelected) ProjectorAmber else MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                      )
-                      Text(
-                        text = "${track.label} • ${track.sourceName}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                      )
-                    }
-                    if (isSelected) {
-                      Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = "Selected subtitle",
-                        tint = StreamReadyEmerald
-                      )
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-}
-
-private data class AudioTrackOption(
-  val groupIndex: Int,
-  val trackIndex: Int,
-  val label: String,
-  val languageCode: String,
-  val details: String,
-  val isSelected: Boolean
-)
-
 @OptIn(UnstableApi::class)
-private fun extractAudioTracks(tracks: Tracks): List<AudioTrackOption> {
+private fun extractAudioTracks(tracks: Tracks): List<PlayerAudioOption> {
   val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
-  val out = mutableListOf<AudioTrackOption>()
+  val out = mutableListOf<PlayerAudioOption>()
   audioGroups.forEachIndexed { groupIdx, group ->
     for (trackIdx in 0 until group.length) {
       if (!group.isTrackSupported(trackIdx)) continue
@@ -1663,7 +1104,7 @@ private fun extractAudioTracks(tracks: Tracks): List<AudioTrackOption> {
       ).joinToString(" • ").ifBlank { "Embedded Audio" }
 
       out.add(
-        AudioTrackOption(
+        PlayerAudioOption(
           groupIndex = groupIdx,
           trackIndex = trackIdx,
           label = label,
@@ -1675,157 +1116,6 @@ private fun extractAudioTracks(tracks: Tracks): List<AudioTrackOption> {
     }
   }
   return out
-}
-
-@Composable
-private fun AudioTrackPickerOverlay(
-  audioTracks: List<AudioTrackOption>,
-  onSelect: (AudioTrackOption) -> Unit,
-  onDismiss: () -> Unit
-) {
-  Box(
-    modifier = Modifier
-      .fillMaxSize()
-      .background(CinemaObsidian.copy(alpha = 0.82f))
-      .padding(24.dp)
-      .testTag("audio_picker_overlay"),
-    contentAlignment = Alignment.Center
-  ) {
-    Surface(
-      modifier = Modifier
-        .widthIn(max = 560.dp)
-        .fillMaxWidth()
-        .fillMaxHeight(0.75f),
-      shape = RoundedCornerShape(22.dp),
-      color = CinemaSurface,
-      border = BorderStroke(1.5.dp, ProjectorAmber.copy(alpha = 0.65f))
-    ) {
-      Column(
-        modifier = Modifier
-          .fillMaxSize()
-          .padding(22.dp)
-      ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = "Audio Tracks",
-              style = MaterialTheme.typography.headlineMedium,
-              color = MaterialTheme.colorScheme.onBackground
-            )
-            Text(
-              text = "Switch embedded audio language or surround track",
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-          }
-          IconButton(
-            onClick = onDismiss,
-            modifier = Modifier
-              .size(48.dp)
-              .testTag("audio_picker_close")
-          ) {
-            Icon(
-              imageVector = Icons.Filled.Close,
-              contentDescription = "Close audio tracks",
-              tint = MaterialTheme.colorScheme.onSurface
-            )
-          }
-        }
-
-        Spacer(Modifier.height(14.dp))
-
-        if (audioTracks.isEmpty()) {
-          Box(
-            modifier = Modifier
-              .weight(1f)
-              .fillMaxWidth(),
-            contentAlignment = Alignment.Center
-          ) {
-            Surface(
-              modifier = Modifier.fillMaxWidth(),
-              shape = RoundedCornerShape(12.dp),
-              color = CinemaSurfaceHigh
-            ) {
-              Text(
-                text = "No selectable audio tracks detected yet. Wait for playback to start or this stream may only have a single default track.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(16.dp)
-              )
-            }
-          }
-        } else {
-          LazyColumn(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(vertical = 4.dp)
-          ) {
-            items(
-              items = audioTracks,
-              key = { "${it.groupIndex}_${it.trackIndex}" }
-            ) { option ->
-              TvFocusableSurface(
-                onClick = { onSelect(option) },
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .testTag("audio_option_${option.groupIndex}_${option.trackIndex}"),
-                shape = RoundedCornerShape(12.dp),
-                focusedScale = 1.02f
-              ) { isFocused ->
-                Row(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                  Box(
-                    modifier = Modifier
-                      .clip(RoundedCornerShape(6.dp))
-                      .background(ProjectorAmber.copy(alpha = 0.2f))
-                      .padding(horizontal = 8.dp, vertical = 4.dp)
-                  ) {
-                    Text(
-                      text = option.languageCode,
-                      style = MaterialTheme.typography.labelSmall,
-                      color = ProjectorAmber
-                    )
-                  }
-                  Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                      text = option.label,
-                      style = MaterialTheme.typography.titleSmall,
-                      color = if (isFocused || option.isSelected) ProjectorAmber else MaterialTheme.colorScheme.onSurface,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                      text = option.details,
-                      style = MaterialTheme.typography.bodyMedium,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis
-                    )
-                  }
-                  if (option.isSelected) {
-                    Icon(
-                      imageVector = Icons.Filled.Check,
-                      contentDescription = "Selected audio track",
-                      tint = StreamReadyEmerald
-                    )
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
 }
 
 private fun inferSubtitleMimeType(url: String, label: String): String {

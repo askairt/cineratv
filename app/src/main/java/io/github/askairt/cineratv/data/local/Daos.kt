@@ -58,8 +58,7 @@ interface AddonDao {
 }
 
 @Dao
-interface RecentStreamDao {
-  @Query("SELECT * FROM recent_streams ORDER BY playedAt DESC LIMIT 15")
+interface RecentStreamDao {  @Query("SELECT * FROM recent_streams ORDER BY playedAt DESC LIMIT 15")
   fun observeRecentStreams(): Flow<List<RecentStreamEntity>>
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)

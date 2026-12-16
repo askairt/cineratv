@@ -1,6 +1,7 @@
 package io.github.askairt.cineratv.player
 
 import android.content.Context
+import android.os.Build
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
@@ -83,6 +84,11 @@ class TorrentStreamEngine(context: Context) {
   fun startMagnetStream(magnetUri: String, preferredFileIdx: Int? = null, label: String = "Magnet Stream") {
     stopStream()
     if (!cacheRoot.exists()) cacheRoot.mkdirs()
+
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+      _state.value = TorrentStreamState.Error(TORRENT_UNSUPPORTED_MESSAGE)
+      return
+    }
 
     monitorJob = scope.launch {
       try {
@@ -218,12 +224,28 @@ class TorrentStreamEngine(context: Context) {
         }
       } catch (t: Throwable) {
         if (isActive) {
-          _state.value = TorrentStreamState.Error(
-            t.message ?: "Torrent streaming engine encountered an error."
-          )
+          _state.value = TorrentStreamState.Error(describeTorrentFailure(t))
         }
       }
     }
+  }
+
+  private fun describeTorrentFailure(t: Throwable): String {
+    val raw = t.message.orEmpty()
+    val linkFailure = t is UnsatisfiedLinkError ||
+      raw.contains("dlopen failed", ignoreCase = true) ||
+      raw.contains("cannot locate symbol", ignoreCase = true) ||
+      raw.contains("libtorrent4j", ignoreCase = true)
+    return if (linkFailure) TORRENT_UNSUPPORTED_MESSAGE
+    else raw.ifBlank { "Torrent streaming engine encountered an error." }
+  }
+
+  companion object {
+    // libtorrent4j 2.1.x native libraries import getifaddrs/freeifaddrs (API 24)
+    // and aligned_alloc (API 28); dlopen rejects them on older Android.
+    internal const val TORRENT_UNSUPPORTED_MESSAGE =
+      "Torrent streaming is not supported on this device: the torrent engine needs Android 9 " +
+        "(API 28) or newer. Go back and pick a direct stream instead."
   }
 
   private fun selectVideoFileIndex(ti: TorrentInfo, preferredIdx: Int?): Int {

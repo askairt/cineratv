@@ -43,10 +43,14 @@ private val CineraShapes = Shapes(
 
 @Composable
 fun CineraTheme(content: @Composable () -> Unit) {
-  MaterialTheme(
-    colorScheme = CinemaDarkColorScheme,
-    typography = CineraTypography,
-    shapes = CineraShapes,
-    content = content
-  )
+  // Shrinks the whole dp grid one notch on phones before MaterialTheme is built,
+  // so every screen inherits the compact scale without per-screen tuning.
+  ProvideResponsiveMetrics {
+    MaterialTheme(
+      colorScheme = CinemaDarkColorScheme,
+      typography = CineraTypography,
+      shapes = CineraShapes,
+      content = content
+    )
+  }
 }

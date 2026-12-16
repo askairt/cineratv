@@ -159,6 +159,9 @@ class StremioProtocolClient(
         val s = arr.optJSONObject(i) ?: continue
         val directUrl = s.optString("url").takeIf { it.isNotBlank() }
         val infoHash = s.optString("infoHash").takeIf { it.isNotBlank() }
+        // Guide addons (WatchHub) answer with deep links instead of files.
+        val androidUrl = s.optString("androidUrl").takeIf { it.isNotBlank() }
+        val externalUrl = s.optString("externalUrl").takeIf { it.isNotBlank() }
         val fileIdx = if (s.has("fileIdx") && !s.isNull("fileIdx")) s.optInt("fileIdx") else null
         val sources = parseStringList(s.optJSONArray("sources"))
         val rawTitle = s.optString("title").ifBlank { s.optString("description") }
@@ -169,6 +172,7 @@ class StremioProtocolClient(
             StreamKind.MAGNET_OR_TORRENT
           infoHash != null -> StreamKind.MAGNET_OR_TORRENT
           directUrl != null -> StreamKind.DIRECT_HTTP
+          externalUrl != null -> StreamKind.EXTERNAL_LINK
           else -> continue
         }
 
@@ -182,13 +186,17 @@ class StremioProtocolClient(
         val parsedMeta = parseStreamMetadata(rawTitle)
         val displayDesc = parsedMeta.cleanDescription.ifBlank {
           rawTitle.trim().ifBlank {
-            if (kind == StreamKind.MAGNET_OR_TORRENT) "Magnet / BitTorrent Stream" else "Direct Stream"
+            when (kind) {
+              StreamKind.MAGNET_OR_TORRENT -> "Magnet / BitTorrent Stream"
+              StreamKind.EXTERNAL_LINK -> "Watch on ${rawName.trim().ifBlank { "a streaming service" }}"
+              StreamKind.DIRECT_HTTP -> "Direct Stream"
+            }
           }
         }
 
         results.add(
           StreamSource(
-            id = "${addonName}_${i}_${infoHash ?: directUrl.hashCode()}",
+            id = "${addonName}_${i}_${infoHash ?: (directUrl ?: externalUrl).hashCode()}",
             title = displayTitle,
             description = displayDesc,
             addonName = addonName,
@@ -202,7 +210,10 @@ class StremioProtocolClient(
             seeders = parsedMeta.seeders,
             fileSize = parsedMeta.fileSize,
             audioLanguages = parsedMeta.audioLanguages,
-            indexer = parsedMeta.indexer
+            indexer = parsedMeta.indexer,
+            // Prefer the installed app's deep link, fall back to the web page.
+            externalUrl = if (kind == StreamKind.EXTERNAL_LINK) androidUrl ?: externalUrl else null,
+            externalService = if (kind == StreamKind.EXTERNAL_LINK) rawName.trim() else null
           )
         )
       }
@@ -494,11 +505,12 @@ class StremioProtocolClient(
   }
 
   companion object {
-    fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-      .connectTimeout(15, TimeUnit.SECONDS)
-      .readTimeout(20, TimeUnit.SECONDS)
-      .followRedirects(true)
-      .build()
+    fun defaultClient(): OkHttpClient = TlsSupport.applyTo(
+      OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .followRedirects(true)
+    ).build()
 
     fun buildMagnetUri(infoHash: String, displayName: String, sources: List<String> = emptyList()): String {
       val cleanHash = infoHash.trim().lowercase()
