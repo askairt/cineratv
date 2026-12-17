@@ -4,6 +4,17 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] - 2026-12-17
+
+### Added
+
+- **Trakt integration.** Settings has a new **Trakt** card. Sign in with Trakt's
+  device-code login, read your recent watched history from Trakt, and
+  automatically mark a movie or episode as watched on Trakt when playback
+  reaches 85% of its duration. Trakt requires per-app API keys: paste your
+  Client ID and Client Secret in Settings, or build with the `TRAKT_CLIENT_ID`
+  and `TRAKT_CLIENT_SECRET` environment variables.
+
 ## [1.3.0] - 2026-12-17
 
 ### Added

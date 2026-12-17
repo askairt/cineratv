@@ -17,10 +17,21 @@ android {
     targetSdk = 36
     // Bump on each release. CI overrides versionName from the git tag and
     // versionCode can be overridden with -PversionCode=N.
-    versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 5
-    versionName = (project.findProperty("versionName") as String?) ?: "1.3.0"
+    versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 6
+    versionName = (project.findProperty("versionName") as String?) ?: "1.3.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    // Trakt API keys are optional at build time. Users can also paste their own
+    // Client ID and Secret in Settings > Trakt.
+    val traktClientId =
+      (project.findProperty("traktClientId") as String?)
+        ?: System.getenv("TRAKT_CLIENT_ID") ?: ""
+    val traktClientSecret =
+      (project.findProperty("traktClientSecret") as String?)
+        ?: System.getenv("TRAKT_CLIENT_SECRET") ?: ""
+    buildConfigField("String", "TRAKT_CLIENT_ID", "\"${traktClientId.replace("\"", "\\\"")}\"")
+    buildConfigField("String", "TRAKT_CLIENT_SECRET", "\"${traktClientSecret.replace("\"", "\\\"")}\"")
   }
 
   // Release signing is opt-in. It resolves from, in priority order:
