@@ -18,7 +18,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -30,10 +33,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -89,6 +96,7 @@ fun AppSettingsScreen(
   LaunchedEffect(Unit) {
     viewModel.refreshLinkCacheStats()
     viewModel.refreshCacheSize()
+    viewModel.checkForUpdatesIfNeeded()
   }
 
   LazyColumn(
@@ -343,7 +351,126 @@ fun AppSettingsScreen(
       }
     }
 
-    // 6. About
+    // 6. In-app update from GitHub releases
+    item(key = "settings_update_card") {
+      SettingsCard(title = "App Update", tag = "settings_update_card") {
+        val info = uiState.updateInfo
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+          Icon(
+            imageVector = Icons.Filled.SystemUpdate,
+            contentDescription = null,
+            tint = ProjectorAmber,
+            modifier = Modifier.size(28.dp)
+          )
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "Installed version ${uiState.currentVersion}",
+              style = MaterialTheme.typography.titleMedium,
+              color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+              text = when {
+                uiState.isCheckingUpdate -> "Checking GitHub for the latest release…"
+                info != null && uiState.updateAvailable ->
+                  "New version ${info.version} is available" +
+                    if (info.apkSizeBytes > 0L) " (${formatBytes(info.apkSizeBytes)})" else ""
+                info != null -> "You are on the latest version."
+                else -> "Checks GitHub Releases for a newer APK and installs it in place."
+              },
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+          TvActionButton(
+            label = if (uiState.isCheckingUpdate) "Checking…" else "Check for Updates",
+            icon = Icons.Filled.Refresh,
+            onClick = { viewModel.checkForUpdates() },
+            primary = false,
+            tag = "settings_check_update"
+          )
+        }
+
+        if (info != null && uiState.updateAvailable) {
+          Text(
+            text = "Changelog for ${info.version}",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface
+          )
+          Surface(
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(max = 220.dp)
+              .testTag("settings_update_changelog"),
+            shape = RoundedCornerShape(12.dp),
+            color = CinemaSurfaceHigh
+          ) {
+            Text(
+              text = info.changelog.trim().ifBlank {
+                "No changelog was published for this release."
+              },
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(12.dp)
+            )
+          }
+
+          if (uiState.isDownloadingUpdate) {
+            val fraction = if (uiState.updateBytesTotal > 0L) {
+              (uiState.updateBytesDone.toFloat() / uiState.updateBytesTotal).coerceIn(0f, 1f)
+            } else {
+              0f
+            }
+            LinearProgressIndicator(
+              progress = { fraction },
+              modifier = Modifier.fillMaxWidth()
+            )
+            Text(
+              text = "Downloading… ${(fraction * 100).toInt()}% " +
+                "(${formatBytes(uiState.updateBytesDone)} / ${formatBytes(uiState.updateBytesTotal)})",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          } else if (uiState.updateReadyToInstall) {
+            TvActionButton(
+              label = "Install Update",
+              icon = Icons.Filled.SystemUpdate,
+              onClick = viewModel::installDownloadedUpdate,
+              primary = true,
+              tag = "settings_install_update"
+            )
+          } else {
+            TvActionButton(
+              label = "Download & Install",
+              icon = Icons.Filled.Download,
+              onClick = viewModel::downloadAndInstallUpdate,
+              primary = true,
+              tag = "settings_download_update"
+            )
+          }
+        }
+
+        if (uiState.updateMessage != null) {
+          Text(
+            text = uiState.updateMessage.orEmpty(),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (uiState.updateError) {
+              MaterialTheme.colorScheme.error
+            } else {
+              StreamReadyEmerald
+            },
+            modifier = Modifier.testTag("settings_update_message")
+          )
+        }
+      }
+    }
+
+    // 7. About
     item(key = "settings_about_card") {
       SettingsCard(title = "About", tag = "settings_about_card") {
         Text(

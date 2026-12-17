@@ -3,6 +3,7 @@ package io.github.askairt.cineratv.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import io.github.askairt.cineratv.BuildConfig
 import io.github.askairt.cineratv.data.local.InstalledAddonEntity
 import io.github.askairt.cineratv.data.local.RecentStreamEntity
 import io.github.askairt.cineratv.data.local.WatchHistoryEntity
@@ -17,6 +18,9 @@ import io.github.askairt.cineratv.data.repository.CineraRepository
 import io.github.askairt.cineratv.data.stream.StreamLens
 import io.github.askairt.cineratv.data.stream.StreamPrefs
 import io.github.askairt.cineratv.data.stream.StreamSortOrder
+import io.github.askairt.cineratv.data.update.AppUpdateManager
+import io.github.askairt.cineratv.data.update.AppUpdateParser
+import io.github.askairt.cineratv.data.update.UpdateInfo
 import io.github.askairt.cineratv.model.AddonDirectoryItem
 import io.github.askairt.cineratv.model.CatalogShelf
 import io.github.askairt.cineratv.model.EpisodeItem
@@ -374,7 +378,19 @@ data class AddonsUiState(
   val maxPerQuality: Int = 0,
   val streamSortOrder: StreamSortOrder = StreamSortOrder.QUALITY,
   /** Provider/content pairs currently held by the in-memory [LinkCache]. */
-  val linkCacheEntries: Int = 0
+  val linkCacheEntries: Int = 0,
+  // In-app update from GitHub releases
+  val currentVersion: String = BuildConfig.VERSION_NAME,
+  val isCheckingUpdate: Boolean = false,
+  val updateInfo: UpdateInfo? = null,
+  val updateAvailable: Boolean = false,
+  val isDownloadingUpdate: Boolean = false,
+  val updateBytesDone: Long = 0L,
+  val updateBytesTotal: Long = 0L,
+  /** True once an APK is downloaded and can be handed to the installer. */
+  val updateReadyToInstall: Boolean = false,
+  val updateMessage: String? = null,
+  val updateError: Boolean = false
 )
 
 class AddonsAndMagnetViewModel(
@@ -584,6 +600,163 @@ class AddonsAndMagnetViewModel(
         it.copy(cacheSizeBytes = size, statusMessage = "Torrent stream cache cleared.", isError = false)
       }
     }
+  }
+
+  // --- In-app update from GitHub releases ---
+
+  private val updateManager: AppUpdateManager by lazy { AppUpdateManager(appContext) }
+  private var downloadedUpdateFile: java.io.File? = null
+  private var updateChecked = false
+
+  /** Checks GitHub for a newer release. Runs without a message when [manual] is false. */
+  fun checkForUpdates(manual: Boolean = true) {
+    val state = _uiState.value
+    if (state.isCheckingUpdate || state.isDownloadingUpdate) return
+    viewModelScope.launch {
+      _uiState.update {
+        it.copy(
+          isCheckingUpdate = true,
+          updateMessage = if (manual) null else it.updateMessage,
+          updateError = false
+        )
+      }
+      updateManager.fetchLatestRelease()
+        .onSuccess { info ->
+          updateChecked = true
+          val available = AppUpdateParser.isNewer(info.version, BuildConfig.VERSION_NAME)
+          _uiState.update {
+            it.copy(
+              isCheckingUpdate = false,
+              updateInfo = info,
+              updateAvailable = available,
+              updateReadyToInstall = false,
+              updateBytesDone = 0L,
+              updateBytesTotal = info.apkSizeBytes,
+              updateMessage = if (available) {
+                "New version ${info.version} is available."
+              } else {
+                "You are on the latest version (${BuildConfig.VERSION_NAME})."
+              },
+              updateError = false
+            )
+          }
+        }
+        .onFailure { err ->
+          _uiState.update {
+            it.copy(
+              isCheckingUpdate = false,
+              updateMessage = "Update check failed: ${err.message ?: "Network error"}",
+              updateError = true
+            )
+          }
+        }
+    }
+  }
+
+  /** Auto check when Settings opens; only runs until the first successful check. */
+  fun checkForUpdatesIfNeeded() {
+    if (!updateChecked) checkForUpdates(manual = false)
+  }
+
+  /** Downloads the latest APK, then starts the installer. */
+  fun downloadAndInstallUpdate() {
+    val state = _uiState.value
+    if (state.isCheckingUpdate || state.isDownloadingUpdate) return
+    val info = state.updateInfo
+    if (info == null) {
+      checkForUpdates()
+      return
+    }
+    if (info.apkUrl == null) {
+      _uiState.update {
+        it.copy(updateMessage = "This release has no APK file to install.", updateError = true)
+      }
+      return
+    }
+    viewModelScope.launch {
+      _uiState.update {
+        it.copy(
+          isDownloadingUpdate = true,
+          updateBytesDone = 0L,
+          updateBytesTotal = info.apkSizeBytes,
+          updateReadyToInstall = false,
+          updateMessage = "Downloading ${info.version}…",
+          updateError = false
+        )
+      }
+      updateManager.downloadApk(info) { done, total ->
+        _uiState.update {
+          if (!it.isDownloadingUpdate) {
+            it
+          } else {
+            it.copy(
+              updateBytesDone = done,
+              updateBytesTotal = if (total > 0L) total else it.updateBytesTotal
+            )
+          }
+        }
+      }.onSuccess { file ->
+        downloadedUpdateFile = file
+        _uiState.update {
+          it.copy(
+            isDownloadingUpdate = false,
+            updateReadyToInstall = true,
+            updateMessage = "Download complete. Starting installer…",
+            updateError = false
+          )
+        }
+        installDownloadedUpdate()
+      }.onFailure { err ->
+        _uiState.update {
+          it.copy(
+            isDownloadingUpdate = false,
+            updateMessage = "Download failed: ${err.message ?: "Network error"}",
+            updateError = true
+          )
+        }
+      }
+    }
+  }
+
+  /** Opens the package installer for the downloaded APK, or asks for install permission first. */
+  fun installDownloadedUpdate() {
+    val file = downloadedUpdateFile
+    if (file == null || !file.exists()) {
+      _uiState.update {
+        it.copy(
+          updateMessage = "No downloaded update to install. Download it first.",
+          updateError = true
+        )
+      }
+      return
+    }
+    if (!updateManager.canRequestPackageInstalls()) {
+      updateManager.openInstallPermissionSettings()
+      _uiState.update {
+        it.copy(
+          updateMessage = "Allow \"Install unknown apps\" for Cinera TV, then tap Install Update again.",
+          updateError = false
+        )
+      }
+      return
+    }
+    updateManager.installApk(file)
+      .onSuccess {
+        _uiState.update {
+          it.copy(
+            updateMessage = "Follow the system installer to finish updating.",
+            updateError = false
+          )
+        }
+      }
+      .onFailure { err ->
+        _uiState.update {
+          it.copy(
+            updateMessage = "Could not start installer: ${err.message ?: "Unknown error"}",
+            updateError = true
+          )
+        }
+      }
   }
 
   // --- CloudStream extension providers ---

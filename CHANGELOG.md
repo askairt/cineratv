@@ -4,6 +4,16 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-17
+
+### Added
+
+- **In-app updates from GitHub Releases.** Settings has a new **App Update**
+  card that checks the latest `askairt/cineratv` release, shows the new version
+  and its changelog, downloads the APK with progress, and opens the system
+  installer. It also shows the installed version and asks for the "Install
+  unknown apps" permission on Android 8+.
+
 ## [1.2.0] - 2026-12-17
 
 ### Added

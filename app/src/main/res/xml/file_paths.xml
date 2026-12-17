@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Downloaded update APKs live in <external files dir>/updates (or internal files dir on
+         devices without external storage) so the installer can read them through FileProvider. -->
+    <external-files-path name="updates_external" path="updates/" />
+    <files-path name="updates_internal" path="updates/" />
+</paths>
