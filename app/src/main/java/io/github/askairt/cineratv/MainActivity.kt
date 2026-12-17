@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.ViewGroup
@@ -43,7 +44,10 @@ class MainActivity : ComponentActivity() {
       showCrashScreen(log)
       return
     }
-    PipMode.isActive = isInPictureInPictureMode
+    // isInPictureInPictureMode() exists only on Android 8+. Calling it on an
+    // older device throws NoSuchMethodError at startup.
+    PipMode.isActive =
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode
     appContainer = AppContainer(applicationContext)
     extractMagnetIntent(intent)
     seedDefaultPluginsIfNeeded()
