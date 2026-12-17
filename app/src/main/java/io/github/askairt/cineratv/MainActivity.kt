@@ -3,7 +3,14 @@ package io.github.askairt.cineratv
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -31,6 +38,11 @@ class MainActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    // If the last launch crashed, show the saved report instead of starting again.
+    CrashReporter.pendingCrash(this)?.let { log ->
+      showCrashScreen(log)
+      return
+    }
     PipMode.isActive = isInPictureInPictureMode
     appContainer = AppContainer(applicationContext)
     extractMagnetIntent(intent)
@@ -69,6 +81,56 @@ class MainActivity : ComponentActivity() {
         )
       }
     }
+  }
+
+  /**
+   * Shows the last crash as plain text so it can be read or photographed on a TV
+   * box without adb. The button clears the report and restarts the app.
+   */
+  private fun showCrashScreen(log: String) {
+    val pad = (20 * resources.displayMetrics.density).toInt()
+    val title = TextView(this).apply {
+      text = "Cinera TV ${BuildConfig.VERSION_NAME} crashed on the last launch"
+      textSize = 20f
+      setTextColor(Color.WHITE)
+      setTypeface(typeface, Typeface.BOLD)
+    }
+    val body = TextView(this).apply {
+      text = log
+      textSize = 12f
+      setTextColor(Color.rgb(220, 220, 220))
+      typeface = Typeface.MONOSPACE
+      setTextIsSelectable(true)
+    }
+    val scroll = ScrollView(this).apply {
+      isFocusable = true
+      addView(body)
+    }
+    val button = Button(this).apply {
+      text = "Close and try again"
+      setOnClickListener {
+        CrashReporter.clearCrash(this@MainActivity)
+        recreate()
+      }
+    }
+    button.setOnKeyListener { _, keyCode, event ->
+      if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+        scroll.requestFocus()
+        true
+      } else {
+        false
+      }
+    }
+    val root = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      setBackgroundColor(Color.BLACK)
+      setPadding(pad, pad, pad, pad)
+      addView(title, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+      addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+      addView(button, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+    setContentView(root)
+    button.requestFocus()
   }
 
   override fun onNewIntent(intent: Intent) {

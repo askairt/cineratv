@@ -11,6 +11,7 @@ class CineraApplication : Application(), ImageLoaderFactory {
 
   override fun onCreate() {
     super.onCreate()
+    CrashReporter.install(this)
     TlsSupport.init(this)
   }
 
