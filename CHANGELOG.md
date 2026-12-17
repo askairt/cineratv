@@ -4,6 +4,40 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-17
+
+### Added
+
+- **Incremental CloudStream link streaming & `LinkCache`.** CloudStream links
+  now stream progressively into the Watch Source picker as each extractor
+  finishes instead of waiting for all embed hosts to complete, backed by a
+  10-minute bounded in-memory `LinkCache` (pattern inspired by
+  [`itswill00/bitstream`](https://github.com/itswill00/bitstream)'s
+  `PlaybackResolver` and `LinkCache`).
+- **Unified quality filter & Watch Source filtering.** A single quality
+  allow-list (`4K`, `1440p`, `1080p`, `720p`, `480p`, `360p`, `240p`, `144p`,
+  `HLS`, `HD`) now governs both torrents and CloudStream sources (with HDR
+  detection), drives the Watch Source quality tabs, and pairs with a dynamic
+  provider dropdown (`All Providers`, `Torrentio`, `Streamplay`, etc.).
+- **In-player Sources sidebar.** Added a **Sources** button to the player
+  controls that opens a right-hand source picker drawer to switch streams
+  without leaving playback.
+- **Theme palettes & Light/Dark mode.** Added 6 curated theme color palettes
+  with full Light, Dark, and System mode support.
+- **App Settings tab.** Replaced the Magnet tab in the main navigation with
+  **Settings** (Appearance, Stream & Quality Preferences, Link Cache
+  management, and quick access to the Magnet launcher).
+- **"Where to Watch" on detail screen.** WatchHub / official streaming service
+  links (Netflix, Prime Video, Disney+, etc.) now appear directly on the
+  movie/series detail screen instead of cluttering the Watch Source sidebar.
+
+### Fixed
+
+- Fixed CloudStream `qualityLabel()` mapping pixel heights (`144`–`2160`) and
+  HDR tags instead of band indices.
+- Removed redundant flat `search()` fallback and sequentialized detail-page
+  fetches in `CloudStreamResolver` to reduce unnecessary network requests.
+
 ## [1.1.1] - 2026-12-17
 
 ### Changed

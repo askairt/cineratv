@@ -1,4 +1,4 @@
-﻿package io.github.askairt.cineratv.ui.screens
+package io.github.askairt.cineratv.ui.screens
 
 import android.app.PictureInPictureParams
 import android.content.Context
@@ -132,6 +132,7 @@ import io.github.askairt.cineratv.ui.player.PlayerEpisodesPanel
 import io.github.askairt.cineratv.ui.player.PlayerGestureSurface
 import io.github.askairt.cineratv.ui.player.PlayerOverlay
 import io.github.askairt.cineratv.ui.player.PlayerScreenMode
+import io.github.askairt.cineratv.ui.player.PlayerSourcePanel
 import io.github.askairt.cineratv.ui.player.PlayerSubtitleOverlay
 import io.github.askairt.cineratv.ui.player.PlayerSubtitlePanel
 import io.github.askairt.cineratv.ui.player.SubtitleStyle
@@ -170,6 +171,7 @@ fun PlayerScreen(
   var showSubtitlePicker by remember { mutableStateOf(false) }
   var showAudioPicker by remember { mutableStateOf(false) }
   var showEpisodesDrawer by remember { mutableStateOf(false) }
+  var showSourcesDrawer by remember { mutableStateOf(false) }
   var audioTracks by remember { mutableStateOf<List<PlayerAudioOption>>(emptyList()) }
   var isPlaying by remember { mutableStateOf(true) }
   var isBuffering by remember { mutableStateOf(true) }
@@ -337,8 +339,8 @@ fun PlayerScreen(
   }
 
   // Auto-hide controls after 5 seconds during active playback
-  LaunchedEffect(showControls, showSubtitlePicker, showAudioPicker, showEpisodesDrawer, isPlaying, lastInteractionTick) {
-    if (showControls && !showSubtitlePicker && !showAudioPicker && !showEpisodesDrawer && isPlaying && uiState.resolvedStreamUrl != null) {
+  LaunchedEffect(showControls, showSubtitlePicker, showAudioPicker, showEpisodesDrawer, showSourcesDrawer, isPlaying, lastInteractionTick) {
+    if (showControls && !showSubtitlePicker && !showAudioPicker && !showEpisodesDrawer && !showSourcesDrawer && isPlaying && uiState.resolvedStreamUrl != null) {
       delay(5_000L)
       showControls = false
     }
@@ -472,7 +474,8 @@ fun PlayerScreen(
   val episodeStreamVisible = uiState.pendingEpisodeForStreams != null &&
     (uiState.pendingEpisodeStreams.isNotEmpty() || uiState.pendingEpisodeDone)
 
-  val anyModalOpen = showSubtitlePicker || showAudioPicker || showEpisodesDrawer || episodeStreamVisible
+  val anyModalOpen = showSubtitlePicker || showAudioPicker || showEpisodesDrawer ||
+    showSourcesDrawer || episodeStreamVisible
 
   // Keep the PlayerView's fit mode in sync with the Screen chip.
   LaunchedEffect(screenMode) {
@@ -487,7 +490,9 @@ fun PlayerScreen(
       showSubtitlePicker = false
       showAudioPicker = false
       showEpisodesDrawer = false
+      showSourcesDrawer = false
       viewModel.clearPendingEpisodeStreams()
+      viewModel.cancelWatchSources()
     }
   }
 
@@ -496,6 +501,10 @@ fun PlayerScreen(
       episodeStreamVisible -> {
         viewModel.clearPendingEpisodeStreams()
         showEpisodesDrawer = true
+        bumpControls()
+      }
+      showSourcesDrawer -> {
+        showSourcesDrawer = false
         bumpControls()
       }
       showEpisodesDrawer -> {
@@ -752,6 +761,13 @@ fun PlayerScreen(
             viewModel.clearPendingEpisodeStreams()
             showEpisodesDrawer = true
             bumpControls()
+          },
+          onOpenSources = {
+            // Loads from the resolver's cache when the same title was opened
+            // recently, so the drawer can be populated before it slides in.
+            viewModel.openWatchSources()
+            showSourcesDrawer = true
+            bumpControls()
           }
         )
       }
@@ -830,6 +846,33 @@ fun PlayerScreen(
         },
         onDismiss = {
           viewModel.clearPendingEpisodeStreams()
+          bumpControls()
+        }
+      )
+
+      // Watch Sources: switch stream without leaving playback. The player is
+      // rebuilt with the new MediaItem only, so position and subtitle stay.
+      PlayerSourcePanel(
+        visible = showSourcesDrawer && !inPip,
+        title = uiState.request?.title ?: "Watch Sources",
+        subtitle = uiState.request?.subtitle.orEmpty(),
+        streams = uiState.watchStreams,
+        errors = uiState.watchStreamErrors,
+        isLoading = uiState.isLoadingWatchStreams,
+        finished = uiState.watchStreamsDone,
+        activeStreamId = uiState.activeStreamId,
+        onSelectStream = { stream ->
+          val position = exoPlayer.currentPosition.coerceAtLeast(0L)
+          viewModel.saveProgress(position, exoPlayer.duration.coerceAtLeast(0L))
+          // The URL changes, so the media-item effect must not treat this as a
+          // reload of the same video; playStream carries the position across.
+          loadedUrlKey = null
+          viewModel.playStream(stream, startPositionMs = position)
+          bumpControls()
+        },
+        onRefresh = { viewModel.refreshWatchSources() },
+        onDismiss = {
+          showSourcesDrawer = false
           bumpControls()
         }
       )

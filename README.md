@@ -94,6 +94,7 @@ distributed under the same terms.
 |---|---|---|
 | CloudStream extension API (vendored from `recloudstream/cloudstream`) | `library/` | GPL-3.0, see `library/LICENSE` and `library/NOTICE-CloudStream.md` |
 | CloudStream host-compatibility layer (derived from `itswill00/bitstream`) | `app/src/main/java/com/lagradost/` | GPL-3.0 |
+| Incremental link resolution & `LinkCache` pattern (inspired by `itswill00/bitstream`) | `app/src/main/java/io/github/askairt/cineratv/data/provider/LinkCache.kt`, `CloudStreamResolver.kt` | GPL-3.0 |
 | libtorrent4j | Gradle dependency | BSD-3-Clause |
 
 Files under `library/` and `app/src/main/java/com/lagradost/` are upstream-derived.

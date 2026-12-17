@@ -1,0 +1,470 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
+package io.github.askairt.cineratv.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.askairt.cineratv.BuildConfig
+import io.github.askairt.cineratv.data.provider.LinkCache
+import io.github.askairt.cineratv.data.settings.ThemeMode
+import io.github.askairt.cineratv.data.settings.ThemePrefs
+import io.github.askairt.cineratv.ui.components.CinemaChip
+import io.github.askairt.cineratv.ui.components.TvActionButton
+import io.github.askairt.cineratv.ui.components.formatBytes
+import io.github.askairt.cineratv.ui.theme.CinemaOutline
+import io.github.askairt.cineratv.ui.theme.CinemaSurface
+import io.github.askairt.cineratv.ui.theme.CinemaSurfaceElevated
+import io.github.askairt.cineratv.ui.theme.CinemaSurfaceHigh
+import io.github.askairt.cineratv.ui.theme.CineraPaletteId
+import io.github.askairt.cineratv.ui.theme.ProjectorAmber
+import io.github.askairt.cineratv.ui.theme.StreamReadyEmerald
+import io.github.askairt.cineratv.ui.viewmodel.AddonsAndMagnetViewModel
+
+/**
+ * App-wide settings, reachable from the main navigation where the Magnet tab
+ * used to be.
+ *
+ * Everything here is state the app already owns: appearance (palette + light/
+ * dark/system), the unified stream quality limits shared with the Addons screen,
+ * the resolved-link and torrent caches, and the magnet/direct-URL launcher that
+ * no longer deserves a tab of its own.
+ */
+@Composable
+fun AppSettingsScreen(
+  viewModel: AddonsAndMagnetViewModel,
+  isWideLayout: Boolean,
+  onOpenMagnetLauncher: () -> Unit,
+  modifier: Modifier = Modifier
+) {
+  val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  val context = LocalContext.current
+  val dark = ThemePrefs.isDark(context)
+  val pad = if (isWideLayout) 28.dp else 16.dp
+
+  LaunchedEffect(Unit) {
+    viewModel.refreshLinkCacheStats()
+    viewModel.refreshCacheSize()
+  }
+
+  LazyColumn(
+    modifier = modifier
+      .fillMaxSize()
+      .testTag("app_settings_screen"),
+    contentPadding = PaddingValues(horizontal = pad, vertical = 20.dp),
+    verticalArrangement = Arrangement.spacedBy(20.dp)
+  ) {
+    item(key = "settings_header") {
+      Column(modifier = Modifier.widthIn(max = 880.dp)) {
+        Text(
+          text = "App Settings",
+          style = MaterialTheme.typography.headlineLarge,
+          color = MaterialTheme.colorScheme.onBackground
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+          text = "Look and feel, stream quality limits, and the caches Cinera keeps " +
+            "so playback starts instantly.",
+          style = MaterialTheme.typography.bodyLarge,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+      }
+    }
+
+    // 1. Appearance: mode + palette
+    item(key = "appearance_card") {
+      SettingsCard(title = "Appearance", tag = "settings_appearance_card") {
+        Text(
+          text = "Mode",
+          style = MaterialTheme.typography.titleMedium,
+          color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+          text = "Dark is the default cinema look. Light is easier to read in a bright " +
+            "room; System follows the device's night setting.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          items(ThemeMode.entries.toList(), key = { "theme_mode_${it.name}" }) { mode ->
+            CinemaChip(
+              label = mode.label,
+              selected = ThemePrefs.mode == mode,
+              onClick = { ThemePrefs.setMode(mode) },
+              tag = "settings_theme_mode_${mode.name.lowercase()}",
+              compact = true
+            )
+          }
+        }
+
+        Spacer(Modifier.height(4.dp))
+        Text(
+          text = "Theme colour",
+          style = MaterialTheme.typography.titleMedium,
+          color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+          text = "Each palette has its own Light and Dark variant, applied to every " +
+            "screen and the player.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        FlowRow(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+          CineraPaletteId.entries.forEach { palette ->
+            PaletteCard(
+              palette = palette,
+              selected = ThemePrefs.palette == palette,
+              dark = dark,
+              onClick = { ThemePrefs.setPalette(palette) },
+              tag = "settings_palette_${palette.name.lowercase()}"
+            )
+          }
+        }
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          Text(
+            text = "Selected:",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+          Text(
+            text = "${ThemePrefs.palette.label} • ${if (dark) "Dark" else "Light"} • " +
+              ThemePrefs.mode.label,
+            style = MaterialTheme.typography.labelMedium,
+            color = ProjectorAmber,
+            modifier = Modifier.testTag("settings_theme_summary")
+          )
+        }
+      }
+    }
+
+    // 2. Stream & quality preferences
+    item(key = "settings_stream_card") {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        StreamPreferencesCard(
+          allowedQualities = uiState.allowedQualities,
+          maxPerQuality = uiState.maxPerQuality,
+          sortOrder = uiState.streamSortOrder,
+          onToggleQuality = viewModel::toggleQuality,
+          onMaxPerQuality = viewModel::setMaxPerQuality,
+          onSortOrder = viewModel::setStreamSortOrder,
+          title = "Stream & Quality Preferences",
+          description = "The same unified filter and per-quality cap the Addons screen " +
+            "uses, applied while sources are collected for the Watch picker and the " +
+            "in-player source drawer."
+        )
+        if (uiState.providerError && uiState.providerMessage != null) {
+          Text(
+            text = uiState.providerMessage.orEmpty(),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error
+          )
+        }
+      }
+    }
+
+    // 3. Resolved-link cache
+    item(key = "link_cache_card") {
+      SettingsCard(title = "Resolved Link Cache", tag = "settings_link_cache_card") {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+          Icon(
+            imageVector = Icons.Filled.SwapHoriz,
+            contentDescription = null,
+            tint = ProjectorAmber,
+            modifier = Modifier.size(28.dp)
+          )
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "${uiState.linkCacheEntries} of ${LinkCache.MAX_ENTRIES} titles cached",
+              style = MaterialTheme.typography.titleMedium,
+              color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+              text = "CloudStream providers keep their resolved links for " +
+                "${LinkCache.TTL_MS / 60_000} minutes, so re-opening a title or switching " +
+                "sources does not re-run every extractor. Clearing makes the next Watch " +
+                "open resolve from scratch.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+          TvActionButton(
+            label = "Clear Links",
+            icon = Icons.Filled.DeleteSweep,
+            onClick = {
+              viewModel.clearLinkCache()
+              viewModel.refreshLinkCacheStats()
+            },
+            primary = false,
+            tag = "settings_clear_link_cache"
+          )
+        }
+      }
+    }
+
+    // 4. Torrent cache (existing storage control)
+    item(key = "settings_storage_card") {
+      SettingsCard(title = "Stream Storage", tag = "settings_storage_card") {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Storage,
+            contentDescription = null,
+            tint = ProjectorAmber,
+            modifier = Modifier.size(28.dp)
+          )
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "Local torrent stream cache",
+              style = MaterialTheme.typography.titleMedium,
+              color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+              text = "App-private storage, no permissions required. Currently using " +
+                formatBytes(uiState.cacheSizeBytes) + ".",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+          TvActionButton(
+            label = "Clear Cache",
+            icon = Icons.Filled.DeleteSweep,
+            onClick = viewModel::clearTorrentCache,
+            primary = false,
+            tag = "settings_clear_torrent_cache"
+          )
+        }
+        if (uiState.statusMessage != null) {
+          Text(
+            text = uiState.statusMessage.orEmpty(),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (uiState.isError) {
+              MaterialTheme.colorScheme.error
+            } else {
+              StreamReadyEmerald
+            }
+          )
+        }
+      }
+    }
+
+    // 5. Magnet / direct URL launcher, now without a navigation tab
+    item(key = "settings_magnet_card") {
+      SettingsCard(title = "Magnet & Direct URL", tag = "settings_magnet_card") {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Link,
+            contentDescription = null,
+            tint = ProjectorAmber,
+            modifier = Modifier.size(28.dp)
+          )
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "Open a link directly",
+              style = MaterialTheme.typography.titleMedium,
+              color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+              text = "Paste a magnet or direct video URL, or pick a recent one. The same " +
+                "launcher is still reachable from a title page.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+          TvActionButton(
+            label = "Open Launcher",
+            icon = Icons.Filled.Link,
+            onClick = onOpenMagnetLauncher,
+            primary = false,
+            tag = "settings_open_magnet_launcher"
+          )
+        }
+      }
+    }
+
+    // 6. About
+    item(key = "settings_about_card") {
+      SettingsCard(title = "About", tag = "settings_about_card") {
+        Text(
+          text = "Cinera TV ${BuildConfig.VERSION_NAME}",
+          style = MaterialTheme.typography.titleMedium,
+          color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+          text = "Ships no media sources: install Stremio addons under Addons and enable " +
+            "CloudStream extension providers under Sources. Licensed GPL-3.0.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+      }
+    }
+  }
+}
+
+/** Shared card shell so every settings section has the same surface and padding. */
+@Composable
+private fun SettingsCard(
+  title: String,
+  tag: String,
+  content: @Composable () -> Unit
+) {
+  Surface(
+    modifier = Modifier
+      .fillMaxWidth()
+      .widthIn(max = 880.dp)
+      .testTag(tag),
+    shape = RoundedCornerShape(18.dp),
+    color = CinemaSurface,
+    border = BorderStroke(1.dp, CinemaOutline)
+  ) {
+    Column(
+      modifier = Modifier.padding(20.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+      Text(
+        text = title,
+        style = MaterialTheme.typography.titleLarge,
+        color = MaterialTheme.colorScheme.onBackground
+      )
+      content()
+    }
+  }
+}
+
+/**
+ * One palette choice: swatches for the accent colours on the left, name and a
+ * check mark on the right. Focus is drawn as a border because this is a D-pad
+ * first UI.
+ */
+@Composable
+private fun PaletteCard(
+  palette: CineraPaletteId,
+  selected: Boolean,
+  dark: Boolean,
+  onClick: () -> Unit,
+  tag: String
+) {
+  val interactionSource = remember { MutableInteractionSource() }
+  val isFocused by interactionSource.collectIsFocusedAsState()
+  val tokens = remember(palette, dark) { palette.tokens(dark) }
+  val swatches = remember(tokens) { palette.preview(dark) }
+
+  Surface(
+    modifier = Modifier
+      .widthIn(min = 156.dp)
+      .testTag(tag)
+      .clip(RoundedCornerShape(14.dp))
+      .focusable(interactionSource = interactionSource)
+      .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
+    shape = RoundedCornerShape(14.dp),
+    color = when {
+      selected -> tokens.primaryContainer
+      isFocused -> CinemaSurfaceElevated
+      else -> CinemaSurfaceHigh
+    },
+    border = BorderStroke(
+      if (selected || isFocused) 2.dp else 1.dp,
+      when {
+        selected -> tokens.primary
+        isFocused -> ProjectorAmber
+        else -> CinemaOutline
+      }
+    )
+  ) {
+    Column(
+      modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        swatches.forEachIndexed { index, color ->
+          Box(
+            modifier = Modifier
+              .size(16.dp)
+              .clip(CircleShape)
+              .background(color)
+              .testTag("${tag}_swatch_$index")
+          )
+        }
+      }
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+          text = palette.label,
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.onSurface,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis
+        )
+        if (selected) {
+          Spacer(Modifier.width(5.dp))
+          Icon(
+            imageVector = Icons.Filled.Check,
+            contentDescription = "Selected palette",
+            tint = tokens.primary,
+            modifier = Modifier.size(15.dp)
+          )
+        }
+      }
+    }
+  }
+}

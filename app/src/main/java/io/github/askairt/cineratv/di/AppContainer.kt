@@ -6,6 +6,7 @@ import io.github.askairt.cineratv.data.network.StremioProtocolClient
 import io.github.askairt.cineratv.data.provider.CloudStreamHost
 import io.github.askairt.cineratv.data.provider.ProviderPrefs
 import io.github.askairt.cineratv.data.repository.CineraRepository
+import io.github.askairt.cineratv.data.settings.ThemePrefs
 import io.github.askairt.cineratv.data.stream.StreamPrefs
 import io.github.askairt.cineratv.player.TorrentStreamEngine
 
@@ -18,6 +19,9 @@ class AppContainer(context: Context) {
     CloudStreamHost.boot(appContext)
     ProviderPrefs.attach(appContext)
     StreamPrefs.attach(appContext)
+    // Loaded before the first composition so the saved palette/mode is applied
+    // without a flash of the default dark theme.
+    ThemePrefs.attach(appContext)
   }
 
   val database: CineraDatabase by lazy { CineraDatabase.getInstance(appContext) }

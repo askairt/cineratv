@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
@@ -117,6 +118,16 @@ fun DetailScreen(
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val isInLibrary by viewModel.isInLibrary.collectAsStateWithLifecycle()
   val context = LocalContext.current
+  val openExternalLink: (StreamSource) -> Unit = { stream ->
+    val opened = launchExternalStream(context, stream)
+    if (!opened) {
+      Toast.makeText(
+        context,
+        "${stream.externalService ?: stream.title} is not installed on this device.",
+        Toast.LENGTH_SHORT
+      ).show()
+    }
+  }
 
   LaunchedEffect(mediaType, mediaId) {
     viewModel.load(mediaType, mediaId)
@@ -253,6 +264,20 @@ fun DetailScreen(
             )
           }
 
+          // Where to Watch: guide addon (WatchHub) deep links. Deliberately on
+          // the title page, not in the stream picker, because they are pointers
+          // to another app rather than playable sources.
+          if (uiState.watchLinks.isNotEmpty() || uiState.isLoadingWatchLinks) {
+            item(key = "detail_watch_links") {
+              WatchLinksSection(
+                links = uiState.watchLinks,
+                isLoading = uiState.isLoadingWatchLinks,
+                horizontalPad = pad,
+                onOpen = openExternalLink
+              )
+            }
+          }
+
           // Cast & Crew Section
           if (detail.cast.isNotEmpty() || detail.directors.isNotEmpty()) {
             item(key = "detail_cast") {
@@ -351,14 +376,7 @@ fun DetailScreen(
           query = uiState.streamQuery,
           onSelectStream = { stream ->
             if (stream.kind == StreamKind.EXTERNAL_LINK) {
-              val opened = launchExternalStream(context, stream)
-              if (!opened) {
-                Toast.makeText(
-                  context,
-                  "${stream.externalService ?: stream.title} is not installed on this device.",
-                  Toast.LENGTH_SHORT
-                ).show()
-              }
+              openExternalLink(stream)
             } else {
               viewModel.buildPlaybackRequest(stream)?.let { req ->
                 viewModel.dismissStreamPicker()
@@ -384,6 +402,79 @@ fun DetailScreen(
           },
           onDismiss = viewModel::dismissStreamPicker
         )
+      }
+    }
+  }
+}
+
+/**
+ * "Where to Watch" strip for guide links (WatchHub and similar add-ons).
+ *
+ * These are not playable files: each button hands the title to a streaming
+ * service's own app or website. Showing them here means the user sees Netflix /
+ * Prime Video / HBO availability without opening the stream picker first.
+ */
+@Composable
+private fun WatchLinksSection(
+  links: List<StreamSource>,
+  isLoading: Boolean,
+  horizontalPad: androidx.compose.ui.unit.Dp,
+  onOpen: (StreamSource) -> Unit
+) {
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag("detail_watch_links"),
+    verticalArrangement = Arrangement.spacedBy(10.dp)
+  ) {
+    Text(
+      text = "Where to Watch",
+      style = MaterialTheme.typography.headlineMedium,
+      color = MaterialTheme.colorScheme.onBackground,
+      modifier = Modifier.padding(horizontal = horizontalPad)
+    )
+    Text(
+      text = "Streaming services reported by guide add-ons such as WatchHub. Opens the provider's own app when it is installed.",
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.padding(horizontal = horizontalPad)
+    )
+
+    if (links.isEmpty()) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = horizontalPad, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        if (isLoading) {
+          CircularProgressIndicator(
+            color = ProjectorAmber,
+            modifier = Modifier.size(18.dp),
+            strokeWidth = 2.dp
+          )
+          Text(
+            text = "Looking for streaming services…",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+        }
+      }
+    } else {
+      LazyRow(
+        contentPadding = PaddingValues(horizontal = horizontalPad),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        items(links, key = { "watch_${it.id}" }) { link ->
+          TvActionButton(
+            label = link.externalService?.takeIf { it.isNotBlank() } ?: link.addonName,
+            icon = Icons.Filled.OpenInNew,
+            onClick = { onOpen(link) },
+            primary = false,
+            tag = "detail_watch_link_${link.id}"
+          )
+        }
       }
     }
   }

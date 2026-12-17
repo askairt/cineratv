@@ -1,4 +1,4 @@
-﻿package io.github.askairt.cineratv.ui.viewmodel
+package io.github.askairt.cineratv.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -8,6 +8,7 @@ import io.github.askairt.cineratv.data.local.RecentStreamEntity
 import io.github.askairt.cineratv.data.local.WatchHistoryEntity
 import io.github.askairt.cineratv.data.provider.CloudStreamHost
 import io.github.askairt.cineratv.data.provider.CloudStreamResolver
+import io.github.askairt.cineratv.data.provider.LinkCache
 import io.github.askairt.cineratv.data.provider.ProviderCatalog
 import io.github.askairt.cineratv.data.provider.ProviderEntry
 import io.github.askairt.cineratv.data.provider.ProviderPrefs
@@ -174,7 +175,10 @@ data class DetailUiState(
   val showStreamSheet: Boolean = false,
   val streamTargetLabel: String = "",
   val streamTargetEpisode: EpisodeItem? = null,
-  val streamQuery: StreamQueryState = StreamQueryState()
+  val streamQuery: StreamQueryState = StreamQueryState(),
+  /** Guide links ("watch on Netflix") shown on the detail page, not the picker. */
+  val watchLinks: List<StreamSource> = emptyList(),
+  val isLoadingWatchLinks: Boolean = false
 ) {
   val isLoadingStreams: Boolean get() = streamQuery.isSearching && streamQuery.streams.isEmpty()
 }
@@ -187,9 +191,11 @@ class DetailViewModel(private val repository: CineraRepository) : ViewModel() {
   val isInLibrary: StateFlow<Boolean> = _isInLibrary.asStateFlow()
 
   private var libraryCollectJob: Job? = null
+  private var watchLinksJob: Job? = null
 
   fun load(type: MediaType, id: String) {
     libraryCollectJob?.cancel()
+    watchLinksJob?.cancel()
     libraryCollectJob = viewModelScope.launch {
       repository.observeIsInLibrary(id).collect { saved ->
         _isInLibrary.value = saved
@@ -205,6 +211,7 @@ class DetailViewModel(private val repository: CineraRepository) : ViewModel() {
           _uiState.update {
             it.copy(isLoading = false, detail = detail, selectedSeason = defaultSeason)
           }
+          loadWatchLinks(detail)
         }
         .onFailure { err ->
           _uiState.update {
@@ -212,6 +219,35 @@ class DetailViewModel(private val repository: CineraRepository) : ViewModel() {
           }
         }
     }
+  }
+
+  /**
+   * Guide links are loaded separately from the stream picker so they can be shown
+   * on the title page without the user opening the picker first. A guide addon
+   * that is missing, disabled or slow simply contributes nothing: watch links are
+   * a bonus, never a reason for the detail page to fail.
+   */
+  private fun loadWatchLinks(detail: MediaDetail) {
+    // Guide addons are keyed by IMDb id; the built-in open catalogue cannot have
+    // a "where to watch" answer, so do not flash a loading row for it.
+    if (!detail.id.startsWith("tt")) return
+    watchLinksJob?.cancel()
+    watchLinksJob = viewModelScope.launch {
+      _uiState.update { it.copy(isLoadingWatchLinks = true, watchLinks = emptyList()) }
+      val links = try {
+        repository.queryWatchLinks(detail.type, detail.id)
+      } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+      } catch (_: Throwable) {
+        emptyList()
+      }
+      _uiState.update { it.copy(isLoadingWatchLinks = false, watchLinks = links) }
+    }
+  }
+
+  override fun onCleared() {
+    super.onCleared()
+    watchLinksJob?.cancel()
   }
 
   fun selectSeason(season: Int) {
@@ -336,7 +372,9 @@ data class AddonsUiState(
   val allowedQualities: Set<String> = emptySet(),
   /** 0 means unlimited. */
   val maxPerQuality: Int = 0,
-  val streamSortOrder: StreamSortOrder = StreamSortOrder.QUALITY
+  val streamSortOrder: StreamSortOrder = StreamSortOrder.QUALITY,
+  /** Provider/content pairs currently held by the in-memory [LinkCache]. */
+  val linkCacheEntries: Int = 0
 )
 
 class AddonsAndMagnetViewModel(
@@ -689,7 +727,8 @@ class AddonsAndMagnetViewModel(
 
   /**
    * An empty allow-list means "everything", so turning every chip off would
-   * hide all torrents with no way back. Refuse the last removal instead.
+   * hide every quality from both torrents and CloudStream providers with no way
+   * back. Refuse the last removal instead.
    */
   fun toggleQuality(quality: String, enabled: Boolean) {
     val current = _uiState.value.allowedQualities.ifEmpty { StreamPrefs.ALL_QUALITIES.toSet() }
@@ -715,6 +754,24 @@ class AddonsAndMagnetViewModel(
     _uiState.update { it.copy(streamSortOrder = order) }
   }
 
+  // --- Resolved-link cache ---
+
+  fun refreshLinkCacheStats() {
+    _uiState.update { it.copy(linkCacheEntries = LinkCache.size()) }
+  }
+
+  /** Drops every provider/content pair; the next Watch open resolves from scratch. */
+  fun clearLinkCache() {
+    LinkCache.clear()
+    _uiState.update {
+      it.copy(
+        linkCacheEntries = 0,
+        statusMessage = "Resolved link cache cleared.",
+        isError = false
+      )
+    }
+  }
+
   private companion object {
     const val PAGE_SIZE = 40
   }
@@ -735,7 +792,16 @@ data class PlayerUiState(
   val pendingEpisodeStreams: List<StreamSource> = emptyList(),
   val isLoadingPendingEpisodeStreams: Boolean = false,
   val pendingEpisodeDone: Boolean = false,
-  val pendingEpisodeErrors: List<String> = emptyList()
+  val pendingEpisodeErrors: List<String> = emptyList(),
+  /** Sources for the title/episode currently playing, shown in the player drawer. */
+  val watchStreams: List<StreamSource> = emptyList(),
+  val watchStreamErrors: List<String> = emptyList(),
+  val isLoadingWatchStreams: Boolean = false,
+  val watchStreamsDone: Boolean = false,
+  /** Media/episode id the drawer list belongs to, so a new title starts clean. */
+  val watchStreamsKey: String? = null,
+  /** The stream currently being played, so the drawer can mark it. */
+  val activeStreamId: String? = null
 )
 
 class PlayerViewModel(
@@ -751,21 +817,36 @@ class PlayerViewModel(
   private var subtitleJob: Job? = null
   private var episodesJob: Job? = null
   private var episodeStreamsJob: Job? = null
+  private var watchStreamsJob: Job? = null
 
-  fun startPlayback(request: PlaybackRequest) {
+  /**
+   * Starts playback of [request]. [activeStreamId] identifies the picker row
+   * being played so the in-player source drawer can mark it.
+   *
+   * A source switch for the same title keeps the already-loaded drawer list
+   * instead of dropping it; only a different title or episode starts clean.
+   */
+  fun startPlayback(request: PlaybackRequest, activeStreamId: String? = null) {
     torrentEngine.stopStream()
     subtitleJob?.cancel()
     episodeStreamsJob?.cancel()
 
+    val previous = _uiState.value
     val existingSeriesEpisodes = if (
       request.mediaType == MediaType.SERIES &&
-      _uiState.value.request?.mediaId == request.mediaId &&
-      _uiState.value.seriesEpisodes.isNotEmpty()
+      previous.request?.mediaId == request.mediaId &&
+      previous.seriesEpisodes.isNotEmpty()
     ) {
-      _uiState.value.seriesEpisodes
+      previous.seriesEpisodes
     } else {
       emptyList()
     }
+    val sameTarget = previous.request != null &&
+      previous.request.mediaId == request.mediaId &&
+      previous.request.episodeId == request.episodeId
+    val carriedStreams = if (sameTarget) previous.watchStreams else emptyList()
+    val carriedKey = if (sameTarget) previous.watchStreamsKey else null
+    val carriedDone = sameTarget && previous.watchStreamsDone
 
     viewModelScope.launch {
       val historyKey = request.episodeId ?: request.mediaId.ifBlank {
@@ -778,30 +859,39 @@ class PlayerViewModel(
       }
 
       val computedNext = findNextEpisode(existingSeriesEpisodes, request.episodeId)
+      val resolvedActive = activeStreamId ?: inferActiveStreamId(carriedStreams, request)
+      val base = PlayerUiState(
+        request = request,
+        resumePositionMs = savedPos,
+        seriesEpisodes = existingSeriesEpisodes,
+        nextEpisode = computedNext,
+        activeStreamId = resolvedActive
+      )
+
+      // Merge instead of overwriting: while this coroutine was suspended on the
+      // saved position, the source drawer may have received more links. Only a
+      // switch to a different title/episode starts the drawer list over.
+      _uiState.update { current ->
+        base.copy(
+          watchStreams = if (sameTarget) current.watchStreams else emptyList(),
+          watchStreamsKey = if (sameTarget) current.watchStreamsKey else null,
+          watchStreamsDone = sameTarget && current.watchStreamsDone,
+          activeStreamId = resolvedActive
+            ?: inferActiveStreamId(current.watchStreams, request)
+        )
+      }
 
       if (!request.magnetUri.isNullOrBlank()) {
-        _uiState.value = PlayerUiState(
-          request = request,
-          resolvedStreamUrl = null,
-          resumePositionMs = savedPos,
-          isMagnetPlayback = true,
-          seriesEpisodes = existingSeriesEpisodes,
-          nextEpisode = computedNext
-        )
+        _uiState.update { it.copy(isMagnetPlayback = true, resolvedStreamUrl = null) }
         torrentEngine.startMagnetStream(
           magnetUri = request.magnetUri,
           preferredFileIdx = request.fileIdx,
           label = request.title
         )
       } else {
-        _uiState.value = PlayerUiState(
-          request = request,
-          resolvedStreamUrl = request.streamUrl,
-          resumePositionMs = savedPos,
-          isMagnetPlayback = false,
-          seriesEpisodes = existingSeriesEpisodes,
-          nextEpisode = computedNext
-        )
+        _uiState.update {
+          it.copy(isMagnetPlayback = false, resolvedStreamUrl = request.streamUrl)
+        }
       }
 
       loadOnlineSubtitles(request)
@@ -810,6 +900,15 @@ class PlayerViewModel(
       }
     }
   }
+
+  /** Matches the request's URL/magnet against the drawer list, when the caller did not say. */
+  private fun inferActiveStreamId(
+    streams: List<StreamSource>,
+    request: PlaybackRequest
+  ): String? = streams.firstOrNull { stream ->
+    (!stream.url.isNullOrBlank() && stream.url == request.streamUrl) ||
+      (!stream.magnetUri.isNullOrBlank() && stream.magnetUri == request.magnetUri)
+  }?.id
 
   private fun loadSeriesEpisodes(request: PlaybackRequest) {
     if (request.mediaId.isBlank()) return
@@ -873,6 +972,93 @@ class PlayerViewModel(
       }
     }
   }
+
+  /**
+   * Loads the sources for whatever is currently playing, for the in-player
+   * drawer. Reuses the same progressive query as the detail picker, so CloudStream
+   * providers stream links in as they resolve and cached ones appear instantly.
+   *
+   * [forceRefresh] bypasses the already-loaded list (the drawer's refresh button);
+   * a normal open reuses a finished list for the same media/episode.
+   */
+  fun openWatchSources(forceRefresh: Boolean = false) {
+    val req = _uiState.value.request ?: return
+    val targetId = req.episodeId?.takeIf { it.isNotBlank() } ?: req.mediaId
+    if (targetId.isBlank()) return
+    val key = "$targetId|${req.title}"
+
+    val current = _uiState.value
+    if (current.watchStreamsKey == key) {
+      if (!forceRefresh && (current.isLoadingWatchStreams || current.watchStreamsDone)) return
+      // A cached list that arrived without a matching provider is still worth
+      // showing; refreshing is the only way to ask again.
+    }
+
+    watchStreamsJob?.cancel()
+    watchStreamsJob = viewModelScope.launch {
+      _uiState.update {
+        it.copy(
+          watchStreams = if (forceRefresh) emptyList() else it.watchStreams,
+          watchStreamErrors = emptyList(),
+          isLoadingWatchStreams = true,
+          watchStreamsDone = false,
+          watchStreamsKey = key
+        )
+      }
+      val episode = current.seriesEpisodes.firstOrNull { it.id == req.episodeId }
+      repository.queryStreamsProgressively(
+        type = req.mediaType,
+        mediaOrEpisodeId = targetId,
+        title = req.title,
+        year = req.releaseYear,
+        season = episode?.season ?: seasonFromEpisodeId(req.episodeId),
+        episode = episode?.episode ?: episodeNumberFromEpisodeId(req.episodeId)
+      ).collect { snapshot ->
+        _uiState.update {
+          it.copy(
+            watchStreams = snapshot.streams,
+            watchStreamErrors = snapshot.errors,
+            isLoadingWatchStreams = !snapshot.finished,
+            watchStreamsDone = snapshot.finished
+          )
+        }
+      }
+    }
+  }
+
+  /** Drawer refresh button: drops the loaded list and asks every provider again. */
+  fun refreshWatchSources() = openWatchSources(forceRefresh = true)
+
+  fun cancelWatchSources() {
+    watchStreamsJob?.cancel()
+    _uiState.update { it.copy(isLoadingWatchStreams = false) }
+  }
+
+  /**
+   * Switches playback to [stream] without leaving the player. The current
+   * position is passed by the screen, so a source switch keeps the user where
+   * they were instead of restarting from the saved resume point.
+   */
+  fun playStream(stream: StreamSource, startPositionMs: Long = 0L) {
+    val currentReq = _uiState.value.request ?: return
+    val nextReq = currentReq.copy(
+      streamUrl = if (stream.kind == StreamKind.DIRECT_HTTP) stream.url else null,
+      magnetUri = if (stream.kind == StreamKind.MAGNET_OR_TORRENT) stream.magnetUri else null,
+      fileIdx = stream.fileIdx,
+      headers = stream.headers,
+      providerName = stream.providerName,
+      addonName = stream.addonName,
+      startPositionMs = startPositionMs.coerceAtLeast(0L)
+    )
+    startPlayback(nextReq, activeStreamId = stream.id)
+  }
+
+  /** Streamio-style episode ids look like `tt123:1:2`; extract the numbers for providers. */
+  private fun seasonFromEpisodeId(episodeId: String?): Int? =
+    episodeId?.split(":")?.getOrNull(1)?.toIntOrNull()
+
+  private fun episodeNumberFromEpisodeId(episodeId: String?): Int? =
+    episodeId?.split(":")?.getOrNull(2)?.toIntOrNull()
 
   /**
    * Switches to [episode] using the same source that produced the current
@@ -967,7 +1153,7 @@ class PlayerViewModel(
       releaseYear = currentReq.releaseYear,
       startPositionMs = 0L
     )
-    startPlayback(nextReq)
+    startPlayback(nextReq, activeStreamId = stream.id)
   }
 
   fun loadOnlineSubtitles(request: PlaybackRequest? = _uiState.value.request) {
@@ -1023,6 +1209,7 @@ class PlayerViewModel(
     subtitleJob?.cancel()
     episodesJob?.cancel()
     episodeStreamsJob?.cancel()
+    watchStreamsJob?.cancel()
     torrentEngine.stopStream()
     _uiState.value = PlayerUiState()
   }
@@ -1032,6 +1219,7 @@ class PlayerViewModel(
     subtitleJob?.cancel()
     episodesJob?.cancel()
     episodeStreamsJob?.cancel()
+    watchStreamsJob?.cancel()
     torrentEngine.stopStream()
   }
 }

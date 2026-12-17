@@ -2,21 +2,34 @@ package io.github.askairt.cineratv.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Cinema Dark Palette — Deep Obsidian Charcoal & Warm Projector Amber
-val CinemaObsidian = Color(0xFF0D0E12)
-val CinemaSurface = Color(0xFF161820)
-val CinemaSurfaceHigh = Color(0xFF1E212B)
-val CinemaSurfaceElevated = Color(0xFF262A36)
-val CinemaOutline = Color(0xFF323747)
+/**
+ * The app's named colours.
+ *
+ * These were fixed constants when the app was dark-only. They are now getters
+ * over [CineraActiveTokens], the palette published by [CineraTheme] for the
+ * current palette and Light/Dark mode. Every existing call site keeps working,
+ * and because the tokens are snapshot state, a palette or mode change recomposes
+ * exactly the composables that drew with these names.
+ */
 
-val ProjectorAmber = Color(0xFFF5A623)
-val ProjectorAmberBright = Color(0xFFFFC14D)
-val ProjectorAmberContainer = Color(0xFF3A2910)
-val TerracottaAccent = Color(0xFFE07A38)
+// Base surfaces
+val CinemaObsidian: Color get() = CineraActiveTokens.current.background
+val CinemaSurface: Color get() = CineraActiveTokens.current.surface
+val CinemaSurfaceHigh: Color get() = CineraActiveTokens.current.surfaceHigh
+val CinemaSurfaceElevated: Color get() = CineraActiveTokens.current.surfaceElevated
+val CinemaOutline: Color get() = CineraActiveTokens.current.outline
 
-val AlabasterText = Color(0xFFF5F3EE)
-val PewterText = Color(0xFF9CA0AD)
-val MutedSlateText = Color(0xFF6B7080)
+// Accents
+val ProjectorAmber: Color get() = CineraActiveTokens.current.primary
+val ProjectorAmberBright: Color get() = CineraActiveTokens.current.primaryBright
+val ProjectorAmberContainer: Color get() = CineraActiveTokens.current.primaryContainer
+val TerracottaAccent: Color get() = CineraActiveTokens.current.secondary
 
-val StreamReadyEmerald = Color(0xFF34D399)
-val AlertCrimson = Color(0xFFEF4444)
+// Text
+val AlabasterText: Color get() = CineraActiveTokens.current.onBackground
+val PewterText: Color get() = CineraActiveTokens.current.onSurfaceVariant
+val MutedSlateText: Color get() = CineraActiveTokens.current.muted
+
+// Status
+val StreamReadyEmerald: Color get() = CineraActiveTokens.current.success
+val AlertCrimson: Color get() = CineraActiveTokens.current.error

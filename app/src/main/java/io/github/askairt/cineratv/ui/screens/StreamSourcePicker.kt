@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Link
@@ -38,6 +39,8 @@ import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.askairt.cineratv.data.stream.StreamFilters
 import io.github.askairt.cineratv.data.stream.StreamLens
 import io.github.askairt.cineratv.data.stream.StreamPrefs
 import io.github.askairt.cineratv.model.StreamKind
@@ -100,18 +104,9 @@ private enum class SourceFamily(val label: String, val accent: Color) {
 
 private fun StreamSource.family(): SourceFamily = SourceFamily.of(this)
 
-private fun qualityRank(badge: String): Int = when (badge.uppercase()) {
-  "4K" -> 5
-  "1080P" -> 4
-  "720P" -> 3
-  "480P" -> 2
-  "HLS", "HD" -> 1
-  else -> 0
-}
-
 /** Best stream of a group, used to rank whole sources against each other. */
 private fun List<StreamSource>.bestRank(): Int =
-  maxOfOrNull { qualityRank(it.qualityBadge) * 10_000 + (it.seeders ?: 0) } ?: 0
+  maxOfOrNull { StreamLens.qualityRankOf(it.qualityBadge) * 10_000 + (it.seeders ?: 0) } ?: 0
 
 private data class SourceGroup(
   val name: String,
@@ -125,10 +120,10 @@ private data class SourceGroup(
  * what the flat list was hiding. Groups are ordered by their best stream.
  */
 private fun groupBySource(streams: List<StreamSource>): List<SourceGroup> =
-  streams.groupBy { it.addonName.ifBlank { "Unknown source" } }
+  streams.groupBy { StreamFilters.sourceName(it) }
     .map { (name, list) ->
       val sorted = list.sortedWith(
-        compareByDescending<StreamSource> { qualityRank(it.qualityBadge) }
+        compareByDescending<StreamSource> { StreamLens.qualityRankOf(it.qualityBadge) }
           .thenByDescending { it.seeders ?: -1 }
       )
       SourceGroup(name, sorted.first().family(), sorted)
@@ -173,7 +168,8 @@ private fun SourceBadge(stream: StreamSource) {
 fun StreamSourceRow(
   stream: StreamSource,
   onClick: () -> Unit,
-  tag: String
+  tag: String,
+  isActive: Boolean = false
 ) {
   val family = stream.family()
   TvFocusableSurface(
@@ -227,14 +223,30 @@ fun StreamSourceRow(
         StreamSourceMetadataRow(stream = stream)
       }
 
+      if (isActive) {
+        Text(
+          text = "PLAYING",
+          style = MaterialTheme.typography.labelSmall,
+          color = StreamReadyEmerald,
+          maxLines = 1
+        )
+      }
       Icon(
-        imageVector = if (family == SourceFamily.OFFICIAL) {
-          Icons.Filled.OpenInNew
-        } else {
-          Icons.Filled.PlayArrow
+        imageVector = when {
+          isActive -> Icons.Filled.Check
+          family == SourceFamily.OFFICIAL -> Icons.Filled.OpenInNew
+          else -> Icons.Filled.PlayArrow
         },
-        contentDescription = if (family == SourceFamily.OFFICIAL) "Open service" else "Play",
-        tint = if (isFocused) ProjectorAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+        contentDescription = when {
+          isActive -> "Currently playing"
+          family == SourceFamily.OFFICIAL -> "Open service"
+          else -> "Play"
+        },
+        tint = when {
+          isActive -> StreamReadyEmerald
+          isFocused -> ProjectorAmber
+          else -> MaterialTheme.colorScheme.onSurfaceVariant
+        },
         modifier = Modifier.size(26.dp)
       )
     }
@@ -267,73 +279,116 @@ private fun MoreStreamsRow(count: Int, onClick: () -> Unit, tag: String) {
 }
 
 /**
- * The list itself: kind filters, source grouping, and progressive results.
+ * The list itself: unified quality tabs, a dynamic provider selector, source
+ * grouping and progressive results.
+ *
  * Shared by the detail page picker and the in-player episode picker so both
- * behave identically.
+ * behave identically. Guide links are filtered out here as well as in the
+ * repository: a picker is for playable sources, and WatchHub-style links are
+ * surfaced on the detail page instead.
  */
 @Composable
 fun StreamSourceList(
   streams: List<StreamSource>,
   onSelect: (StreamSource) -> Unit,
   modifier: Modifier = Modifier,
-  tagPrefix: String = "stream"
+  tagPrefix: String = "stream",
+  activeStreamId: String? = null
 ) {
-  // Ordering is a user preference, so it is read here rather than passed down
-  // from two different screens that would each have to remember to pass it.
+  // Ordering and the quality allow-list are user preferences, so they are read
+  // here rather than passed down from two different screens that would each have
+  // to remember to pass them.
   val sortOrder = remember(streams) { StreamPrefs.sortOrder() }
-  val ordered = remember(streams, sortOrder) {
+  val allowedQualities = remember(streams) { StreamPrefs.allowedQualities() }
+  val playable = remember(streams) { StreamLens.pickerStreams(streams) }
+  val ordered = remember(playable, sortOrder, allowedQualities) {
     StreamLens.apply(
-      streams = streams,
-      allowedQualities = null,
+      streams = playable,
+      allowedQualities = allowedQualities,
       maxPerQuality = 0,
       order = sortOrder
     )
   }
-  val groups = remember(ordered) { groupBySource(ordered) }
-  val availableFamilies = remember(groups) { groups.map { it.family }.distinct() }
 
-  var selectedFamily by remember { mutableStateOf<SourceFamily?>(null) }
+  val providers = remember(ordered) { StreamFilters.availableProviders(ordered) }
+  var selectedProvider by remember { mutableStateOf<String?>(null) }
   // A filter can outlive the list it applied to (retry, source switch). Fall
   // back to "all" rather than showing an empty screen with no explanation.
-  val activeFamily = selectedFamily?.takeIf { it in availableFamilies }
+  val activeProvider = selectedProvider?.takeIf { it in providers }
+  val providerFiltered = remember(ordered, activeProvider) {
+    StreamFilters.filter(ordered, quality = null, provider = activeProvider)
+  }
+
+  // Tabs come from the same unified qualities both source families are filtered
+  // by, intersected with what this result set actually contains. A torrent-only
+  // search therefore does not grow a dead 1440p tab.
+  val qualities = remember(providerFiltered, allowedQualities) {
+    StreamFilters.availableQualities(providerFiltered, allowedQualities)
+  }
+  var selectedQuality by remember { mutableStateOf<String?>(null) }
+  val activeQuality = selectedQuality?.takeIf { it in qualities }
+  val visible = remember(providerFiltered, activeQuality) {
+    StreamFilters.filter(providerFiltered, quality = activeQuality, provider = null)
+  }
+  val groups = remember(visible) { groupBySource(visible) }
 
   // Long provider groups are collapsed to their best few links; the row footer
   // expands one. Keyed by group name so a group that grows mid-search stays in
   // whichever state the user left it.
   val expandedGroups = remember { mutableStateOf(setOf<String>()) }
 
-  val visibleGroups = remember(groups, activeFamily) {
-    if (activeFamily == null) groups else groups.filter { it.family == activeFamily }
-  }
-
   Column(modifier = modifier) {
-    if (availableFamilies.size > 1) {
+    if (qualities.isNotEmpty()) {
       LazyRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
       ) {
-        item(key = "family_all") {
+        item(key = "quality_all") {
           CinemaChip(
             // "All 24", not "All (24)": the sidebar is narrow, and parentheses
             // pushed the last chip past the panel edge.
-            label = "All ${ordered.size}",
-            selected = activeFamily == null,
-            onClick = { selectedFamily = null },
+            label = "All ${providerFiltered.size}",
+            selected = activeQuality == null,
+            onClick = { selectedQuality = null },
             tag = "${tagPrefix}_filter_all",
             compact = true
           )
         }
-        items(availableFamilies, key = { "family_${it.name}" }) { family ->
-          val count = groups.filter { it.family == family }.sumOf { it.streams.size }
+        items(qualities, key = { "quality_$it" }) { quality ->
+          val count = providerFiltered.count {
+            StreamLens.qualityLabelOf(it.qualityBadge) == quality
+          }
           CinemaChip(
-            label = "${family.label} $count",
-            selected = activeFamily == family,
-            onClick = { selectedFamily = family },
-            tag = "${tagPrefix}_filter_${family.name}",
+            label = "$quality $count",
+            selected = activeQuality == quality,
+            onClick = { selectedQuality = quality },
+            tag = "${tagPrefix}_filter_quality_$quality",
             compact = true
           )
         }
+      }
+      Spacer(Modifier.height(10.dp))
+    }
+
+    if (providers.size > 1) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        Text(
+          text = "Provider",
+          style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1
+        )
+        ProviderFilterSelector(
+          providers = providers,
+          selectedProvider = activeProvider,
+          onSelectProvider = { selectedProvider = it },
+          tagPrefix = tagPrefix
+        )
       }
       Spacer(Modifier.height(10.dp))
     }
@@ -343,7 +398,20 @@ fun StreamSourceList(
       verticalArrangement = Arrangement.spacedBy(8.dp),
       contentPadding = PaddingValues(bottom = 8.dp)
     ) {
-      visibleGroups.forEach { group ->
+      if (groups.isEmpty()) {
+        item(key = "filtered_empty") {
+          Text(
+            text = "No sources match the selected filters.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(vertical = 18.dp)
+              .testTag("${tagPrefix}_filtered_empty")
+          )
+        }
+      }
+      groups.forEach { group ->
         item(key = "group_${group.name}") {
           Row(
             modifier = Modifier
@@ -382,7 +450,8 @@ fun StreamSourceList(
           StreamSourceRow(
             stream = stream,
             onClick = { onSelect(stream) },
-            tag = "${tagPrefix}_item_${stream.id}"
+            tag = "${tagPrefix}_item_${stream.id}",
+            isActive = stream.id == activeStreamId
           )
         }
         if (!expanded && group.streams.size > MAX_VISIBLE_PER_GROUP) {
@@ -394,6 +463,75 @@ fun StreamSourceList(
             )
           }
         }
+      }
+    }
+  }
+}
+
+/**
+ * Provider selector for the picker. A dropdown rather than a chip row because a
+ * large extension repository can answer with dozens of providers and the sidebar
+ * is narrow. "All Providers" is always first; the rest are the sources that
+ * actually answered this query.
+ */
+@Composable
+private fun ProviderFilterSelector(
+  providers: List<String>,
+  selectedProvider: String?,
+  onSelectProvider: (String?) -> Unit,
+  tagPrefix: String
+) {
+  var expanded by remember { mutableStateOf(false) }
+  val label = selectedProvider ?: "All Providers"
+
+  Box {
+    CinemaChip(
+      label = "$label  ▾",
+      selected = selectedProvider != null,
+      onClick = { expanded = true },
+      tag = "${tagPrefix}_provider_filter",
+      compact = true
+    )
+    DropdownMenu(
+      expanded = expanded,
+      onDismissRequest = { expanded = false },
+      modifier = Modifier
+        .background(CinemaSurface)
+        .widthIn(max = 340.dp)
+    ) {
+      DropdownMenuItem(
+        text = {
+          Text(
+            text = "All Providers",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface
+          )
+        },
+        onClick = {
+          expanded = false
+          onSelectProvider(null)
+        },
+        modifier = Modifier.testTag("${tagPrefix}_provider_all")
+      )
+      providers.forEach { provider ->
+        DropdownMenuItem(
+          text = {
+            Text(
+              text = provider,
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          },
+          onClick = {
+            expanded = false
+            onSelectProvider(provider)
+          },
+          modifier = Modifier.testTag(
+            "${tagPrefix}_provider_${provider.replace(' ', '_').lowercase()}"
+          )
+        )
       }
     }
   }

@@ -31,7 +31,7 @@ import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -68,6 +68,7 @@ import io.github.askairt.cineratv.model.PlaybackRequest
 import io.github.askairt.cineratv.ui.components.ImmersiveSystemBars
 import io.github.askairt.cineratv.ui.components.LockLandscape
 import io.github.askairt.cineratv.ui.screens.AddonsSettingsScreen
+import io.github.askairt.cineratv.ui.screens.AppSettingsScreen
 import io.github.askairt.cineratv.ui.screens.DetailScreen
 import io.github.askairt.cineratv.ui.screens.DiscoverScreen
 import io.github.askairt.cineratv.ui.screens.HomeScreen
@@ -90,8 +91,14 @@ import io.github.askairt.cineratv.ui.viewmodel.PlayerViewModel
 const val ROUTE_HOME = "home"
 const val ROUTE_DISCOVER = "discover"
 const val ROUTE_LIBRARY = "library"
-const val ROUTE_MAGNET = "magnet"
 const val ROUTE_ADDONS = "addons"
+const val ROUTE_SETTINGS = "settings"
+
+/**
+ * The magnet/direct-URL launcher keeps a route but no longer has a tab: it is a
+ * tool you reach from a title page or from Settings, not a place you browse to.
+ */
+const val ROUTE_MAGNET = "magnet"
 const val ROUTE_DETAIL = "detail/{type}/{id}"
 const val ROUTE_PLAYER = "player"
 
@@ -106,8 +113,8 @@ private val TopDestinations = listOf(
   NavDestinationItem(ROUTE_HOME, "Home", Icons.Filled.Home, "nav_home"),
   NavDestinationItem(ROUTE_DISCOVER, "Discover", Icons.Filled.Explore, "nav_discover"),
   NavDestinationItem(ROUTE_LIBRARY, "Library", Icons.Filled.Bookmarks, "nav_library"),
-  NavDestinationItem(ROUTE_MAGNET, "Magnet", Icons.Filled.Link, "nav_magnet"),
-  NavDestinationItem(ROUTE_ADDONS, "Addons", Icons.Filled.Extension, "nav_addons")
+  NavDestinationItem(ROUTE_ADDONS, "Addons", Icons.Filled.Extension, "nav_addons"),
+  NavDestinationItem(ROUTE_SETTINGS, "Settings", Icons.Filled.Settings, "nav_settings")
 )
 
 @Composable
@@ -300,6 +307,13 @@ private fun CineraNavHost(
         isWideLayout = isWideLayout
       )
     }
+    composable(ROUTE_SETTINGS) {
+      AppSettingsScreen(
+        viewModel = addonsViewModel,
+        isWideLayout = isWideLayout,
+        onOpenMagnetLauncher = { navController.navigate(ROUTE_MAGNET) }
+      )
+    }
     composable(
       route = ROUTE_DETAIL,
       arguments = listOf(
@@ -316,7 +330,7 @@ private fun CineraNavHost(
         isWideLayout = isWideLayout,
         onBack = { navController.popBackStack() },
         onStartPlayback = onStartPlayback,
-        onOpenMagnetLauncher = { onNavigateTopLevel(ROUTE_MAGNET) },
+        onOpenMagnetLauncher = { navController.navigate(ROUTE_MAGNET) },
         onOpenAddons = { onNavigateTopLevel(ROUTE_ADDONS) }
       )
     }

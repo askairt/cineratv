@@ -160,6 +160,7 @@ class StremioProtocolClient(
         val directUrl = s.optString("url").takeIf { it.isNotBlank() }
         val infoHash = s.optString("infoHash").takeIf { it.isNotBlank() }
         // Guide addons (WatchHub) answer with deep links instead of files.
+        val androidTvUrl = s.optString("androidTvUrl").takeIf { it.isNotBlank() }
         val androidUrl = s.optString("androidUrl").takeIf { it.isNotBlank() }
         val externalUrl = s.optString("externalUrl").takeIf { it.isNotBlank() }
         val fileIdx = if (s.has("fileIdx") && !s.isNull("fileIdx")) s.optInt("fileIdx") else null
@@ -211,8 +212,13 @@ class StremioProtocolClient(
             fileSize = parsedMeta.fileSize,
             audioLanguages = parsedMeta.audioLanguages,
             indexer = parsedMeta.indexer,
-            // Prefer the installed app's deep link, fall back to the web page.
-            externalUrl = if (kind == StreamKind.EXTERNAL_LINK) androidUrl ?: externalUrl else null,
+            // Prefer the TV deep link: a guide addon's androidUrl is usually a
+            // plain web page, while androidTvUrl addresses the installed TV app.
+            externalUrl = if (kind == StreamKind.EXTERNAL_LINK) {
+              externalLinkTarget(androidTvUrl, androidUrl, externalUrl)
+            } else {
+              null
+            },
             externalService = if (kind == StreamKind.EXTERNAL_LINK) rawName.trim() else null
           )
         )
@@ -511,6 +517,17 @@ class StremioProtocolClient(
         .readTimeout(20, TimeUnit.SECONDS)
         .followRedirects(true)
     ).build()
+
+    /**
+     * Chooses the target for a guide link. `androidTvUrl` is the intent: URI that
+     * reaches the installed TV app; `androidUrl` and `externalUrl` are ordinary
+     * web pages used as fallbacks when no TV build exists.
+     */
+    internal fun externalLinkTarget(
+      androidTvUrl: String?,
+      androidUrl: String?,
+      externalUrl: String?
+    ): String? = androidTvUrl ?: androidUrl ?: externalUrl
 
     fun buildMagnetUri(infoHash: String, displayName: String, sources: List<String> = emptyList()): String {
       val cleanHash = infoHash.trim().lowercase()

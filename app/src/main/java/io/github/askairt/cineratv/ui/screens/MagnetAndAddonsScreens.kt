@@ -106,7 +106,7 @@ fun MagnetLauncherScreen(
       clean.startsWith("https://", ignoreCase = true)
 
     if (!isMagnet && !isHttp) {
-      validationError = "Enter a valid magnet:?xt=urn:btih:… URI or http(s):// direct video link."
+      validationError = "Enter a valid magnet:?xt=urn:btih:â€¦ URI or http(s):// direct video link."
       return
     }
     validationError = null
@@ -169,7 +169,7 @@ fun MagnetLauncherScreen(
               validationError = null
             },
             label = { Text("Magnet URI or Direct Video URL") },
-            placeholder = { Text("magnet:?xt=urn:btih:… or https://…/video.mp4") },
+            placeholder = { Text("magnet:?xt=urn:btih:â€¦ or https://â€¦/video.mp4") },
             leadingIcon = {
               Icon(Icons.Filled.Link, contentDescription = null, tint = ProjectorAmber)
             },
@@ -502,7 +502,7 @@ fun AddonsSettingsScreen(
             onValueChange = viewModel::updateCollectionJsonInput,
             label = { Text("JSON Config Editor") },
             placeholder = {
-              Text("""{ "name": "My Collection", "addons": [ { "manifestUrl": "https://…/manifest.json" } ] }""")
+              Text("""{ "name": "My Collection", "addons": [ { "manifestUrl": "https://â€¦/manifest.json" } ] }""")
             },
             minLines = 4,
             maxLines = 9,
@@ -625,7 +625,7 @@ fun AddonsSettingsScreen(
         BuiltInProviderRow(
           name = "Cinemeta Catalog & Metadata",
           description = "Movies, TV series, cast, directors, release dates & episode guides (v3-cinemeta.strem.io).",
-          badge = "CATALOG • META"
+          badge = "CATALOG â€¢ META"
         )
         BuiltInProviderRow(
           name = "OpenSubtitles v3 Online Subtitles",
@@ -635,7 +635,7 @@ fun AddonsSettingsScreen(
         BuiltInProviderRow(
           name = "Open Cinema (Public Domain)",
           description = "Creative Commons & Blender Open Movies with instant 1080p direct playback.",
-          badge = "CATALOG • STREAM"
+          badge = "CATALOG â€¢ STREAM"
         )
       }
     }
@@ -812,7 +812,9 @@ fun AddonsSettingsScreen(
     // 6b. Stream list limits (torrent-heavy addons flood the picker)
     item(key = "stream_prefs_card") {
       StreamPreferencesCard(
-        uiState = uiState,
+        allowedQualities = uiState.allowedQualities,
+        maxPerQuality = uiState.maxPerQuality,
+        sortOrder = uiState.streamSortOrder,
         onToggleQuality = viewModel::toggleQuality,
         onMaxPerQuality = viewModel::setMaxPerQuality,
         onSortOrder = viewModel::setStreamSortOrder
@@ -854,7 +856,7 @@ fun AddonsSettingsScreen(
                 color = MaterialTheme.colorScheme.onSurface
               )
               Text(
-                text = "App-private storage (zero permissions required) • Currently using ${formatBytes(uiState.cacheSizeBytes)}",
+                text = "App-private storage (zero permissions required) â€¢ Currently using ${formatBytes(uiState.cacheSizeBytes)}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
               )
@@ -1295,8 +1297,8 @@ private fun ExtensionProviderRow(
         Text(
           text = buildString {
             append(entry.repoName)
-            entry.language?.takeIf { it.isNotBlank() }?.let { append(" • ").append(it.uppercase()) }
-            if (entry.installed) append(" • v").append(entry.installedVersion ?: 0)
+            entry.language?.takeIf { it.isNotBlank() }?.let { append(" â€¢ ").append(it.uppercase()) }
+            if (entry.installed) append(" â€¢ v").append(entry.installedVersion ?: 0)
           },
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1351,110 +1353,5 @@ private fun extractMagnetDisplayName(magnet: String): String {
     }
   } else {
     "Magnet Stream"
-  }
-}
-
-/**
- * Limits that apply to every stream search, torrent addons in particular.
- * A single addon can return 250 releases for one film, and the picker becomes
- * a scroll wall; these settings trim the result set before it is rendered.
- */
-@Composable
-private fun StreamPreferencesCard(
-  uiState: AddonsUiState,
-  onToggleQuality: (String, Boolean) -> Unit,
-  onMaxPerQuality: (Int) -> Unit,
-  onSortOrder: (StreamSortOrder) -> Unit
-) {
-  // An empty set means "nothing restricted": show every chip as enabled so the
-  // user is not confronted with six greyed-out toggles on first visit.
-  val enabledQualities = uiState.allowedQualities.ifEmpty { StreamPrefs.ALL_QUALITIES.toSet() }
-
-  Surface(
-    modifier = Modifier
-      .fillMaxWidth()
-      .widthIn(max = 880.dp),
-    shape = RoundedCornerShape(18.dp),
-    color = CinemaSurface,
-    border = BorderStroke(1.dp, CinemaOutline)
-  ) {
-    Column(
-      modifier = Modifier.padding(20.dp),
-      verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-      Column {
-        Text(
-          text = "Stream List Limits",
-          style = MaterialTheme.typography.titleLarge,
-          color = MaterialTheme.colorScheme.onBackground
-        )
-        Text(
-          text = "Applies to every stream search, torrent addons especially. Trimming happens while sources are collected, so a 250-link addon never builds a 250-row list.",
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-      }
-
-      Text(
-        text = "Qualities shown",
-        style = MaterialTheme.typography.titleMedium,
-        color = MaterialTheme.colorScheme.onSurface
-      )
-      LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(StreamPrefs.ALL_QUALITIES, key = { "quality_$it" }) { quality ->
-          CinemaChip(
-            label = quality,
-            selected = quality in enabledQualities,
-            onClick = { onToggleQuality(quality, quality !in enabledQualities) },
-            tag = "stream_quality_$quality",
-            compact = true
-          )
-        }
-      }
-
-      Text(
-        text = "Max links per quality: " +
-          if (uiState.maxPerQuality == 0) "unlimited" else "${uiState.maxPerQuality}",
-        style = MaterialTheme.typography.titleMedium,
-        color = MaterialTheme.colorScheme.onSurface
-      )
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-      ) {
-        // Pre-baked steps: a free numeric field on a TV remote is unusable.
-        listOf(0, 3, 5, 10, 20, 30).forEach { value ->
-          CinemaChip(
-            label = if (value == 0) "All" else "$value",
-            selected = uiState.maxPerQuality == value,
-            onClick = { onMaxPerQuality(value) },
-            tag = "stream_max_$value",
-            compact = true
-          )
-        }
-      }
-      Text(
-        text = "Keeps the most-seeded link of each quality and drops the rest. Guide links (Netflix, Prime Video…) and direct files are never capped.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-      )
-
-      Text(
-        text = "Sort by",
-        style = MaterialTheme.typography.titleMedium,
-        color = MaterialTheme.colorScheme.onSurface
-      )
-      LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(StreamSortOrder.entries.toList(), key = { "sort_${it.name}" }) { order ->
-          CinemaChip(
-            label = order.label,
-            selected = uiState.streamSortOrder == order,
-            onClick = { onSortOrder(order) },
-            tag = "stream_sort_${order.name}",
-            compact = true
-          )
-        }
-      }
-    }
   }
 }

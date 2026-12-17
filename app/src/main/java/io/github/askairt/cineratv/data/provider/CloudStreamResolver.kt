@@ -8,6 +8,9 @@ import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.TvSeriesLoadResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.Qualities
+import io.github.askairt.cineratv.data.stream.StreamLens
+import io.github.askairt.cineratv.data.stream.StreamPrefs
 import io.github.askairt.cineratv.model.StreamKind
 import io.github.askairt.cineratv.model.StreamSource
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +19,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Resolves Cinera titles through CloudStream extension providers.
@@ -33,6 +37,9 @@ object CloudStreamResolver {
 
   /** How many search hits are opened before giving up on a provider. */
   private const val MAX_CANDIDATES_TO_OPEN = 3
+
+  /** `yearScore` value assigned to an exact year match: nothing better can arrive. */
+  private const val YEAR_MATCH_SCORE = 3
 
   data class ProviderHit(
     val providerName: String,
@@ -77,7 +84,48 @@ object CloudStreamResolver {
     isSeries: Boolean,
     season: Int?,
     episode: Int?
+  ): List<StreamSource> = resolveOneProgressively(
+    api = api,
+    title = title,
+    year = year,
+    isSeries = isSeries,
+    season = season,
+    episode = episode,
+    // Batch callers only care about the final list.
+    onSource = { }
+  )
+
+  /**
+   * Resolves one provider and hands each link to [onSource] **while the
+   * extractors are still running**, instead of only returning them at the end.
+   *
+   * This is the difference between "the picker sits empty for 30 seconds" and
+   * "the first playable link appears after the first extractor answers". A
+   * provider's `loadLinks` invokes its callback per embed host, and those
+   * callbacks can arrive from several threads at once; [onSource] therefore runs
+   * on an arbitrary thread and the caller must tolerate that.
+   *
+   * A cached result (see [LinkCache]) is replayed through the same callback, so
+   * re-opening a title shows its links immediately without touching the network.
+   */
+  internal suspend fun resolveOneProgressively(
+    api: MainAPI,
+    title: String,
+    year: String,
+    isSeries: Boolean,
+    season: Int?,
+    episode: Int?,
+    onSource: (StreamSource) -> Unit
   ): List<StreamSource> = withContext(Dispatchers.IO) {
+    val cacheKey = LinkCache.key(api.name, title, year, season, episode)
+    val allowedQualities = StreamPrefs.allowedQualities()
+
+    LinkCache.get(cacheKey)?.let { cached ->
+      val allowed = cached.links.filter { StreamLens.isQualityAllowed(it, allowedQualities) }
+      allowed.forEach(onSource)
+      return@withContext allowed
+    }
+
     val candidates = searchCandidates(api, title)
     if (candidates.isEmpty()) return@withContext emptyList()
 
@@ -89,36 +137,77 @@ object CloudStreamResolver {
       .take(MAX_CANDIDATES_TO_OPEN)
       .filter { it.second >= 0.45 }
 
-    val loaded = shortlist.map { (candidate, _) ->
-      async(Dispatchers.IO) {
-        val response = withTimeoutOrNull(LOAD_TIMEOUT_MS) {
-          runCatching { api.load(candidate.url) }.getOrNull()
-        }
-        response
+    if (shortlist.isEmpty()) return@withContext emptyList()
+
+    // Open candidates best-name-first and stop at the first exact year match.
+    // Opening all three pages in parallel (what this used to do) costs a slow
+    // provider three round trips before the first link is even requested, and the
+    // winner is nearly always the top hit, so one page is the common case.
+    val wantsYear = year.take(4).toIntOrNull() != null
+    var best: LoadResponse? = null
+    var bestScore = Int.MIN_VALUE
+    for ((candidate, _) in shortlist) {
+      val response = withTimeoutOrNull(LOAD_TIMEOUT_MS) {
+        runCatching { api.load(candidate.url) }.getOrNull()
+      } ?: continue
+      val score = yearScore(response, year)
+      if (score > bestScore) {
+        best = response
+        bestScore = score
       }
-    }.awaitAll().filterNotNull()
+      if (score >= YEAR_MATCH_SCORE) break
+      // With no year to confirm against there is nothing left to disambiguate,
+      // so the best name match is the pick.
+      if (!wantsYear) break
+    }
 
-    val best = loaded.maxByOrNull { yearScore(it, year) } ?: return@withContext emptyList()
-    if (yearScore(best, year) < 0 && year.isNotBlank()) return@withContext emptyList()
+    val chosen = best ?: return@withContext emptyList()
+    if (wantsYear && bestScore < 0) return@withContext emptyList()
 
-    val data = episodeDataFor(best, season, episode) ?: return@withContext emptyList()
+    val data = episodeDataFor(chosen, season, episode) ?: return@withContext emptyList()
 
-    val links = mutableListOf<ExtractorLink>()
+    // Concurrent because extractors may answer in parallel. Every link is stored
+    // before the quality filter runs, so the cache stays reusable after the user
+    // changes the allow-list; the filter is re-applied on the way out.
+    val emitted = ConcurrentHashMap<String, StreamSource>()
     withTimeoutOrNull(LINKS_TIMEOUT_MS) {
       runCatching {
-        api.loadLinks(data, false, subtitleCallback = { }, callback = { links.add(it) })
+        api.loadLinks(
+          data,
+          false,
+          subtitleCallback = { },
+          callback = { link ->
+            // Providers call this from their own threads with whatever they
+            // have; one malformed link must not kill the other results.
+            runCatching {
+              val source = link.toStreamSource(api.name) ?: return@runCatching
+              if (emitted.putIfAbsent(source.id, source) != null) return@runCatching
+              if (StreamLens.isQualityAllowed(source, allowedQualities)) onSource(source)
+            }
+          }
+        )
       }
     }
-    links.mapNotNull { it.toStreamSource(api.name) }.distinctBy { it.url }
+
+    val all = emitted.values.toList()
+    // A partial result (the window closed, one extractor threw) is still worth
+    // caching: it is exactly what the picker is showing.
+    if (all.isNotEmpty()) LinkCache.put(cacheKey, api.name, all)
+    all.filter { StreamLens.isQualityAllowed(it, allowedQualities) }
   }
 
-  private suspend fun searchCandidates(api: MainAPI, title: String): List<SearchResponse> {
-    // Providers implement one of the two search overloads, and the unused one
-    // throws NotImplementedError. Try the paginated form, then the flat one.
-    val paginated = withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
-      runCatching { api.search(title, 1)?.items }.getOrNull()
+  internal suspend fun searchCandidates(api: MainAPI, title: String): List<SearchResponse> {
+    // Providers implement one of the two search overloads, and the base class'
+    // paginated form simply delegates to the flat one. The paginated call is
+    // therefore tried first and its *answer* is final — results, an empty page,
+    // null, even a timeout. Retrying the flat overload on a null/empty answer
+    // would repeat the exact same network search (the flat overload was already
+    // the one that produced it). Only an exception means the overload is
+    // unsupported, and then the flat overload is the remaining option.
+    val paginated = runCatching {
+      withTimeoutOrNull(SEARCH_TIMEOUT_MS) { api.search(title, 1) }
     }
-    if (!paginated.isNullOrEmpty()) return paginated
+    if (paginated.isSuccess) return paginated.getOrNull()?.items ?: emptyList()
 
     return withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
       runCatching { api.search(title) }.getOrNull()
@@ -175,21 +264,40 @@ object CloudStreamResolver {
       kind = kind,
       url = if (kind == StreamKind.DIRECT_HTTP) url else null,
       magnetUri = if (kind == StreamKind.MAGNET_OR_TORRENT) url else null,
-      qualityBadge = qualityLabel(quality),
+      qualityBadge = qualityLabel(quality, name),
       headers = allHeaders,
       providerName = providerName
     )
   }
 
-  /** CloudStream encodes quality as a small band index, not a pixel count. */
-  private fun qualityLabel(quality: Int): String = when (quality) {
-    0 -> "1080p"
-    1 -> "720p"
-    2 -> "480p"
-    3 -> "360p"
-    4 -> "CAM"
-    else -> ""
+  /**
+   * CloudStream reports quality as a **pixel height** (`Qualities`), not a band
+   * index: 2160 is 4K, 1080 is 1080p, and 400 is its "unknown" placeholder,
+   * which must not become a badge. HDR is not part of that number, so the link
+   * name is scanned for it and the marker is appended ("1080p HDR"), letting
+   * both the chips and the ranking tell HDR links apart.
+   */
+  internal fun qualityLabel(quality: Int, linkName: String = ""): String {
+    val base = when (quality) {
+      Qualities.P2160.value -> "4K"
+      Qualities.P1440.value -> "1440p"
+      Qualities.P1080.value -> "1080p"
+      Qualities.P720.value -> "720p"
+      Qualities.P480.value -> "480p"
+      Qualities.P360.value -> "360p"
+      Qualities.P240.value -> "240p"
+      Qualities.P144.value -> "144p"
+      else -> ""
+    }
+    if (!HDR_TAG.containsMatchIn(linkName)) return base
+    return if (base.isEmpty()) "HDR" else "$base HDR"
   }
+
+  /** "HDR10", "HDR", "HLG" or "Dolby Vision" as a standalone release tag. */
+  private val HDR_TAG = Regex(
+    """\b(hdr10\+?|hdr|hlg)\b|dolby[\s._-]*vision""",
+    RegexOption.IGNORE_CASE
+  )
 
   private fun normalise(value: String): String = value
     .lowercase()

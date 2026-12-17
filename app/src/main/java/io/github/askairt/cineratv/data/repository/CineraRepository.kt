@@ -55,6 +55,9 @@ class CineraRepository(
   private companion object {
     const val PROVIDER_PARALLELISM = 5
     const val PROVIDER_WINDOW_MS = 40_000L
+
+    /** Guide links load on the detail page, so they get their own short window. */
+    const val WATCH_LINK_WINDOW_MS = 12_000L
   }
 
   val libraryItems: Flow<List<MediaItem>> = libraryDao.observeLibrary().map { list ->
@@ -233,10 +236,15 @@ class CineraRepository(
     val pending = mutableListOf<String>()
 
     fun snapshot(finished: Boolean): StreamQueryState = synchronized(lock) {
+      // Guide links (WatchHub's "watch on Netflix" pointers) are not playable
+      // sources and do not belong in the picker; they are loaded separately for
+      // the detail page. Dropping them first also keeps the "x trimmed" counter
+      // honest about quality/cap trimming.
+      val playable = StreamLens.pickerStreams(sources.toList())
       // Trim here, not in the UI: a 250-link torrent addon must never be handed
       // to Compose at full size just to be filtered afterwards.
       val trimmed = StreamLens.apply(
-        streams = sources.toList(),
+        streams = playable,
         allowedQualities = StreamPrefs.allowedQualities(),
         maxPerQuality = StreamPrefs.maxPerQuality(),
         order = StreamSortOrder.SOURCE
@@ -247,7 +255,7 @@ class CineraRepository(
         pendingSources = pending.toList(),
         resolvedSources = resolved.toList(),
         finished = finished,
-        rawStreamCount = sources.size
+        rawStreamCount = playable.size
       )
     }
 
@@ -256,13 +264,7 @@ class CineraRepository(
     sources.addAll(OpenCinemaCatalog.getStreamsForId(baseId))
 
     // 2. Enabled user-installed Stremio-compatible stream addons.
-    val addons = addonDao.getEnabledAddons().filter { addon ->
-      val resources = addon.resourcesCsv.split(",").map { it.trim().lowercase() }
-      val types = addon.typesCsv.split(",").map { it.trim().lowercase() }
-      val supportsStream = resources.isEmpty() || resources.contains("stream")
-      val supportsType = types.isEmpty() || types.contains(type.apiValue)
-      supportsStream && supportsType
-    }
+    val addons = enabledStreamAddons(type)
 
     // 3. CloudStream extension providers, when any are installed and enabled.
     // They cannot be keyed by TMDB/IMDB id, so they need a title to search for.
@@ -304,19 +306,29 @@ class CineraRepository(
     providers.forEach { api ->
       jobs += launch(Dispatchers.IO) {
         providerGate.withPermit {
+          // Each link is pushed into the result set and a snapshot is emitted as
+          // soon as that provider's extractor answers, so the first playable
+          // source is visible long before `loadLinks` returns. `trySend` is used
+          // because extractor callbacks are not suspending and may run on any
+          // thread; dropping an intermediate snapshot is harmless since every
+          // snapshot is cumulative and the finished one is sent with `send`.
           val providerResult = runCatching {
-            CloudStreamResolver.resolveOne(
+            CloudStreamResolver.resolveOneProgressively(
               api = api,
               title = title,
               year = year,
               isSeries = type == MediaType.SERIES,
               season = season,
               episode = episode
-            )
+            ) { source ->
+              synchronized(lock) { sources.add(source) }
+              trySend(snapshot(finished = false))
+            }
           }
           synchronized(lock) {
-            providerResult.onSuccess { sources.addAll(it) }
-              .onFailure { errors.add("${api.name}: ${it.message ?: it::class.java.simpleName}") }
+            providerResult.onFailure {
+              errors.add("${api.name}: ${it.message ?: it::class.java.simpleName}")
+            }
             pending.remove(api.name)
             resolved.add(api.name)
           }
@@ -332,6 +344,58 @@ class CineraRepository(
     jobs.filter { it.isActive }.forEach { it.cancel() }
 
     send(snapshot(finished = true))
+  }
+
+  /**
+   * Enabled Stremio addons that can answer a stream request for [type]. Shared by
+   * the picker search and the detail page's guide-link lookup so both agree on
+   * what a usable stream addon is.
+   */
+  private suspend fun enabledStreamAddons(type: MediaType): List<InstalledAddonEntity> =
+    addonDao.getEnabledAddons().filter { addon ->
+      val resources = addon.resourcesCsv.split(",").map { it.trim().lowercase() }
+      val types = addon.typesCsv.split(",").map { it.trim().lowercase() }
+      val supportsStream = resources.isEmpty() || resources.contains("stream")
+      val supportsType = types.isEmpty() || types.contains(type.apiValue)
+      supportsStream && supportsType
+    }
+
+  /**
+   * "Where to watch" pointers for the detail page, e.g. WatchHub's Netflix,
+   * Prime Video and HBO deep links.
+   *
+   * These are [StreamKind.EXTERNAL_LINK] sources, never playable files, so they
+   * are excluded from the picker and surfaced on the title page instead. The
+   * lookup is deliberately independent of the picker search: the user should see
+   * the services without having to ask for streams first. Guide addons answer
+   * quickly, so the whole lookup is bounded by [WATCH_LINK_WINDOW_MS].
+   */
+  suspend fun queryWatchLinks(
+    type: MediaType,
+    mediaOrEpisodeId: String
+  ): List<StreamSource> = coroutineScope {
+    // Guide addons (WatchHub...) key content by IMDb id. The built-in open
+    // catalogue uses synthetic ids, and asking every addon about one of those
+    // would only produce 404 noise.
+    if (!mediaOrEpisodeId.startsWith("tt")) return@coroutineScope emptyList()
+    val addons = enabledStreamAddons(type)
+    if (addons.isEmpty()) return@coroutineScope emptyList()
+
+    val results = addons.map { addon ->
+      async(Dispatchers.IO) {
+        withTimeoutOrNull(WATCH_LINK_WINDOW_MS) {
+          protocolClient.fetchStreams(
+            baseUrl = addon.baseUrl,
+            addonName = addon.name,
+            type = type,
+            mediaOrEpisodeId = mediaOrEpisodeId
+          ).getOrDefault(emptyList())
+        } ?: emptyList()
+      }
+    }.awaitAll().flatten()
+
+    StreamLens.externalLinks(results)
+      .sortedBy { (it.externalService ?: it.addonName).lowercase() }
   }
 
   suspend fun fetchOnlineSubtitles(

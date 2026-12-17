@@ -1,4 +1,4 @@
-﻿package io.github.askairt.cineratv.ui.player
+package io.github.askairt.cineratv.ui.player
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -47,9 +47,11 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueuePlayNext
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -856,6 +858,127 @@ private fun ColumnScope.EmptyPaneHint(text: String) {
   }
 }
 
+/**
+ * Watch Sources drawer for the stream currently playing.
+ *
+ * Same unified list as the detail-page picker ([StreamSourceList]: quality tabs,
+ * provider filter, source grouping), so switching a stream mid-playback does not
+ * lose any of the filtering. The playing stream is marked; selecting another one
+ * swaps the MediaItem behind the still-running player, keeping the position.
+ */
+@Composable
+fun PlayerSourcePanel(
+  visible: Boolean,
+  title: String,
+  subtitle: String,
+  streams: List<StreamSource>,
+  errors: List<String>,
+  isLoading: Boolean,
+  finished: Boolean,
+  activeStreamId: String?,
+  onSelectStream: (StreamSource) -> Unit,
+  onRefresh: () -> Unit,
+  onDismiss: () -> Unit
+) {
+  PlayerSidePanel(
+    visible = visible,
+    side = PlayerPanelSide.RIGHT,
+    onDismiss = onDismiss,
+    widthFraction = 0.50f,
+    maxWidth = 760.dp,
+    testTag = "player_source_panel"
+  ) {
+    PlayerPaneHeader(
+      eyebrow = "Playback",
+      title = "Watch Sources",
+      subtitle = subtitle.ifBlank { title },
+      onDismiss = onDismiss,
+      tagPrefix = "player_sources",
+      leading = {
+        IconButton(
+          onClick = onRefresh,
+          modifier = Modifier
+            .size(40.dp)
+            .testTag("player_sources_refresh")
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Refresh,
+            contentDescription = "Search again",
+            tint = ProjectorAmber
+          )
+        }
+      }
+    )
+
+    when {
+      streams.isEmpty() && isLoading -> {
+        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            CircularProgressIndicator(color = ProjectorAmber)
+            Text(
+              text = "Searching sources for this title…",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+        }
+      }
+      streams.isEmpty() && finished -> {
+        EmptyPaneHint(
+          if (errors.isEmpty()) {
+            "No other sources were found for this title. Add a stream addon or enable a provider under Settings, then refresh."
+          } else {
+            errors.joinToString("\n")
+          }
+        )
+      }
+      else -> {
+        if (isLoading) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            CircularProgressIndicator(
+              color = ProjectorAmber,
+              strokeWidth = 2.dp,
+              modifier = Modifier.size(16.dp)
+            )
+            Text(
+              text = "Still searching more sources…",
+              style = MaterialTheme.typography.labelSmall,
+              color = ProjectorAmber
+            )
+          }
+        }
+        StreamSourceList(
+          streams = streams,
+          onSelect = onSelectStream,
+          modifier = Modifier.weight(1f),
+          tagPrefix = "player_src",
+          activeStreamId = activeStreamId
+        )
+        if (errors.isNotEmpty()) {
+          Spacer(Modifier.height(6.dp))
+          Text(
+            text = errors.joinToString("  ·  "),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.error,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth()
+          )
+        }
+      }
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // On-screen chrome
 // ---------------------------------------------------------------------------
@@ -900,7 +1023,8 @@ fun PlayerOverlay(
   onToggleTelemetry: () -> Unit,
   onCycleScreenMode: () -> Unit,
   onCycleSpeed: () -> Unit,
-  onOpenEpisodes: () -> Unit
+  onOpenEpisodes: () -> Unit,
+  onOpenSources: () -> Unit
 ) {
   Box(
     modifier = Modifier
@@ -1092,6 +1216,12 @@ fun PlayerOverlay(
         onClick = onOpenAudio,
         tag = "player_audio_button",
         active = audioTrackCount > 1
+      )
+      RailChip(
+        label = "Sources",
+        icon = Icons.Filled.SwapHoriz,
+        onClick = onOpenSources,
+        tag = "player_sources_button"
       )
       RailChip(
         label = subtitleLabel?.takeIf { it.isNotBlank() } ?: "Subtitles",

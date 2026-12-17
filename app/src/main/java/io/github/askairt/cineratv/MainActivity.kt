@@ -2,16 +2,21 @@ package io.github.askairt.cineratv
 
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.lifecycleScope
 import io.github.askairt.cineratv.data.provider.BundledExtensions
+import io.github.askairt.cineratv.data.settings.ThemePrefs
 import io.github.askairt.cineratv.di.AppContainer
 import io.github.askairt.cineratv.ui.CineraApp
 import io.github.askairt.cineratv.ui.components.PipMode
@@ -37,7 +42,26 @@ class MainActivity : ComponentActivity() {
     )
 
     setContent {
-      CineraTheme {
+      val dark = ThemePrefs.isDark(LocalContext.current)
+      CineraTheme(darkTheme = dark) {
+        // System bars and the window backdrop follow the mode, so a light theme
+        // does not keep black bars or flash a dark launch background.
+        LaunchedEffect(dark) {
+          enableEdgeToEdge(
+            statusBarStyle = if (dark) {
+              SystemBarStyle.dark(Color.TRANSPARENT)
+            } else {
+              SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+            },
+            navigationBarStyle = if (dark) {
+              SystemBarStyle.dark(Color.TRANSPARENT)
+            } else {
+              SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+            }
+          )
+          val backdrop = ThemePrefs.tokens(applicationContext).background.toArgb()
+          window.decorView.setBackgroundColor(backdrop)
+        }
         CineraApp(
           container = appContainer,
           incomingMagnetUri = pendingMagnetUri,
