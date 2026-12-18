@@ -48,7 +48,7 @@ class MainActivity : ComponentActivity() {
     // older device throws NoSuchMethodError at startup.
     PipMode.isActive =
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode
-    appContainer = AppContainer(applicationContext)
+    appContainer = (application as CineraApplication).container
     extractMagnetIntent(intent)
     seedDefaultPluginsIfNeeded()
 

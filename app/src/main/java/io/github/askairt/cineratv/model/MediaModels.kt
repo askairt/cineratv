@@ -64,6 +64,14 @@ enum class StreamKind {
   EXTERNAL_LINK
 }
 
+/** Container hint carried from a provider to the LAN cast relay. */
+enum class StreamContainer {
+  AUTO,
+  PROGRESSIVE,
+  HLS,
+  DASH
+}
+
 data class StreamSource(
   val id: String,
   val title: String,
@@ -94,7 +102,8 @@ data class StreamSource(
    */
   val externalUrl: String? = null,
   /** Streaming service name reported by the guide addon, e.g. "Netflix". */
-  val externalService: String? = null
+  val externalService: String? = null,
+  val container: StreamContainer = StreamContainer.AUTO
 )
 
 data class AddonCatalogDef(
@@ -181,7 +190,8 @@ data class PlaybackRequest(
   /** Addon (Torrentio, WatchHub...) that produced the stream, for same-source episode switches. */
   val addonName: String? = null,
   /** Release year of the title, used to re-query extension providers per episode. */
-  val releaseYear: String = ""
+  val releaseYear: String = "",
+  val container: StreamContainer = StreamContainer.AUTO
 )
 
 const val CINEMETA_BASE_URL = "https://v3-cinemeta.strem.io"

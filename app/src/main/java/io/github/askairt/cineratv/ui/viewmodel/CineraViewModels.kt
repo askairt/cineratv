@@ -346,7 +346,8 @@ class DetailViewModel(private val repository: CineraRepository) : ViewModel() {
       headers = stream.headers,
       providerName = stream.providerName,
       addonName = stream.addonName,
-      releaseYear = detail.releaseInfo
+      releaseYear = detail.releaseInfo,
+      container = stream.container
     )
   }
 }
@@ -1426,6 +1427,7 @@ class PlayerViewModel(
       headers = stream.headers,
       providerName = stream.providerName,
       addonName = stream.addonName,
+      container = stream.container,
       startPositionMs = startPositionMs.coerceAtLeast(0L)
     )
     startPlayback(nextReq, activeStreamId = stream.id)
@@ -1529,6 +1531,7 @@ class PlayerViewModel(
       providerName = stream.providerName,
       addonName = stream.addonName,
       releaseYear = currentReq.releaseYear,
+      container = stream.container,
       startPositionMs = 0L
     )
     startPlayback(nextReq, activeStreamId = stream.id)
@@ -1645,7 +1648,8 @@ class PlayerViewModel(
 class CineraViewModelFactory(
   private val repository: CineraRepository,
   private val torrentEngine: TorrentStreamEngine,
-  private val appContext: android.content.Context
+  private val appContext: android.content.Context,
+  private val castController: io.github.askairt.cineratv.cast.CastController
 ) : ViewModelProvider.Factory {
   @Suppress("UNCHECKED_CAST")
   override fun <T : ViewModel> create(modelClass: Class<T>): T = when {
@@ -1656,6 +1660,8 @@ class CineraViewModelFactory(
       AddonsAndMagnetViewModel(repository, torrentEngine, appContext) as T
     modelClass.isAssignableFrom(PlayerViewModel::class.java) ->
       PlayerViewModel(repository, torrentEngine) as T
+    modelClass.isAssignableFrom(CastViewModel::class.java) ->
+      CastViewModel(castController) as T
     else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
   }
 }

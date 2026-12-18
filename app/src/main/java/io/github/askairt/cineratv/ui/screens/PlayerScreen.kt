@@ -2,7 +2,6 @@ package io.github.askairt.cineratv.ui.screens
 
 import android.app.PictureInPictureParams
 import android.content.Context
-import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -150,6 +149,7 @@ import io.github.askairt.cineratv.ui.theme.CinemaSurfaceHigh
 import io.github.askairt.cineratv.ui.theme.ProjectorAmber
 import io.github.askairt.cineratv.ui.theme.StreamReadyEmerald
 import io.github.askairt.cineratv.ui.theme.TerracottaAccent
+import io.github.askairt.cineratv.ui.viewmodel.CastViewModel
 import io.github.askairt.cineratv.ui.viewmodel.PlayerViewModel
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -158,7 +158,9 @@ import kotlin.math.roundToInt
 @Composable
 fun PlayerScreen(
   viewModel: PlayerViewModel,
+  castViewModel: CastViewModel,
   onExit: () -> Unit,
+  onCastStarted: () -> Unit,
   modifier: Modifier = Modifier
 ) {
   val context = LocalContext.current
@@ -172,6 +174,7 @@ fun PlayerScreen(
   var showAudioPicker by remember { mutableStateOf(false) }
   var showEpisodesDrawer by remember { mutableStateOf(false) }
   var showSourcesDrawer by remember { mutableStateOf(false) }
+  var showCastDialog by remember { mutableStateOf(false) }
   var audioTracks by remember { mutableStateOf<List<PlayerAudioOption>>(emptyList()) }
   var isPlaying by remember { mutableStateOf(true) }
   var isBuffering by remember { mutableStateOf(true) }
@@ -452,22 +455,9 @@ fun PlayerScreen(
     bumpControls()
   }
 
-  /**
-   * Opens Android's cast/screen-mirroring settings. Stream hand-off to a
-   * Chromecast receiver needs the Cast SDK and a registered app id, which this
-   * build does not ship; mirroring the screen is what actually works today.
-   */
-  fun openCastSettings() {
-    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      Intent(Settings.ACTION_CAST_SETTINGS)
-    } else {
-      Intent(Settings.ACTION_WIRELESS_SETTINGS)
-    }
-    try {
-      context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    } catch (_: Throwable) {
-      Toast.makeText(context, "Cast settings are not available on this device.", Toast.LENGTH_SHORT).show()
-    }
+  fun openCastDialog() {
+    if (uiState.request == null) return
+    showCastDialog = true
     bumpControls()
   }
 
@@ -475,7 +465,7 @@ fun PlayerScreen(
     (uiState.pendingEpisodeStreams.isNotEmpty() || uiState.pendingEpisodeDone)
 
   val anyModalOpen = showSubtitlePicker || showAudioPicker || showEpisodesDrawer ||
-    showSourcesDrawer || episodeStreamVisible
+    showSourcesDrawer || episodeStreamVisible || showCastDialog
 
   // Keep the PlayerView's fit mode in sync with the Screen chip.
   LaunchedEffect(screenMode) {
@@ -727,7 +717,7 @@ fun PlayerScreen(
           audioTrackCount = audioTracks.size,
           subtitleLabel = uiState.selectedSubtitle?.displayLanguage,
           onBack = onExit,
-          onCast = ::openCastSettings,
+          onCast = ::openCastDialog,
           onPictureInPicture = ::enterPictureInPicture,
           onTogglePlay = { togglePlayPause() },
           onSeek = { target ->
@@ -876,6 +866,21 @@ fun PlayerScreen(
           bumpControls()
         }
       )
+
+      val castRequest = uiState.request
+      if (showCastDialog && castRequest != null) {
+        CastDeviceDialog(
+          viewModel = castViewModel,
+          request = castRequest,
+          startPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+          subtitle = uiState.selectedSubtitle,
+          onDismiss = {
+            showCastDialog = false
+            bumpControls()
+          },
+          onCastStarted = onCastStarted
+        )
+      }
     }
   }
 }

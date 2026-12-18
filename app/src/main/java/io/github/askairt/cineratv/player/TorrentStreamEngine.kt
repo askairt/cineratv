@@ -54,9 +54,11 @@ sealed interface TorrentStreamState {
  * Downloads pieces into app-private cacheDir (requiring zero external storage permissions)
  * and exposes the selected video via LocalHttpRangeServer for Media3 ExoPlayer playback.
  */
-class TorrentStreamEngine(context: Context) {
+class TorrentStreamEngine(
+  context: Context,
+  private val cacheRoot: File = File(context.applicationContext.cacheDir, "torrent_cache")
+) {
 
-  private val cacheRoot = File(context.applicationContext.cacheDir, "torrent_cache")
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
   private val _state = MutableStateFlow<TorrentStreamState>(TorrentStreamState.Idle)

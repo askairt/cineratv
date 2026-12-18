@@ -11,6 +11,7 @@ import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.Qualities
 import io.github.askairt.cineratv.data.stream.StreamLens
 import io.github.askairt.cineratv.data.stream.StreamPrefs
+import io.github.askairt.cineratv.model.StreamContainer
 import io.github.askairt.cineratv.model.StreamKind
 import io.github.askairt.cineratv.model.StreamSource
 import kotlinx.coroutines.Dispatchers
@@ -266,7 +267,13 @@ object CloudStreamResolver {
       magnetUri = if (kind == StreamKind.MAGNET_OR_TORRENT) url else null,
       qualityBadge = qualityLabel(quality, name),
       headers = allHeaders,
-      providerName = providerName
+      providerName = providerName,
+      container = when (type) {
+        ExtractorLinkType.M3U8 -> StreamContainer.HLS
+        ExtractorLinkType.DASH -> StreamContainer.DASH
+        ExtractorLinkType.TORRENT, ExtractorLinkType.MAGNET -> StreamContainer.AUTO
+        else -> StreamContainer.PROGRESSIVE
+      }
     )
   }
 

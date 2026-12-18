@@ -50,15 +50,16 @@ jobs:
           set -euxo pipefail
           VERSION_NAME="${VERSION#v}"
           chmod +x gradlew
-          ./gradlew :app:assembleRelease :app:bundleRelease -PversionName="$VERSION_NAME" --stacktrace
+          ./gradlew :app:assembleRelease :app:bundleRelease :receiver:assembleRelease \
+            -PversionName="$VERSION_NAME" -PreceiverVersionName="$VERSION_NAME" --stacktrace
 
       - name: Verify APK signature
         shell: bash
         run: |
           set -euxo pipefail
-          APK=app/build/outputs/apk/release/app-release.apk
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-          "$BT/apksigner" verify --verbose --print-certs "$APK"
+          "$BT/apksigner" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
+          "$BT/apksigner" verify --verbose --print-certs receiver/build/outputs/apk/release/receiver-release.apk
 
       - name: Prepare release assets and notes
         shell: bash
@@ -69,6 +70,7 @@ jobs:
           VERSION_NAME="${VERSION#v}"
           cp app/build/outputs/apk/release/app-release.apk "CineraTV-$VERSION_NAME.apk"
           cp app/build/outputs/bundle/release/app-release.aab "CineraTV-$VERSION_NAME.aab" || true
+          cp receiver/build/outputs/apk/release/receiver-release.apk "CineraTV-Receiver-$VERSION_NAME.apk"
           awk -v ver="$VERSION_NAME" '
             $0 ~ ("^## \\[" ver "\\]") {flag=1; next}
             flag && /^## \[/ {exit}
@@ -90,9 +92,11 @@ jobs:
           if [ -s release-notes.md ]; then
             gh release create "$VERSION" "CineraTV-$VERSION_NAME.apk#Cinera TV APK" \
               "CineraTV-$VERSION_NAME.aab#Android App Bundle" \
+              "CineraTV-Receiver-$VERSION_NAME.apk#Android 6+ TV Receiver APK" \
               --title "Cinera TV $VERSION" --notes-file release-notes.md
           else
             gh release create "$VERSION" "CineraTV-$VERSION_NAME.apk#Cinera TV APK" \
               "CineraTV-$VERSION_NAME.aab#Android App Bundle" \
+              "CineraTV-Receiver-$VERSION_NAME.apk#Android 6+ TV Receiver APK" \
               --title "Cinera TV $VERSION" --generate-notes
           fi

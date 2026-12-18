@@ -28,3 +28,5 @@ rootProject.name = "Cinera TV"
 
 include(":app")
 include(":library")
+include(":cast-protocol")
+include(":receiver")

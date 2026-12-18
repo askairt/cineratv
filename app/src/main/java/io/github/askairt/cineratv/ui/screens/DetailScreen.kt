@@ -43,7 +43,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,6 +77,7 @@ import io.github.askairt.cineratv.ui.theme.ProjectorAmber
 import io.github.askairt.cineratv.ui.theme.StreamReadyEmerald
 import io.github.askairt.cineratv.ui.theme.TerracottaAccent
 import io.github.askairt.cineratv.ui.viewmodel.DetailViewModel
+import io.github.askairt.cineratv.ui.viewmodel.CastViewModel
 
 /**
  * Hands an external "watch on X" link to the provider's own app, preferring the
@@ -109,8 +112,10 @@ fun DetailScreen(
   mediaId: String,
   viewModel: DetailViewModel,
   isWideLayout: Boolean,
+  castViewModel: CastViewModel,
   onBack: () -> Unit,
   onStartPlayback: (PlaybackRequest) -> Unit,
+  onCastStarted: () -> Unit,
   onOpenMagnetLauncher: () -> Unit,
   onOpenAddons: () -> Unit,
   modifier: Modifier = Modifier
@@ -118,6 +123,8 @@ fun DetailScreen(
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val isInLibrary by viewModel.isInLibrary.collectAsStateWithLifecycle()
   val context = LocalContext.current
+  var castRequest by remember { mutableStateOf<PlaybackRequest?>(null) }
+  var showCastDialog by remember { mutableStateOf(false) }
   val openExternalLink: (StreamSource) -> Unit = { stream ->
     val opened = launchExternalStream(context, stream)
     if (!opened) {
@@ -384,6 +391,17 @@ fun DetailScreen(
               }
             }
           },
+          onCastStream = { stream ->
+            if (stream.kind == StreamKind.EXTERNAL_LINK) {
+              openExternalLink(stream)
+            } else {
+              viewModel.buildPlaybackRequest(stream)?.let { req ->
+                viewModel.dismissStreamPicker()
+                castRequest = req
+                showCastDialog = true
+              }
+            }
+          },
           onRetry = {
             val episode = uiState.streamTargetEpisode
             if (episode != null) {
@@ -402,6 +420,22 @@ fun DetailScreen(
           },
           onDismiss = viewModel::dismissStreamPicker
         )
+
+        val pendingCast = castRequest
+        if (showCastDialog && pendingCast != null) {
+          CastDeviceDialog(
+            viewModel = castViewModel,
+            request = pendingCast,
+            startPositionMs = 0L,
+            subtitle = null,
+            onDismiss = { showCastDialog = false },
+            onCastStarted = {
+              showCastDialog = false
+              castRequest = null
+              onCastStarted()
+            }
+          )
+        }
       }
     }
   }

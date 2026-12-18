@@ -47,6 +47,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -585,12 +586,17 @@ fun StreamPickerPage(
   targetLabel: String,
   query: StreamQueryState,
   onSelectStream: (StreamSource) -> Unit,
+  onCastStream: ((StreamSource) -> Unit)? = null,
   onRetry: () -> Unit,
   onOpenAddons: () -> Unit,
   onOpenMagnet: () -> Unit,
   onDismiss: () -> Unit
 ) {
   val showEmpty = query.finished && query.streams.isEmpty()
+  var castMode by remember { mutableStateOf(false) }
+  LaunchedEffect(visible) {
+    if (!visible) castMode = false
+  }
 
   Box(
     modifier = Modifier
@@ -707,6 +713,30 @@ fun StreamPickerPage(
 
         TrimmedLinksLine(query)
 
+        if (onCastStream != null) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            CinemaChip(
+              label = "Play on TV",
+              selected = castMode,
+              onClick = { castMode = !castMode },
+              tag = "stream_picker_cast_mode",
+              compact = true
+            )
+            if (castMode) {
+              Text(
+                text = "Pick a source to send to the TV",
+                style = MaterialTheme.typography.labelSmall,
+                color = ProjectorAmber
+              )
+            }
+          }
+          Spacer(Modifier.height(8.dp))
+        }
+
         when {
           showEmpty -> Box(
             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -783,7 +813,9 @@ fun StreamPickerPage(
             }
             StreamSourceList(
               streams = query.streams,
-              onSelect = onSelectStream,
+              onSelect = { stream ->
+                if (castMode && onCastStream != null) onCastStream(stream) else onSelectStream(stream)
+              },
               modifier = Modifier.weight(1f),
               tagPrefix = "stream"
             )

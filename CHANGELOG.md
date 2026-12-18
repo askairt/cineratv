@@ -4,6 +4,47 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-18
+
+### Added
+
+- **LAN casting to an Android 6+ TV receiver.** A new lightweight
+  `CineraTV-Receiver` APK pairs with the phone over the local network. The phone
+  keeps doing all resolution and transport work: CloudStream/addon headers,
+  progressive HTTP, VOD HLS playlist/segment/key rewriting, torrent relays and
+  external subtitles. The TV only plays phone-local URLs, so it needs no
+  CloudStream extensions, WebView, torrent engine or accounts.
+- **Pairing and control.** The receiver advertises over NSD and shows a 6-digit
+  one-time code. The phone discovers it, pairs with a reusable token, and then
+  controls play/pause/seek/stop while receiving playback position and state.
+- **Background relay.** Casting runs in a foreground service with a partial wake
+  lock and Wi-Fi lock; locking the phone or leaving the app keeps the TV playing.
+- **TV remote support.** The receiver's D-pad can play/pause, seek +/-10s and
+  stop; its state is reported back to the phone.
+
+### Changed
+
+- The player's Cast chip now opens the local TV pairing/device picker instead of
+  Android's system cast settings.
+- A **Play on TV** mode is available in the Watch Source picker, so a source can
+  be cast without starting local playback first.
+- `PlaybackRequest` carries the provider's container hint; CloudStream M3U8
+  links are relayed as HLS instead of being treated as progressive files.
+
+### Limitations
+
+- Direct play only: no phone-side transcode, so HEVC/DTS/AC3 decoder support
+  depends on the TV.
+- VOD HLS and progressive HTTP are supported; DASH, DRM and live HLS are not.
+- Torrent cast requires the phone to be Android 9+.
+- Episode auto-next and automatic reconnect after a network drop are not in
+  this first cut; pick the next episode or restart the cast from the phone.
+- Casting is LAN-only cleartext HTTP/WebSocket; do not expose the phone's cast
+  port to the internet.
+- Cast sessions save Continue Watching progress, but do not send Trakt watched
+  marks. Subtitle/audio switching during a cast is not available yet; the
+  external subtitle selected before casting is forwarded.
+
 ## [1.3.3] - 2026-12-17
 
 ### Fixed

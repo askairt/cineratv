@@ -12,6 +12,9 @@ streaming addons, and play — with a lean, gesture-driven player that works on 
   addons from community repositories and plays their results.
 - **BitTorrent streaming** — open a magnet link or pick a torrent stream and play
   it with Media3 (torrents need Android 9+; direct streams work on Android 6+).
+- **Cast to an old TV** — pair an Android 6+ receiver app over the LAN; the phone
+  resolves CloudStream/addon/torrent sources and relays the media, so the TV
+  never runs extensions, a WebView or a torrent engine.
 - **Official watch links** — "where to watch" links open in your browser or other apps.
 - **Gesture-first player** — double-tap to seek or play/pause, swipe for volume
   and brightness, and a compact bottom transport dock with audio/subtitle/screen
@@ -25,12 +28,41 @@ streaming addons, and play — with a lean, gesture-driven player that works on 
 Grab the latest signed APK from the
 [Releases page](https://github.com/askairt/cineratv/releases).
 
+The release also publishes **Cinera TV Receiver**, a separate small APK for the
+TV. Install it on the TV, keep it open, and pair it from the phone.
+
 > Sideloading note: the APK is signed with a release keystore; if you see an
 > "unknown source" prompt, allow the browser/file manager to install apps. The
 > app has no Play Store listing.
 
 **Minimum:** Android 6.0 (API 23). Torrent playback additionally needs Android
 9.0 (API 28) or newer — older devices fall back to direct/addon streams.
+
+## Cast to a TV
+
+1. Install `CineraTV-Receiver-*.apk` on the TV and open it. It shows a 6-digit
+   pairing code and its LAN address.
+2. On the phone, open **Settings → TV Casting → Pair / manage TVs** (or the
+   player's **Cast** chip), enter the code, and pair the discovered TV. If mDNS
+   is blocked, add the TV's IP and port manually.
+3. Pick a title/episode and source on the phone, then choose **Play on TV**.
+   Alternatively play locally and use the **Cast** chip.
+4. The phone resolves the source, starts a foreground media relay and sends the
+   TV only phone-local URLs. Locking the phone does not stop the cast.
+
+The receiver does not contain CloudStream providers, a torrent engine, a
+catalogue or accounts. A provider that is incompatible with the phone (or a link
+that cannot be resolved) still cannot be cast — the phone is the resolver.
+Casting is direct-play: there is no transcode, so a TV decoder that rejects
+HEVC/DTS/AC3 can fail even when the phone plays the same source. VOD HLS and
+progressive HTTP are supported; DASH, DRM and live HLS are not yet supported.
+Episode auto-next is not automatic in cast mode yet; pick the next episode and
+cast it. If the TV or phone leaves the network mid-cast, reopen the receiver and
+start the cast again. Casting uses cleartext HTTP/WebSocket on the LAN only —
+never expose the phone's cast port to the internet.
+Continue Watching progress is saved from cast sessions, but Trakt watched marks
+are not sent for a cast. The player's selected external subtitle is sent at cast
+start; there is no in-cast subtitle/audio picker yet.
 
 ## Content sources
 
@@ -51,6 +83,8 @@ platform 36.
 ./gradlew :app:assembleDebug      # unsigned debug APK
 ./gradlew :app:testDebugUnitTest  # unit tests (Robolectric needs JDK 21)
 ./gradlew :app:assembleRelease    # signed release APK if a keystore is configured
+./gradlew :receiver:assembleDebug # Android 6+ TV receiver APK
+./gradlew :receiver:testDebugUnitTest
 ```
 
 ### Release signing & CI
@@ -60,7 +94,7 @@ Release builds are signed from either:
 1. **GitHub Actions** (automatic, for every `v*` tag) — the workflow decodes the
    `KEYSTORE_BASE64` secret into a temporary keystore and signs with the
    `STORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD` secrets, then publishes a
-   release with the signed APK and App Bundle.
+   release with the signed phone APK, App Bundle and TV receiver APK.
 2. **Locally** — put a `release-keystore.jks` in the project root and a
    `keystore.properties` next to it (both gitignored):
 
@@ -96,6 +130,7 @@ distributed under the same terms.
 | CloudStream host-compatibility layer (derived from `itswill00/bitstream`) | `app/src/main/java/com/lagradost/` | GPL-3.0 |
 | Incremental link resolution & `LinkCache` pattern (inspired by `itswill00/bitstream`) | `app/src/main/java/io/github/askairt/cineratv/data/provider/LinkCache.kt`, `CloudStreamResolver.kt` | GPL-3.0 |
 | libtorrent4j | Gradle dependency | BSD-3-Clause |
+| Java-WebSocket | Gradle dependency (TV receiver control socket) | MIT |
 
 Files under `library/` and `app/src/main/java/com/lagradost/` are upstream-derived.
 Do not strip their notices, and prefer keeping them close to upstream so real

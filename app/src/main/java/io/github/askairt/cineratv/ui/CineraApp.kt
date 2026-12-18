@@ -69,6 +69,7 @@ import io.github.askairt.cineratv.ui.components.ImmersiveSystemBars
 import io.github.askairt.cineratv.ui.components.LockLandscape
 import io.github.askairt.cineratv.ui.screens.AddonsSettingsScreen
 import io.github.askairt.cineratv.ui.screens.AppSettingsScreen
+import io.github.askairt.cineratv.ui.screens.CastRemoteScreen
 import io.github.askairt.cineratv.ui.screens.DetailScreen
 import io.github.askairt.cineratv.ui.screens.DiscoverScreen
 import io.github.askairt.cineratv.ui.screens.HomeScreen
@@ -82,6 +83,7 @@ import io.github.askairt.cineratv.ui.theme.CinemaSurfaceElevated
 import io.github.askairt.cineratv.ui.theme.LocalUiMetrics
 import io.github.askairt.cineratv.ui.theme.ProjectorAmber
 import io.github.askairt.cineratv.ui.viewmodel.AddonsAndMagnetViewModel
+import io.github.askairt.cineratv.ui.viewmodel.CastViewModel
 import io.github.askairt.cineratv.ui.viewmodel.CineraViewModelFactory
 import io.github.askairt.cineratv.ui.viewmodel.DetailViewModel
 import io.github.askairt.cineratv.ui.viewmodel.DiscoverViewModel
@@ -101,6 +103,7 @@ const val ROUTE_SETTINGS = "settings"
 const val ROUTE_MAGNET = "magnet"
 const val ROUTE_DETAIL = "detail/{type}/{id}"
 const val ROUTE_PLAYER = "player"
+const val ROUTE_CAST = "cast"
 
 private data class NavDestinationItem(
   val route: String,
@@ -124,13 +127,19 @@ fun CineraApp(
   onIncomingMagnetConsumed: () -> Unit
 ) {
   val factory = remember(container) {
-    CineraViewModelFactory(container.repository, container.torrentEngine, container.appContext)
+    CineraViewModelFactory(
+      container.repository,
+      container.torrentEngine,
+      container.appContext,
+      container.castController
+    )
   }
   val homeViewModel: HomeViewModel = viewModel(factory = factory)
   val discoverViewModel: DiscoverViewModel = viewModel(factory = factory)
   val detailViewModel: DetailViewModel = viewModel(factory = factory)
   val addonsViewModel: AddonsAndMagnetViewModel = viewModel(factory = factory)
   val playerViewModel: PlayerViewModel = viewModel(factory = factory)
+  val castViewModel: CastViewModel = viewModel(factory = factory)
 
   val navController = rememberNavController()
   val backStackEntry by navController.currentBackStackEntryAsState()
@@ -173,7 +182,7 @@ fun CineraApp(
     }
   }
 
-  val isFullscreenRoute = currentRoute == ROUTE_PLAYER
+  val isFullscreenRoute = currentRoute == ROUTE_PLAYER || currentRoute == ROUTE_CAST
 
   // Player owns the whole panel: status/navigation bars would otherwise eat a
   // fifth of a phone screen and are pointless on TV.
@@ -242,6 +251,7 @@ fun CineraApp(
             detailViewModel = detailViewModel,
             addonsViewModel = addonsViewModel,
             playerViewModel = playerViewModel,
+            castViewModel = castViewModel,
             onOpenDetail = ::openDetail,
             onStartPlayback = ::openPlayer,
             onNavigateTopLevel = ::navigateTopLevel
@@ -261,6 +271,7 @@ private fun CineraNavHost(
   detailViewModel: DetailViewModel,
   addonsViewModel: AddonsAndMagnetViewModel,
   playerViewModel: PlayerViewModel,
+  castViewModel: CastViewModel,
   onOpenDetail: (MediaType, String) -> Unit,
   onStartPlayback: (PlaybackRequest) -> Unit,
   onNavigateTopLevel: (String) -> Unit
@@ -310,8 +321,10 @@ private fun CineraNavHost(
     composable(ROUTE_SETTINGS) {
       AppSettingsScreen(
         viewModel = addonsViewModel,
+        castViewModel = castViewModel,
         isWideLayout = isWideLayout,
-        onOpenMagnetLauncher = { navController.navigate(ROUTE_MAGNET) }
+        onOpenMagnetLauncher = { navController.navigate(ROUTE_MAGNET) },
+        onOpenCastControls = { navController.navigate(ROUTE_CAST) }
       )
     }
     composable(
@@ -328,8 +341,10 @@ private fun CineraNavHost(
         mediaId = id,
         viewModel = detailViewModel,
         isWideLayout = isWideLayout,
+        castViewModel = castViewModel,
         onBack = { navController.popBackStack() },
         onStartPlayback = onStartPlayback,
+        onCastStarted = { navController.navigate(ROUTE_CAST) },
         onOpenMagnetLauncher = { navController.navigate(ROUTE_MAGNET) },
         onOpenAddons = { onNavigateTopLevel(ROUTE_ADDONS) }
       )
@@ -337,7 +352,19 @@ private fun CineraNavHost(
     composable(ROUTE_PLAYER) {
       PlayerScreen(
         viewModel = playerViewModel,
-        onExit = { navController.popBackStack() }
+        castViewModel = castViewModel,
+        onExit = { navController.popBackStack() },
+        onCastStarted = {
+          navController.navigate(ROUTE_CAST) {
+            popUpTo(ROUTE_PLAYER) { inclusive = true }
+          }
+        }
+      )
+    }
+    composable(ROUTE_CAST) {
+      CastRemoteScreen(
+        viewModel = castViewModel,
+        onBack = { navController.popBackStack() }
       )
     }
   }

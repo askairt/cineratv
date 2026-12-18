@@ -54,7 +54,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,6 +81,7 @@ import io.github.askairt.cineratv.ui.theme.CineraPaletteId
 import io.github.askairt.cineratv.ui.theme.ProjectorAmber
 import io.github.askairt.cineratv.ui.theme.StreamReadyEmerald
 import io.github.askairt.cineratv.ui.viewmodel.AddonsAndMagnetViewModel
+import io.github.askairt.cineratv.ui.viewmodel.CastViewModel
 
 /**
  * App-wide settings, reachable from the main navigation where the Magnet tab
@@ -92,11 +95,15 @@ import io.github.askairt.cineratv.ui.viewmodel.AddonsAndMagnetViewModel
 @Composable
 fun AppSettingsScreen(
   viewModel: AddonsAndMagnetViewModel,
+  castViewModel: CastViewModel,
   isWideLayout: Boolean,
   onOpenMagnetLauncher: () -> Unit,
+  onOpenCastControls: () -> Unit,
   modifier: Modifier = Modifier
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  val castState by castViewModel.uiState.collectAsStateWithLifecycle()
+  var showCastDialog by remember { mutableStateOf(false) }
   val context = LocalContext.current
   val dark = ThemePrefs.isDark(context)
   val pad = if (isWideLayout) 28.dp else 16.dp
@@ -206,6 +213,66 @@ fun AppSettingsScreen(
     }
 
     // 2. Stream & quality preferences
+    item(key = "settings_cast_card") {
+      SettingsCard(title = "TV Casting", tag = "settings_cast_card") {
+        Text(
+          text = "Resolve a title on this phone and play it on an Android 6+ TV " +
+            "receiver over your Wi-Fi. The TV never needs CloudStream extensions or " +
+            "a torrent engine.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        castState.session?.let { session ->
+          Text(
+            text = if (session.error != null) {
+              "Casting ${session.title}: ${session.error}"
+            } else {
+              "Casting ${session.title} on ${session.receiverName}"
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (session.error != null) {
+              MaterialTheme.colorScheme.error
+            } else {
+              StreamReadyEmerald
+            }
+          )
+        }
+        if (castState.receivers.isNotEmpty()) {
+          Text(
+            text = "${castState.receivers.size} paired TV(s)",
+            style = MaterialTheme.typography.labelSmall,
+            color = ProjectorAmber
+          )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+          if (castState.session != null) {
+            TvActionButton(
+              label = "Open controls",
+              onClick = onOpenCastControls,
+              tag = "settings_cast_controls"
+            )
+          }
+          TvActionButton(
+            label = "Pair / manage TVs",
+            onClick = { showCastDialog = true },
+            primary = castState.session == null,
+            tag = "settings_cast_pair"
+          )
+        }
+        if (showCastDialog) {
+          CastDeviceDialog(
+            viewModel = castViewModel,
+            request = null,
+            startPositionMs = 0L,
+            subtitle = null,
+            onDismiss = { showCastDialog = false },
+            onCastStarted = {}
+          )
+        }
+      }
+    }
+
+    // 3. Stream & quality preferences
     item(key = "settings_stream_card") {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         StreamPreferencesCard(

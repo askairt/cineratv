@@ -10,6 +10,7 @@ import io.github.askairt.cineratv.data.settings.ThemePrefs
 import io.github.askairt.cineratv.data.stream.StreamPrefs
 import io.github.askairt.cineratv.data.trakt.TraktPrefs
 import io.github.askairt.cineratv.player.TorrentStreamEngine
+import io.github.askairt.cineratv.cast.CastController
 
 class AppContainer(context: Context) {
   val appContext: Context = context.applicationContext
@@ -41,5 +42,9 @@ class AppContainer(context: Context) {
 
   val torrentEngine: TorrentStreamEngine by lazy {
     TorrentStreamEngine(appContext)
+  }
+
+  val castController: CastController by lazy {
+    CastController(appContext, repository)
   }
 }
