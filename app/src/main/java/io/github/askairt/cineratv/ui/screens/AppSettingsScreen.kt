@@ -264,7 +264,7 @@ fun AppSettingsScreen(
             viewModel = castViewModel,
             request = null,
             startPositionMs = 0L,
-            subtitle = null,
+            initialSubtitle = null,
             onDismiss = { showCastDialog = false },
             onCastStarted = {}
           )

@@ -4,6 +4,28 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.1] - 2026-12-19
+
+### Fixed
+
+- **Pairing code invisible on some TV boxes.** The receiver's waiting screen
+  used a fixed-size card that could be clipped by the TV's reported density and
+  height, leaving a dark rectangle where the code should be. The screen now
+  scrolls, the code sits on a high-contrast amber plate, and the code is also
+  echoed in the status line.
+- **TV subtitles missing.** OpenSubtitles v3 serves SubRip from extensionless
+  URLs, but the cast relay labelled them as WebVTT, so the TV's parser dropped
+  every cue. Subtitle MIME guessing is now shared with the local player and
+  defaults to SubRip.
+- **No subtitle choice when casting from a source picker.** The cast dialog now
+  loads the title's subtitle list and lets you pick a track (or Off) before
+  casting; the player's currently selected subtitle is preselected.
+
+### Changed
+
+- The receiver's title/status banner now auto-hides after four seconds while
+  playing. It stays visible while buffering, paused or in an error state.
+
 ## [1.4.0] - 2026-12-18
 
 ### Added

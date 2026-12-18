@@ -19,6 +19,7 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -92,6 +93,8 @@ class ReceiverActivity : Activity(), CastServer.Listener {
     }
   }
 
+  private val hidePlaybackOverlayRunnable = Runnable { fadeOutPlaybackOverlay() }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -146,6 +149,8 @@ class ReceiverActivity : Activity(), CastServer.Listener {
     playbackOverlay = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
       gravity = Gravity.TOP or Gravity.START
+      isFocusable = false
+      isClickable = false
       setPadding(dp(28), dp(22), dp(28), dp(18))
       background = GradientDrawable().apply {
         setColor(0x99000000.toInt())
@@ -163,61 +168,71 @@ class ReceiverActivity : Activity(), CastServer.Listener {
     playbackOverlay.addView(playbackStateText)
     root.addView(playbackOverlay)
 
-    waitingOverlay = LinearLayout(this).apply {
-      orientation = LinearLayout.VERTICAL
-      gravity = Gravity.CENTER
-      setPadding(dp(48), dp(32), dp(48), dp(32))
+    // A ScrollView keeps the card reachable on old TV boxes whose reported
+    // height/density made the previous fixed-size layout clip the code away.
+    val waitingScroll = ScrollView(this).apply {
+      isFillViewport = true
       layoutParams = FrameLayout.LayoutParams(
         FrameLayout.LayoutParams.MATCH_PARENT,
         FrameLayout.LayoutParams.MATCH_PARENT
+      )
+    }
+    waitingOverlay = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      gravity = Gravity.CENTER
+      setPadding(dp(24), dp(20), dp(24), dp(20))
+      layoutParams = FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.MATCH_PARENT,
+        FrameLayout.LayoutParams.WRAP_CONTENT
       )
     }
 
     val card = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
       gravity = Gravity.CENTER_HORIZONTAL
-      setPadding(dp(44), dp(34), dp(44), dp(30))
+      setPadding(dp(26), dp(20), dp(26), dp(18))
       background = GradientDrawable().apply {
         setColor(0xFF181A20.toInt())
-        cornerRadius = dp(22).toFloat()
+        cornerRadius = dp(20).toFloat()
         setStroke(dp(1), 0xFF333741.toInt())
       }
       layoutParams = LinearLayout.LayoutParams(
-        LinearLayout.LayoutParams.WRAP_CONTENT,
+        LinearLayout.LayoutParams.MATCH_PARENT,
         LinearLayout.LayoutParams.WRAP_CONTENT
       )
     }
 
-    card.addView(textView("CINERA TV", 30f, 0xFFF2B84B.toInt(), bold = true))
-    card.addView(space(10))
-    statusText = textView("Receiver ready", 20f, Color.WHITE, bold = true)
+    card.addView(textView("CINERA TV", 26f, 0xFFF2B84B.toInt(), bold = true))
+    card.addView(space(8))
+    statusText = textView("Starting receiver…", 18f, Color.WHITE, bold = true).apply {
+      gravity = Gravity.CENTER
+    }
     card.addView(statusText)
-    card.addView(space(22))
-    pairingLabel = textView("PAIRING CODE", 13f, 0xFFA9A7A0.toInt(), bold = true)
+    card.addView(space(16))
+    pairingLabel = textView("PAIRING CODE", 12f, 0xFFA9A7A0.toInt(), bold = true)
     card.addView(pairingLabel)
     card.addView(space(4))
-    pairingCodeText = textView("000 000", 68f, 0xFFF2B84B.toInt(), bold = true).apply {
-      typeface = Typeface.MONOSPACE
-      letterSpacing = 0.08f
+    pairingCodeText = textView("------", 56f, Color.BLACK, bold = true).apply {
+      gravity = Gravity.CENTER
+      setBackgroundColor(0xFFF2B84B.toInt())
+      setPadding(dp(18), dp(2), dp(18), dp(4))
     }
     card.addView(pairingCodeText)
-    card.addView(space(18))
+    card.addView(space(14))
     hintText = textView(
       "On your phone: Cinera TV → Cast → select this TV and enter the code.",
-      17f,
+      14f,
       0xFFC8C4BA.toInt()
     ).apply {
       gravity = Gravity.CENTER
-      maxWidth = dp(560)
     }
     card.addView(hintText)
-    card.addView(space(18))
-    addressText = textView("", 15f, 0xFF8F8C85.toInt()).apply {
+    card.addView(space(12))
+    addressText = textView("", 13f, 0xFF8F8C85.toInt()).apply {
       gravity = Gravity.CENTER
-      typeface = Typeface.MONOSPACE
     }
     card.addView(addressText)
-    card.addView(space(14))
+    card.addView(space(10))
     unpairButton = Button(this).apply {
       text = "Forget phone"
       isAllCaps = false
@@ -231,7 +246,8 @@ class ReceiverActivity : Activity(), CastServer.Listener {
     card.addView(unpairButton)
 
     waitingOverlay.addView(card)
-    root.addView(waitingOverlay)
+    waitingScroll.addView(waitingOverlay)
+    root.addView(waitingScroll)
     setContentView(root)
     updateWaitingUi()
   }
@@ -314,10 +330,15 @@ class ReceiverActivity : Activity(), CastServer.Listener {
       hintText.text = "Open Cinera TV on your phone and cast.\nTV remote: OK pause, left/right seek, back stop."
       unpairButton.visibility = View.VISIBLE
     } else {
-      statusText.text = if (nsdRegistered || nsdError == null) "Receiver ready" else "Receiver ready (manual IP)"
+      val code = formatCode(castServer.currentPairingCode())
+      statusText.text = if (nsdRegistered || nsdError == null) {
+        "Receiver ready · code $code"
+      } else {
+        "Manual IP · code $code"
+      }
       pairingLabel.visibility = View.VISIBLE
       pairingCodeText.visibility = View.VISIBLE
-      pairingCodeText.text = formatCode(castServer.currentPairingCode())
+      pairingCodeText.text = code
       hintText.text = "On your phone: Cinera TV → Cast → select this TV and enter the code."
       unpairButton.visibility = View.GONE
     }
@@ -452,6 +473,7 @@ class ReceiverActivity : Activity(), CastServer.Listener {
         override fun onPlayerError(error: PlaybackException) {
           lastError = error.localizedMessage ?: "TV could not decode this stream"
           playbackStateText.text = lastError
+          showPlaybackOverlay(persistent = true)
           sendPlaybackState()
         }
       })
@@ -463,7 +485,6 @@ class ReceiverActivity : Activity(), CastServer.Listener {
     playbackOverlay.visibility = View.VISIBLE
     playbackTitle.text = command.title
     playbackStateText.text = "Starting…"
-    playbackOverlay.requestFocus()
 
     val builder = MediaItem.Builder()
       .setUri(Uri.parse(command.url))
@@ -502,6 +523,37 @@ class ReceiverActivity : Activity(), CastServer.Listener {
       player.playbackState == Player.STATE_READY -> "Paused"
       else -> "Starting…"
     }
+    // Buffering, pauses and errors stay on screen; normal playback gets a
+    // short title card that fades away so it does not sit over the film.
+    val keepVisible = lastError != null ||
+      player.playbackState == Player.STATE_BUFFERING ||
+      !player.isPlaying
+    showPlaybackOverlay(persistent = keepVisible)
+  }
+
+  private fun showPlaybackOverlay(persistent: Boolean) {
+    handler.removeCallbacks(hidePlaybackOverlayRunnable)
+    playbackOverlay.animate().cancel()
+    playbackOverlay.visibility = View.VISIBLE
+    playbackOverlay.alpha = 1f
+    if (!persistent) {
+      handler.postDelayed(hidePlaybackOverlayRunnable, OVERLAY_VISIBLE_MS)
+    }
+  }
+
+  private fun fadeOutPlaybackOverlay() {
+    val player = exoPlayer ?: return
+    if (lastError != null) return
+    if (!player.isPlaying || player.playbackState == Player.STATE_BUFFERING) return
+    playbackOverlay.animate()
+      .alpha(0f)
+      .setDuration(OVERLAY_FADE_MS)
+      .withEndAction {
+        if (lastError == null && exoPlayer?.isPlaying == true) {
+          playbackOverlay.visibility = View.GONE
+        }
+      }
+      .start()
   }
 
   private fun sendPlaybackState() {
@@ -521,6 +573,7 @@ class ReceiverActivity : Activity(), CastServer.Listener {
 
   private fun stopPlayback(sendEnded: Boolean) {
     handler.removeCallbacks(progressTicker)
+    handler.removeCallbacks(hidePlaybackOverlayRunnable)
     val session = currentSessionId
     if (sendEnded && session != null) {
       server?.sendToController(PlaybackEnded(session, "stopped_on_tv"))
@@ -532,6 +585,8 @@ class ReceiverActivity : Activity(), CastServer.Listener {
     lastError = null
     playerView.player = null
     playerView.visibility = View.GONE
+    playbackOverlay.animate().cancel()
+    playbackOverlay.alpha = 1f
     playbackOverlay.visibility = View.GONE
     waitingOverlay.visibility = View.VISIBLE
     updateWaitingUi()
@@ -571,6 +626,7 @@ class ReceiverActivity : Activity(), CastServer.Listener {
     val duration = player.duration
     val upper = if (duration > 0L) duration else Long.MAX_VALUE
     player.seekTo((player.currentPosition + deltaMs).coerceIn(0L, upper))
+    showPlaybackOverlay(persistent = !player.isPlaying)
     sendPlaybackState()
   }
 
@@ -591,5 +647,10 @@ class ReceiverActivity : Activity(), CastServer.Listener {
     setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
     setTextColor(color)
     if (bold) setTypeface(typeface, Typeface.BOLD)
+  }
+
+  private companion object {
+    const val OVERLAY_VISIBLE_MS = 4_000L
+    const val OVERLAY_FADE_MS = 320L
   }
 }

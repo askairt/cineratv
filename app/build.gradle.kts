@@ -17,8 +17,8 @@ android {
     targetSdk = 36
     // Bump on each release. CI overrides versionName from the git tag and
     // versionCode can be overridden with -PversionCode=N.
-    versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 9
-    versionName = (project.findProperty("versionName") as String?) ?: "1.4.0"
+    versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 10
+    versionName = (project.findProperty("versionName") as String?) ?: "1.4.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

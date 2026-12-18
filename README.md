@@ -61,8 +61,9 @@ cast it. If the TV or phone leaves the network mid-cast, reopen the receiver and
 start the cast again. Casting uses cleartext HTTP/WebSocket on the LAN only —
 never expose the phone's cast port to the internet.
 Continue Watching progress is saved from cast sessions, but Trakt watched marks
-are not sent for a cast. The player's selected external subtitle is sent at cast
-start; there is no in-cast subtitle/audio picker yet.
+are not sent for a cast. The cast dialog lets you choose a subtitle track (or
+Off) before casting; switching subtitles or audio during a cast is not available
+yet.
 
 ## Content sources
 

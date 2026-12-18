@@ -1661,7 +1661,7 @@ class CineraViewModelFactory(
     modelClass.isAssignableFrom(PlayerViewModel::class.java) ->
       PlayerViewModel(repository, torrentEngine) as T
     modelClass.isAssignableFrom(CastViewModel::class.java) ->
-      CastViewModel(castController) as T
+      CastViewModel(repository, castController) as T
     else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
   }
 }

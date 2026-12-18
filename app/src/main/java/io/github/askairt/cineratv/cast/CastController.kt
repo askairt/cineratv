@@ -276,7 +276,7 @@ class CastController(
         if (sessionId != newSessionId) return@launch
         val token = newToken()
         val subtitleRelay = subtitle?.let {
-          SubtitleRelay(url = it.url, mime = inferSubtitleMime(it.url, it.label))
+          SubtitleRelay(url = it.url, mime = SubtitleMime.infer(it.url, it.label))
         }
         val server = CastMediaServer(
           bindAddress = bindAddress,
@@ -625,14 +625,6 @@ class CastController(
     val bytes = ByteArray(24)
     random.nextBytes(bytes)
     return bytes.joinToString("") { "%02x".format(it) }
-  }
-
-  private fun inferSubtitleMime(url: String, label: String): String {
-    val lower = url.lowercase()
-    return when {
-      lower.contains(".srt") || label.lowercase().contains("srt") -> "application/x-subrip"
-      else -> "text/vtt"
-    }
   }
 
   private data class PreparedSource(

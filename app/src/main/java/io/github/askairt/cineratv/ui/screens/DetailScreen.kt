@@ -427,7 +427,7 @@ fun DetailScreen(
             viewModel = castViewModel,
             request = pendingCast,
             startPositionMs = 0L,
-            subtitle = null,
+            initialSubtitle = null,
             onDismiss = { showCastDialog = false },
             onCastStarted = {
               showCastDialog = false

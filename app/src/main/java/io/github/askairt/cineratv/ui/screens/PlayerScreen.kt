@@ -122,6 +122,7 @@ import io.github.askairt.cineratv.model.StreamKind
 import io.github.askairt.cineratv.model.StreamSource
 import io.github.askairt.cineratv.model.SubtitleTrack
 import io.github.askairt.cineratv.player.TorrentStreamState
+import io.github.askairt.cineratv.cast.SubtitleMime
 import io.github.askairt.cineratv.ui.components.PipMode
 import io.github.askairt.cineratv.ui.components.findActivity
 import io.github.askairt.cineratv.ui.player.PlayerAudioOption
@@ -257,7 +258,7 @@ fun PlayerScreen(
     val mediaItemBuilder = Media3Item.Builder().setUri(Uri.parse(url))
     val sub = uiState.selectedSubtitle
     if (sub != null) {
-      val mimeType = inferSubtitleMimeType(sub.url, sub.label)
+      val mimeType = SubtitleMime.infer(sub.url, sub.label)
       val subtitleConfig = Media3Item.SubtitleConfiguration.Builder(Uri.parse(sub.url))
         .setMimeType(mimeType)
         .setLanguage(sub.langCode)
@@ -873,7 +874,7 @@ fun PlayerScreen(
           viewModel = castViewModel,
           request = castRequest,
           startPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
-          subtitle = uiState.selectedSubtitle,
+          initialSubtitle = uiState.selectedSubtitle,
           onDismiss = {
             showCastDialog = false
             bumpControls()
@@ -1164,14 +1165,4 @@ private fun extractAudioTracks(tracks: Tracks): List<PlayerAudioOption> {
     }
   }
   return out
-}
-
-private fun inferSubtitleMimeType(url: String, label: String): String {
-  val lower = "${url.lowercase()} ${label.lowercase()}"
-  return when {
-    lower.contains(".vtt") -> MimeTypes.TEXT_VTT
-    lower.contains(".ass") || lower.contains(".ssa") -> MimeTypes.TEXT_SSA
-    lower.contains(".ttml") || lower.contains(".xml") -> MimeTypes.APPLICATION_TTML
-    else -> MimeTypes.APPLICATION_SUBRIP
-  }
 }

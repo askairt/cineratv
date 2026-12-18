@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -59,6 +61,7 @@ import io.github.askairt.cineratv.cast.DiscoveredReceiver
 import io.github.askairt.cineratv.cast.PairedReceiver
 import io.github.askairt.cineratv.model.PlaybackRequest
 import io.github.askairt.cineratv.model.SubtitleTrack
+import io.github.askairt.cineratv.ui.components.CinemaChip
 import io.github.askairt.cineratv.ui.theme.CinemaObsidian
 import io.github.askairt.cineratv.ui.theme.CinemaOutline
 import io.github.askairt.cineratv.ui.theme.CinemaSurface
@@ -78,11 +81,14 @@ fun CastDeviceDialog(
   viewModel: CastViewModel,
   request: PlaybackRequest?,
   startPositionMs: Long,
-  subtitle: SubtitleTrack?,
+  initialSubtitle: SubtitleTrack? = null,
   onDismiss: () -> Unit,
   onCastStarted: () -> Unit
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
+  val subtitleTracks by viewModel.subtitleTracks.collectAsStateWithLifecycle()
+  val isLoadingSubtitles by viewModel.isLoadingSubtitles.collectAsStateWithLifecycle()
+  var selectedSubtitle by remember(initialSubtitle?.url) { mutableStateOf(initialSubtitle) }
   var code by remember { mutableStateOf("") }
   var manualHost by remember { mutableStateOf("") }
   var manualPort by remember { mutableStateOf("47800") }
@@ -101,6 +107,9 @@ fun CastDeviceDialog(
       notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
   }
+  LaunchedEffect(request) {
+    viewModel.loadSubtitleTracks(request)
+  }
   DisposableEffect(Unit) {
     onDispose { viewModel.stopDiscovery() }
   }
@@ -109,6 +118,10 @@ fun CastDeviceDialog(
   val pairedIds = state.receivers.map { it.id }.toSet()
   val unpaired = state.discovered.filterNot {
     "${it.host}:${it.port}" in pairedKeys || (it.id != null && it.id in pairedIds)
+  }
+
+  val availableSubtitles = remember(subtitleTracks, initialSubtitle) {
+    (listOfNotNull(initialSubtitle) + subtitleTracks).distinctBy { it.url }
   }
 
   Dialog(
@@ -182,6 +195,52 @@ fun CastDeviceDialog(
           )
         }
 
+        if (request != null) {
+          SectionLabel("Subtitles")
+          when {
+            isLoadingSubtitles && availableSubtitles.isEmpty() -> Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = ProjectorAmber
+              )
+              Text(
+                "Finding subtitles…",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+            availableSubtitles.isEmpty() -> Text(
+              "No subtitles found for this title. The TV will play without them.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            else -> LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              item(key = "cast_subtitle_off") {
+                CinemaChip(
+                  label = "Off",
+                  selected = selectedSubtitle == null,
+                  onClick = { selectedSubtitle = null },
+                  tag = "cast_subtitle_off",
+                  compact = true
+                )
+              }
+              items(availableSubtitles, key = { "cast_sub_${it.url}" }) { track ->
+                CinemaChip(
+                  label = track.displayLanguage.ifBlank { track.langCode },
+                  selected = selectedSubtitle?.url == track.url,
+                  onClick = { selectedSubtitle = track },
+                  tag = "cast_subtitle_${track.langCode}",
+                  compact = true
+                )
+              }
+            }
+          }
+        }
+
         SectionLabel("Paired TVs")
         if (state.receivers.isEmpty()) {
           Text(
@@ -197,7 +256,7 @@ fun CastDeviceDialog(
             canCast = request != null,
             onCast = {
               if (request != null) {
-                viewModel.cast(request, receiver, startPositionMs, subtitle)
+                viewModel.cast(request, receiver, startPositionMs, selectedSubtitle)
                 onDismiss()
                 onCastStarted()
               }
