@@ -17,7 +17,9 @@ data class HomeSettings(
   val showNewReleases: Boolean = true,
   val showGenreShelves: Boolean = true,
   val showKids: Boolean = true,
-  val showOpenCinema: Boolean = true
+  val showOpenCinema: Boolean = true,
+  val showPersonalized: Boolean = true,
+  val hideWatched: Boolean = true
 )
 
 /**
@@ -34,6 +36,8 @@ object HomePrefs {
   private const val KEY_GENRE_SHELVES = "show_genre_shelves"
   private const val KEY_KIDS = "show_kids"
   private const val KEY_OPEN_CINEMA = "show_open_cinema"
+  private const val KEY_PERSONALIZED = "show_personalized"
+  private const val KEY_HIDE_WATCHED = "hide_watched"
 
   private var appContext: Context? = null
   private val _settings = MutableStateFlow(HomeSettings())
@@ -51,7 +55,9 @@ object HomePrefs {
       showNewReleases = store.getBoolean(KEY_NEW_RELEASES, true),
       showGenreShelves = store.getBoolean(KEY_GENRE_SHELVES, true),
       showKids = store.getBoolean(KEY_KIDS, true),
-      showOpenCinema = store.getBoolean(KEY_OPEN_CINEMA, true)
+      showOpenCinema = store.getBoolean(KEY_OPEN_CINEMA, true),
+      showPersonalized = store.getBoolean(KEY_PERSONALIZED, true),
+      hideWatched = store.getBoolean(KEY_HIDE_WATCHED, true)
     )
   }
 
@@ -83,6 +89,14 @@ object HomePrefs {
     update { it.copy(showOpenCinema = show) }
   }
 
+  fun setShowPersonalized(show: Boolean) {
+    update { it.copy(showPersonalized = show) }
+  }
+
+  fun setHideWatched(hide: Boolean) {
+    update { it.copy(hideWatched = hide) }
+  }
+
   private fun update(transform: (HomeSettings) -> HomeSettings) {
     val next = transform(_settings.value)
     _settings.value = next
@@ -94,6 +108,8 @@ object HomePrefs {
       ?.putBoolean(KEY_GENRE_SHELVES, next.showGenreShelves)
       ?.putBoolean(KEY_KIDS, next.showKids)
       ?.putBoolean(KEY_OPEN_CINEMA, next.showOpenCinema)
+      ?.putBoolean(KEY_PERSONALIZED, next.showPersonalized)
+      ?.putBoolean(KEY_HIDE_WATCHED, next.hideWatched)
       ?.apply()
   }
 

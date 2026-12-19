@@ -124,7 +124,9 @@ data class Play(
   val subtitleUrl: String? = null,
   val subtitleMime: String? = null,
   val subtitleLanguage: String? = null,
-  val subtitleOptions: List<CastSubtitleOption> = emptyList()
+  val subtitleOptions: List<CastSubtitleOption> = emptyList(),
+  /** Human-readable label of the queued next episode, for the TV's Up Next hint. */
+  val nextTitle: String? = null
 ) : CastMessage
 
 @Serializable

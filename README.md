@@ -25,6 +25,14 @@ streaming addons, and play — with a lean, gesture-driven player that works on 
   Kids and genre shelves in Settings → Home; choose a Trending or Random
   rotating hero banner; Discover has a Kids category and a source filter for
   installed CloudStream plugins.
+- **Plugin browsing** — pick an installed CloudStream plugin in Discover to
+  browse its own catalogue, open its title detail page, and resolve only that
+  plugin's links.
+- **Cast queue and reconnect** — cast a series and the phone queues upcoming
+  episodes, auto-advances, and reconnects through short network drops; a
+  mini-player keeps controls visible while you browse.
+- **Personalized Home** — Up Next and Because You Watched rows from local
+  history, with an option to hide finished titles.
 - **Picture-in-picture** on phones; Android TV leanback launcher support.
 
 ## Download
@@ -66,13 +74,14 @@ that cannot be resolved) still cannot be cast — the phone is the resolver.
 Casting is direct-play: there is no transcode, so a TV decoder that rejects
 HEVC/DTS/AC3 can fail even when the phone plays the same source. VOD HLS and
 progressive HTTP are supported; DASH, DRM and live HLS are not yet supported.
-Episode auto-next is not automatic in cast mode yet; pick the next episode and
-cast it. If the TV or phone leaves the network mid-cast, reopen the receiver and
-start the cast again. Casting uses cleartext HTTP/WebSocket on the LAN only —
+Casting a series queues upcoming episodes and auto-advances when an episode
+ends; the remote also has a **Next episode** action. A short network drop
+reconnects while the TV keeps playing and waits up to 20 seconds for the phone.
+Casting uses cleartext HTTP/WebSocket on the LAN only —
 never expose the phone's cast port to the internet.
-Continue Watching progress is saved from cast sessions, but Trakt watched marks
-are not sent for a cast. Subtitles and audio tracks can be changed in the
-phone's cast screen or from the TV-side OSD while casting.
+Continue Watching progress is saved from cast sessions. Subtitles and audio
+tracks can be changed in the phone's cast screen or from the TV-side OSD while
+casting.
 
 ## Content sources
 

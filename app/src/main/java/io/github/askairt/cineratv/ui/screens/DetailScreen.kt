@@ -60,6 +60,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import io.github.askairt.cineratv.R
+import io.github.askairt.cineratv.cast.CastQueueItem
+import io.github.askairt.cineratv.cast.buildCastQueue
 import io.github.askairt.cineratv.model.EpisodeItem
 import io.github.askairt.cineratv.model.MediaDetail
 import io.github.askairt.cineratv.model.MediaType
@@ -118,12 +120,15 @@ fun DetailScreen(
   onCastStarted: () -> Unit,
   onOpenMagnetLauncher: () -> Unit,
   onOpenAddons: () -> Unit,
+  providerName: String? = null,
+  providerUrl: String? = null,
   modifier: Modifier = Modifier
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val isInLibrary by viewModel.isInLibrary.collectAsStateWithLifecycle()
   val context = LocalContext.current
   var castRequest by remember { mutableStateOf<PlaybackRequest?>(null) }
+  var castQueue by remember { mutableStateOf<List<CastQueueItem>>(emptyList()) }
   var showCastDialog by remember { mutableStateOf(false) }
   val openExternalLink: (StreamSource) -> Unit = { stream ->
     val opened = launchExternalStream(context, stream)
@@ -136,8 +141,30 @@ fun DetailScreen(
     }
   }
 
-  LaunchedEffect(mediaType, mediaId) {
-    viewModel.load(mediaType, mediaId)
+  val isProvider = providerName != null
+
+  fun currentCastQueue(): List<CastQueueItem> {
+    val detail = uiState.detail ?: return emptyList()
+    return buildCastQueue(
+      mediaId = detail.id,
+      mediaType = detail.type,
+      title = detail.title,
+      posterUrl = detail.posterUrl,
+      backdropUrl = detail.backdropUrl,
+      logoUrl = detail.logoUrl,
+      releaseYear = detail.releaseInfo,
+      providerName = detail.providerName,
+      episodes = detail.episodes,
+      currentEpisodeId = uiState.streamTargetEpisode?.id
+    )
+  }
+
+  LaunchedEffect(mediaType, mediaId, providerName, providerUrl) {
+    if (providerName != null && providerUrl != null) {
+      viewModel.loadProvider(providerName, providerUrl)
+    } else {
+      viewModel.load(mediaType, mediaId)
+    }
   }
 
   BackHandler(enabled = uiState.showStreamSheet) {
@@ -170,7 +197,13 @@ fun DetailScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
               TvActionButton(
                 label = "Retry",
-                onClick = { viewModel.load(mediaType, mediaId) },
+                onClick = {
+                  if (providerName != null && providerUrl != null) {
+                    viewModel.loadProvider(providerName, providerUrl)
+                  } else {
+                    viewModel.load(mediaType, mediaId)
+                  }
+                },
                 tag = "detail_retry_button"
               )
               TvActionButton(
@@ -267,14 +300,17 @@ fun DetailScreen(
                 }
               },
               onToggleLibrary = viewModel::toggleLibrary,
-              onOpenMagnetLauncher = onOpenMagnetLauncher
+              onOpenMagnetLauncher = onOpenMagnetLauncher,
+              showLibrary = !isProvider,
+              showMagnet = !isProvider,
+              providerName = providerName
             )
           }
 
           // Where to Watch: guide addon (WatchHub) deep links. Deliberately on
           // the title page, not in the stream picker, because they are pointers
           // to another app rather than playable sources.
-          if (uiState.watchLinks.isNotEmpty() || uiState.isLoadingWatchLinks) {
+          if (!isProvider && (uiState.watchLinks.isNotEmpty() || uiState.isLoadingWatchLinks)) {
             item(key = "detail_watch_links") {
               WatchLinksSection(
                 links = uiState.watchLinks,
@@ -395,11 +431,12 @@ fun DetailScreen(
             if (stream.kind == StreamKind.EXTERNAL_LINK) {
               openExternalLink(stream)
             } else {
-              viewModel.buildPlaybackRequest(stream)?.let { req ->
-                viewModel.dismissStreamPicker()
-                castRequest = req
-                showCastDialog = true
-              }
+                viewModel.buildPlaybackRequest(stream)?.let { req ->
+                  viewModel.dismissStreamPicker()
+                  castRequest = req
+                  castQueue = currentCastQueue()
+                  showCastDialog = true
+                }
             }
           },
           onRetry = {
@@ -428,10 +465,12 @@ fun DetailScreen(
             request = pendingCast,
             startPositionMs = 0L,
             initialSubtitle = null,
+            queue = castQueue,
             onDismiss = { showCastDialog = false },
             onCastStarted = {
               showCastDialog = false
               castRequest = null
+              castQueue = emptyList()
               onCastStarted()
             }
           )
@@ -522,7 +561,10 @@ private fun DetailHeaderSection(
   horizontalPad: androidx.compose.ui.unit.Dp,
   onWatchClick: () -> Unit,
   onToggleLibrary: () -> Unit,
-  onOpenMagnetLauncher: () -> Unit
+  onOpenMagnetLauncher: () -> Unit,
+  showLibrary: Boolean = true,
+  showMagnet: Boolean = true,
+  providerName: String? = null
 ) {
   val content: @Composable () -> Unit = {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -541,6 +583,19 @@ private fun DetailHeaderSection(
             style = MaterialTheme.typography.labelSmall,
             color = ProjectorAmber
           )
+        }
+        if (!providerName.isNullOrBlank()) {
+          Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = CinemaSurfaceHigh
+          ) {
+            Text(
+              text = "via $providerName",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+          }
         }
         if (detail.releaseInfo.isNotBlank()) {
           Text(
@@ -628,23 +683,27 @@ private fun DetailHeaderSection(
             tag = "detail_watch_button"
           )
         }
-        item {
-          TvActionButton(
-            label = if (isInLibrary) "In Library" else "Add to Library",
-            icon = if (isInLibrary) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-            onClick = onToggleLibrary,
-            primary = false,
-            tag = "detail_library_button"
-          )
+        if (showLibrary) {
+          item {
+            TvActionButton(
+              label = if (isInLibrary) "In Library" else "Add to Library",
+              icon = if (isInLibrary) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+              onClick = onToggleLibrary,
+              primary = false,
+              tag = "detail_library_button"
+            )
+          }
         }
-        item {
-          TvActionButton(
-            label = "Paste Magnet / URL",
-            icon = Icons.Filled.Link,
-            onClick = onOpenMagnetLauncher,
-            primary = false,
-            tag = "detail_magnet_button"
-          )
+        if (showMagnet) {
+          item {
+            TvActionButton(
+              label = "Paste Magnet / URL",
+              icon = Icons.Filled.Link,
+              onClick = onOpenMagnetLauncher,
+              primary = false,
+              tag = "detail_magnet_button"
+            )
+          }
         }
       }
     }

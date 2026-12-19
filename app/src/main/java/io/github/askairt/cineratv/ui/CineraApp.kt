@@ -53,6 +53,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -70,6 +71,7 @@ import io.github.askairt.cineratv.ui.components.LockLandscape
 import io.github.askairt.cineratv.ui.screens.AddonsSettingsScreen
 import io.github.askairt.cineratv.ui.screens.AppSettingsScreen
 import io.github.askairt.cineratv.ui.screens.CastRemoteScreen
+import io.github.askairt.cineratv.ui.screens.CastMiniBar
 import io.github.askairt.cineratv.ui.screens.DetailScreen
 import io.github.askairt.cineratv.ui.screens.DiscoverScreen
 import io.github.askairt.cineratv.ui.screens.HomeScreen
@@ -102,6 +104,7 @@ const val ROUTE_SETTINGS = "settings"
  */
 const val ROUTE_MAGNET = "magnet"
 const val ROUTE_DETAIL = "detail/{type}/{id}"
+const val ROUTE_PROVIDER_DETAIL = "provider/{provider}/{url}"
 const val ROUTE_PLAYER = "player"
 const val ROUTE_CAST = "cast"
 
@@ -140,6 +143,7 @@ fun CineraApp(
   val addonsViewModel: AddonsAndMagnetViewModel = viewModel(factory = factory)
   val playerViewModel: PlayerViewModel = viewModel(factory = factory)
   val castViewModel: CastViewModel = viewModel(factory = factory)
+  val castState by castViewModel.uiState.collectAsStateWithLifecycle()
 
   val navController = rememberNavController()
   val backStackEntry by navController.currentBackStackEntryAsState()
@@ -147,6 +151,10 @@ fun CineraApp(
 
   fun openDetail(type: MediaType, id: String) {
     navController.navigate("detail/${type.apiValue}/${Uri.encode(id)}")
+  }
+
+  fun openProviderDetail(provider: String, url: String) {
+    navController.navigate("provider/${Uri.encode(provider)}/${Uri.encode(url)}")
   }
 
   fun openPlayer(request: PlaybackRequest) {
@@ -200,32 +208,44 @@ fun CineraApp(
     val isWideLayout = LocalUiMetrics.current.widthDp >= 680
     val showBottomBar = !isFullscreenRoute && !isWideLayout && TopDestinations.any { it.route == currentRoute }
     val showLeftRail = !isFullscreenRoute && isWideLayout
+    val showMiniCastBar = !isFullscreenRoute && castState.session != null
 
     Scaffold(
       containerColor = CinemaObsidian,
       contentWindowInsets = if (isFullscreenRoute) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
       bottomBar = {
-        if (showBottomBar) {
-          NavigationBar(
-            containerColor = CinemaSurface,
-            windowInsets = WindowInsets.navigationBars
-          ) {
-            TopDestinations.forEach { dest ->
-              val selected = currentRoute == dest.route
-              NavigationBarItem(
-                selected = selected,
-                onClick = { navigateTopLevel(dest.route) },
-                icon = { Icon(dest.icon, contentDescription = dest.label) },
-                label = { Text(dest.label, maxLines = 1) },
-                colors = NavigationBarItemDefaults.colors(
-                  selectedIconColor = CinemaObsidian,
-                  selectedTextColor = ProjectorAmber,
-                  indicatorColor = ProjectorAmber,
-                  unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                  unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                ),
-                modifier = Modifier.testTag(dest.tag)
-              )
+        Column {
+          val session = castState.session
+          if (showMiniCastBar && session != null) {
+            CastMiniBar(
+              session = session,
+              onOpen = { navController.navigate(ROUTE_CAST) },
+              onTogglePlay = { castViewModel.togglePlayPause() },
+              onStop = { castViewModel.stop() }
+            )
+          }
+          if (showBottomBar) {
+            NavigationBar(
+              containerColor = CinemaSurface,
+              windowInsets = WindowInsets.navigationBars
+            ) {
+              TopDestinations.forEach { dest ->
+                val selected = currentRoute == dest.route
+                NavigationBarItem(
+                  selected = selected,
+                  onClick = { navigateTopLevel(dest.route) },
+                  icon = { Icon(dest.icon, contentDescription = dest.label) },
+                  label = { Text(dest.label, maxLines = 1) },
+                  colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = CinemaObsidian,
+                    selectedTextColor = ProjectorAmber,
+                    indicatorColor = ProjectorAmber,
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                  ),
+                  modifier = Modifier.testTag(dest.tag)
+                )
+              }
             }
           }
         }
@@ -253,6 +273,7 @@ fun CineraApp(
             playerViewModel = playerViewModel,
             castViewModel = castViewModel,
             onOpenDetail = ::openDetail,
+            onOpenProviderDetail = ::openProviderDetail,
             onStartPlayback = ::openPlayer,
             onNavigateTopLevel = ::navigateTopLevel
           )
@@ -273,6 +294,7 @@ private fun CineraNavHost(
   playerViewModel: PlayerViewModel,
   castViewModel: CastViewModel,
   onOpenDetail: (MediaType, String) -> Unit,
+  onOpenProviderDetail: (String, String) -> Unit,
   onStartPlayback: (PlaybackRequest) -> Unit,
   onNavigateTopLevel: (String) -> Unit
 ) {
@@ -293,7 +315,8 @@ private fun CineraNavHost(
       DiscoverScreen(
         viewModel = discoverViewModel,
         isWideLayout = isWideLayout,
-        onOpenDetail = onOpenDetail
+        onOpenDetail = onOpenDetail,
+        onOpenProviderDetail = onOpenProviderDetail
       )
     }
     composable(ROUTE_LIBRARY) {
@@ -347,6 +370,30 @@ private fun CineraNavHost(
         onCastStarted = { navController.navigate(ROUTE_CAST) },
         onOpenMagnetLauncher = { navController.navigate(ROUTE_MAGNET) },
         onOpenAddons = { onNavigateTopLevel(ROUTE_ADDONS) }
+      )
+    }
+    composable(
+      route = ROUTE_PROVIDER_DETAIL,
+      arguments = listOf(
+        navArgument("provider") { type = NavType.StringType },
+        navArgument("url") { type = NavType.StringType }
+      )
+    ) { entry ->
+      val provider = Uri.decode(entry.arguments?.getString("provider").orEmpty())
+      val providerUrl = Uri.decode(entry.arguments?.getString("url").orEmpty())
+      DetailScreen(
+        mediaType = MediaType.MOVIE,
+        mediaId = "provider:$provider:${providerUrl.hashCode()}",
+        viewModel = detailViewModel,
+        isWideLayout = isWideLayout,
+        castViewModel = castViewModel,
+        onBack = { navController.popBackStack() },
+        onStartPlayback = onStartPlayback,
+        onCastStarted = { navController.navigate(ROUTE_CAST) },
+        onOpenMagnetLauncher = { navController.navigate(ROUTE_MAGNET) },
+        onOpenAddons = { onNavigateTopLevel(ROUTE_ADDONS) },
+        providerName = provider,
+        providerUrl = providerUrl
       )
     }
     composable(ROUTE_PLAYER) {

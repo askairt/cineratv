@@ -95,6 +95,7 @@ class CastService : Service() {
       CastPhase.PLAYING -> "Playing on ${session.receiverName}"
       CastPhase.PAUSED -> "Paused on ${session.receiverName}"
       CastPhase.BUFFERING -> "Buffering on ${session.receiverName}"
+      CastPhase.RECONNECTING -> "Reconnecting to ${session.receiverName}…"
       CastPhase.ERROR -> session.error ?: "Cast error"
       null -> "Cast ended"
     }

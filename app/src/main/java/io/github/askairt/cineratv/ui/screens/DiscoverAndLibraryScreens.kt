@@ -71,12 +71,14 @@ fun DiscoverScreen(
   viewModel: DiscoverViewModel,
   isWideLayout: Boolean,
   onOpenDetail: (MediaType, String) -> Unit,
+  onOpenProviderDetail: (String, String) -> Unit,
   modifier: Modifier = Modifier
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val pad = if (isWideLayout) 28.dp else 16.dp
   var categoryMenuExpanded by remember { mutableStateOf(false) }
   var providerMenuExpanded by remember { mutableStateOf(false) }
+  val categoryEnabled = state.selectedProvider == null
 
   Column(
     modifier = modifier
@@ -207,7 +209,7 @@ fun DiscoverScreen(
           Surface(
             modifier = Modifier
               .clip(RoundedCornerShape(10.dp))
-              .clickable { categoryMenuExpanded = true }
+              .clickable(enabled = categoryEnabled) { categoryMenuExpanded = true }
               .testTag("discover_category_dropdown"),
             shape = RoundedCornerShape(10.dp),
             color = CinemaSurfaceHigh,
@@ -222,9 +224,13 @@ fun DiscoverScreen(
               horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
               Text(
-                text = if (state.selectedGenre == "All") "Category: All" else state.selectedGenre,
+                text = when {
+                  !categoryEnabled -> "Category: —"
+                  state.selectedGenre == "All" -> "Category: All"
+                  else -> state.selectedGenre
+                },
                 style = MaterialTheme.typography.labelMedium,
-                color = if (state.selectedGenre != "All" && state.query.isBlank()) {
+                color = if (categoryEnabled && state.selectedGenre != "All" && state.query.isBlank()) {
                   ProjectorAmber
                 } else {
                   MaterialTheme.colorScheme.onSurface
@@ -458,7 +464,15 @@ fun DiscoverScreen(
           items(state.items, key = { "${it.type.apiValue}_${it.id}" }) { media ->
             MediaPosterCard(
               item = media,
-              onClick = { onOpenDetail(media.type, media.id) },
+              onClick = {
+                val provider = media.providerName
+                val providerUrl = media.providerUrl
+                if (provider != null && providerUrl != null) {
+                  onOpenProviderDetail(provider, providerUrl)
+                } else {
+                  onOpenDetail(media.type, media.id)
+                }
+              },
               onFocused = {}
             )
           }

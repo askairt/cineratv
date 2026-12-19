@@ -11,7 +11,6 @@ import io.github.askairt.cineratv.data.local.WatchHistoryEntity
 import io.github.askairt.cineratv.data.network.OpenCinemaCatalog
 import io.github.askairt.cineratv.data.network.StremioProtocolClient
 import io.github.askairt.cineratv.data.provider.CloudStreamResolver
-import io.github.askairt.cineratv.data.provider.catalogTitleMatches
 import io.github.askairt.cineratv.data.settings.HomePrefs
 import io.github.askairt.cineratv.model.AddonDirectoryItem
 import io.github.askairt.cineratv.model.AddonManifest
@@ -311,6 +310,13 @@ class CineraRepository(
   ): Result<List<MediaItem>> {
     val cleanQuery = query.trim()
     val selectedGenre = genre?.takeIf { it.isNotBlank() && it != "All" }
+    if (!provider.isNullOrBlank()) {
+      return CloudStreamResolver.providerCatalog(
+        providerName = provider,
+        query = cleanQuery,
+        wantSeries = type == MediaType.SERIES
+      )
+    }
     if (cleanQuery.isBlank() && selectedGenre == "Kids") {
       return runCatching {
         val family = protocolClient.fetchCatalog(
@@ -356,23 +362,88 @@ class CineraRepository(
       if (openMatches.isNotEmpty()) openMatches else throw err
     }
 
-    if (provider.isNullOrBlank()) return baseResult
-    return baseResult.mapCatching { items ->
-      val titles = CloudStreamResolver.providerTitles(
-        providerName = provider,
-        query = cleanQuery,
-        wantSeries = type == MediaType.SERIES
-      )
-      if (titles.isEmpty()) {
-        error("$provider has no titles for this filter")
-      }
-      items.filter { item ->
-        titles.any { title -> catalogTitleMatches(item.title, title) }
-      }
-    }
+    return baseResult
   }
 
   fun providerFilters(): List<String> = CloudStreamResolver.enabledProviderNames()
+
+  /** Mixed movie/series Cinemeta picks for a genre, minus titles already watched. */
+  suspend fun loadGenreRecommendations(
+    genre: String,
+    excludeIds: Set<String>
+  ): List<MediaItem> = coroutineScope {
+    val movies = async {
+      protocolClient.fetchCatalog(CINEMETA_BASE_URL, MediaType.MOVIE, "top", genre = genre)
+        .getOrDefault(emptyList())
+    }
+    val series = async {
+      protocolClient.fetchCatalog(CINEMETA_BASE_URL, MediaType.SERIES, "top", genre = genre)
+        .getOrDefault(emptyList())
+    }
+    interleave(movies.await(), series.await())
+      .filter { it.id !in excludeIds }
+      .take(24)
+  }
+
+  suspend fun loadProviderDetail(providerName: String, url: String): Result<MediaDetail> =
+    CloudStreamResolver.loadProviderDetail(providerName, url)
+
+  /**
+   * Provider-title stream picker. The provider already gave us the exact detail
+   * URL/episode payload, so this bypasses title search and queries only that
+   * plugin. The flow mirrors the normal picker's progressive snapshots.
+   */
+  fun queryProviderStreamsProgressively(
+    providerName: String,
+    dataUrl: String,
+    title: String,
+    year: String,
+    season: Int?,
+    episode: Int?
+  ): Flow<StreamQueryState> = channelFlow {
+    val lock = Any()
+    val sources = mutableListOf<StreamSource>()
+    val errors = mutableListOf<String>()
+    val pending = mutableListOf(providerName)
+
+    fun snapshot(finished: Boolean): StreamQueryState = synchronized(lock) {
+      val playable = StreamLens.pickerStreams(sources.toList())
+      val trimmed = StreamLens.apply(
+        streams = playable,
+        allowedQualities = StreamPrefs.allowedQualities(),
+        maxPerQuality = StreamPrefs.maxPerQuality(),
+        order = StreamSortOrder.SOURCE
+      )
+      StreamQueryState(
+        streams = trimmed,
+        errors = errors.toList(),
+        pendingSources = pending.toList(),
+        resolvedSources = if (finished) listOf(providerName) else emptyList(),
+        finished = finished,
+        rawStreamCount = playable.size
+      )
+    }
+
+    send(snapshot(finished = false))
+    val result = runCatching {
+      CloudStreamResolver.resolveProviderDataProgressively(
+        providerName = providerName,
+        dataUrl = dataUrl,
+        title = title,
+        year = year,
+        season = season,
+        episode = episode
+      ) { source ->
+        synchronized(lock) { sources.add(source) }
+        trySend(snapshot(finished = false))
+      }
+    }
+    synchronized(lock) {
+      pending.clear()
+      result.onFailure { errors.add("$providerName: ${it.message ?: "Request failed"}") }
+    }
+    send(snapshot(finished = true))
+  }
 
   suspend fun loadDetail(type: MediaType, id: String): Result<MediaDetail> {
     OpenCinemaCatalog.getDetailById(id)?.let { return Result.success(it) }

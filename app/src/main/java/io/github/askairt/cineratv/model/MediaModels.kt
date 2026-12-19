@@ -21,7 +21,9 @@ data class MediaItem(
   val description: String = "",
   val genres: List<String> = emptyList(),
   val sourceAddonBaseUrl: String = CINEMETA_BASE_URL,
-  val isOpenCinema: Boolean = false
+  val isOpenCinema: Boolean = false,
+  val providerName: String? = null,
+  val providerUrl: String? = null
 )
 
 data class EpisodeItem(
@@ -49,7 +51,11 @@ data class MediaDetail(
   val directors: List<String> = emptyList(),
   val cast: List<String> = emptyList(),
   val episodes: List<EpisodeItem> = emptyList(),
-  val isOpenCinema: Boolean = false
+  val isOpenCinema: Boolean = false,
+  val providerName: String? = null,
+  val providerUrl: String? = null,
+  /** Provider payload for a movie's `loadLinks`, when this detail came from a plugin. */
+  val providerDataUrl: String? = null
 )
 
 enum class StreamKind {
@@ -159,6 +165,18 @@ data class CatalogShelf(
   val items: List<MediaItem> = emptyList()
 )
 
+/** A series whose last watched episode has a known next episode. */
+data class HomeUpNextItem(
+  val mediaId: String,
+  val mediaType: MediaType,
+  val seriesTitle: String,
+  val season: Int,
+  val episode: Int,
+  val episodeTitle: String,
+  val posterUrl: String? = null,
+  val backdropUrl: String? = null
+)
+
 data class SubtitleTrack(
   val id: String,
   val url: String,
@@ -191,6 +209,9 @@ data class PlaybackRequest(
   val addonName: String? = null,
   /** Release year of the title, used to re-query extension providers per episode. */
   val releaseYear: String = "",
+  /** Provider detail page this title was browsed from, when imported from a plugin. */
+  val detailProviderName: String? = null,
+  val detailProviderUrl: String? = null,
   val container: StreamContainer = StreamContainer.AUTO
 )
 

@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -36,6 +38,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -54,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +68,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import io.github.askairt.cineratv.cast.CastPhase
+import io.github.askairt.cineratv.cast.CastQueueItem
 import io.github.askairt.cineratv.cast.CastSessionState
 import io.github.askairt.cineratv.cast.DiscoveredReceiver
 import io.github.askairt.cineratv.cast.PairedReceiver
@@ -93,6 +98,7 @@ fun CastDeviceDialog(
   request: PlaybackRequest?,
   startPositionMs: Long,
   initialSubtitle: SubtitleTrack? = null,
+  queue: List<CastQueueItem> = emptyList(),
   onDismiss: () -> Unit,
   onCastStarted: () -> Unit
 ) {
@@ -272,7 +278,8 @@ fun CastDeviceDialog(
                   receiver,
                   startPositionMs,
                   selectedSubtitle,
-                  availableSubtitles
+                  availableSubtitles,
+                  queue
                 )
                 onDismiss()
                 onCastStarted()
@@ -593,7 +600,8 @@ private fun RemoteControls(
       )
       if (session.phase == CastPhase.CONNECTING ||
         session.phase == CastPhase.PREPARING ||
-        session.phase == CastPhase.BUFFERING
+        session.phase == CastPhase.BUFFERING ||
+        session.phase == CastPhase.RECONNECTING
       ) {
         CircularProgressIndicator(
           color = ProjectorAmber,
@@ -607,6 +615,27 @@ private fun RemoteControls(
           color = MaterialTheme.colorScheme.error,
           style = MaterialTheme.typography.bodySmall
         )
+      }
+
+      session.nextTitle?.takeIf { it.isNotBlank() }?.let { next ->
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+          Text(
+            text = "Up next: $next",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+          )
+          TextButton(
+            onClick = { viewModel.skipToNext() },
+            enabled = controlsEnabled
+          ) { Text("Next episode") }
+        }
       }
 
       if (duration > 0L) {
@@ -825,6 +854,7 @@ private fun phaseLabel(session: CastSessionState): String = when (session.phase)
   CastPhase.PLAYING -> "Playing on the TV"
   CastPhase.PAUSED -> "Paused on the TV"
   CastPhase.BUFFERING -> "Buffering on the TV…"
+  CastPhase.RECONNECTING -> "Reconnecting to the TV…"
   CastPhase.ERROR -> "Cast stopped"
 }
 
@@ -837,5 +867,88 @@ private fun formatTime(ms: Long): String {
     String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
   } else {
     String.format(Locale.US, "%d:%02d", minutes, seconds)
+  }
+}
+
+/** Persistent mini-player shown while a cast session is active outside full-screen cast controls. */
+@Composable
+fun CastMiniBar(
+  session: CastSessionState,
+  onOpen: () -> Unit,
+  onTogglePlay: () -> Unit,
+  onStop: () -> Unit,
+  modifier: Modifier = Modifier
+) {
+  val progress = if (session.durationMs > 0L) {
+    (session.positionMs.toFloat() / session.durationMs.toFloat()).coerceIn(0f, 1f)
+  } else {
+    0f
+  }
+  Surface(
+    modifier = modifier
+      .fillMaxWidth()
+      .padding(horizontal = 10.dp, vertical = 6.dp)
+      .clickable(onClick = onOpen)
+      .testTag("cast_mini_bar"),
+    shape = RoundedCornerShape(16.dp),
+    color = CinemaSurface,
+    border = BorderStroke(1.dp, CinemaOutline)
+  ) {
+    Column {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        Icon(
+          imageVector = Icons.Filled.Tv,
+          contentDescription = null,
+          tint = ProjectorAmber,
+          modifier = Modifier.size(24.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = session.title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
+          Text(
+            text = session.episodeLabel.takeIf { it.isNotBlank() } ?: phaseLabel(session),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
+        }
+        IconButton(
+          onClick = onTogglePlay,
+          enabled = session.phase != CastPhase.CONNECTING &&
+            session.phase != CastPhase.PREPARING &&
+            session.phase != CastPhase.RECONNECTING
+        ) {
+          Icon(
+            imageVector = if (session.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+            contentDescription = if (session.isPlaying) "Pause on TV" else "Play on TV"
+          )
+        }
+        IconButton(onClick = onStop) {
+          Icon(Icons.Filled.Close, contentDescription = "Stop casting")
+        }
+      }
+      if (session.durationMs > 0L) {
+        LinearProgressIndicator(
+          progress = { progress },
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(2.dp),
+          color = ProjectorAmber,
+          trackColor = CinemaOutline
+        )
+      }
+    }
   }
 }

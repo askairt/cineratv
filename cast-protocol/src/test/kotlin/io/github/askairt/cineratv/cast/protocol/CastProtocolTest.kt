@@ -18,7 +18,8 @@ class CastProtocolTest {
       episodeId = "tt123:1:2",
       subtitleUrl = "http://192.168.1.10:4321/c/token/subtitle",
       subtitleMime = "text/vtt",
-      subtitleLanguage = "en"
+      subtitleLanguage = "en",
+      nextTitle = "S1E2 • Next"
     )
     assertEquals(message, CastProtocol.decode(CastProtocol.encode(message)))
   }

@@ -20,16 +20,13 @@ import io.github.askairt.cineratv.data.settings.HomePrefs
 import io.github.askairt.cineratv.data.stream.StreamLens
 import io.github.askairt.cineratv.data.stream.StreamPrefs
 import io.github.askairt.cineratv.data.stream.StreamSortOrder
-import io.github.askairt.cineratv.data.trakt.TraktClient
-import io.github.askairt.cineratv.data.trakt.TraktDeviceCode
-import io.github.askairt.cineratv.data.trakt.TraktHistoryItem
-import io.github.askairt.cineratv.data.trakt.TraktPrefs
 import io.github.askairt.cineratv.data.update.AppUpdateManager
 import io.github.askairt.cineratv.data.update.AppUpdateParser
 import io.github.askairt.cineratv.data.update.UpdateInfo
 import io.github.askairt.cineratv.model.AddonDirectoryItem
 import io.github.askairt.cineratv.model.CatalogShelf
 import io.github.askairt.cineratv.model.EpisodeItem
+import io.github.askairt.cineratv.model.HomeUpNextItem
 import io.github.askairt.cineratv.model.MediaDetail
 import io.github.askairt.cineratv.model.MediaItem
 import io.github.askairt.cineratv.model.MediaType
@@ -41,6 +38,9 @@ import io.github.askairt.cineratv.model.SubtitleTrack
 import io.github.askairt.cineratv.player.TorrentStreamEngine
 import io.github.askairt.cineratv.player.TorrentStreamState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -49,8 +49,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -60,6 +62,9 @@ data class HomeUiState(
   val isLoading: Boolean = true,
   val shelves: List<CatalogShelf> = emptyList(),
   val featuredItem: MediaItem? = null,
+  val becauseYouWatched: CatalogShelf? = null,
+  val upNext: List<HomeUpNextItem> = emptyList(),
+  val isLoadingPersonalized: Boolean = false,
   val errorMessage: String? = null
 )
 
@@ -67,8 +72,10 @@ class HomeViewModel(private val repository: CineraRepository) : ViewModel() {
   private val _uiState = MutableStateFlow(HomeUiState())
   val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
-  val continueWatching: StateFlow<List<WatchHistoryEntity>> = repository.continueWatching
-    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+  val continueWatching: StateFlow<List<WatchHistoryEntity>> =
+    combine(repository.continueWatching, HomePrefs.settings) { history, settings ->
+      if (settings.hideWatched) history.filterNot { it.isFinished() } else history
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
   val libraryItems: StateFlow<List<MediaItem>> = repository.libraryItems
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -77,6 +84,7 @@ class HomeViewModel(private val repository: CineraRepository) : ViewModel() {
   private var allCandidates: List<MediaItem> = emptyList()
   private var heroIndex = 0
   private var refreshJob: Job? = null
+  private var personalizedJob: Job? = null
   @Volatile private var heroPinnedAtMs = 0L
 
   init {
@@ -118,6 +126,7 @@ class HomeViewModel(private val repository: CineraRepository) : ViewModel() {
             }
           )
         }
+        loadPersonalized()
       } catch (e: Throwable) {
         _uiState.update {
           it.copy(isLoading = false, errorMessage = e.message ?: "Failed to load home catalogs")
@@ -188,9 +197,82 @@ class HomeViewModel(private val repository: CineraRepository) : ViewModel() {
     viewModelScope.launch { repository.removeWatchHistoryItem(key) }
   }
 
+  private fun loadPersonalized() {
+    personalizedJob?.cancel()
+    if (!HomePrefs.settings.value.showPersonalized) {
+      _uiState.update {
+        it.copy(becauseYouWatched = null, upNext = emptyList(), isLoadingPersonalized = false)
+      }
+      return
+    }
+    personalizedJob = viewModelScope.launch {
+      _uiState.update { it.copy(isLoadingPersonalized = true) }
+      val history = repository.continueWatching.first()
+      val cinemeta = history.filter { it.mediaId.startsWith("tt") }
+      val upNext = coroutineScope {
+        cinemeta
+          .filter { it.mediaType == MediaType.SERIES.apiValue && !it.isFinished() }
+          .take(5)
+          .map { entry -> async { buildUpNext(entry) } }
+          .awaitAll()
+          .filterNotNull()
+          .distinctBy { it.mediaId }
+      }
+      val seed = cinemeta.firstOrNull { !it.isFinished() } ?: cinemeta.firstOrNull()
+      val because = buildBecauseYouWatched(seed, cinemeta.map { it.mediaId }.toSet())
+      _uiState.update {
+        it.copy(
+          becauseYouWatched = because,
+          upNext = upNext,
+          isLoadingPersonalized = false
+        )
+      }
+    }
+  }
+
+  private suspend fun buildUpNext(entry: WatchHistoryEntity): HomeUpNextItem? {
+    if (!entry.mediaId.startsWith("tt")) return null
+    val detail = repository.loadDetail(MediaType.SERIES, entry.mediaId).getOrNull() ?: return null
+    val ordered = detail.episodes.sortedWith(compareBy({ it.season }, { it.episode }))
+    val index = ordered.indexOfFirst { it.id == entry.episodeId }
+    val next = ordered.getOrNull(index + 1) ?: return null
+    return HomeUpNextItem(
+      mediaId = detail.id,
+      mediaType = detail.type,
+      seriesTitle = detail.title,
+      season = next.season,
+      episode = next.episode,
+      episodeTitle = next.title,
+      posterUrl = detail.posterUrl,
+      backdropUrl = detail.backdropUrl
+    )
+  }
+
+  private suspend fun buildBecauseYouWatched(
+    seed: WatchHistoryEntity?,
+    excludeIds: Set<String>
+  ): CatalogShelf? {
+    if (seed == null) return null
+    val type = MediaType.fromApi(seed.mediaType)
+    val detail = repository.loadDetail(type, seed.mediaId).getOrNull() ?: return null
+    val genre = detail.genres.firstOrNull() ?: return null
+    val items = repository.loadGenreRecommendations(genre, excludeIds + detail.id)
+    if (items.isEmpty()) return null
+    return CatalogShelf(
+      id = "because_you_watched",
+      title = "Because you watched ${detail.title}",
+      subtitle = "More $genre picks",
+      items = items
+    )
+  }
+
+  private fun WatchHistoryEntity.isFinished(): Boolean =
+    durationMs > 0L && positionMs >= (durationMs * FINISHED_FRACTION).toLong()
+
   private companion object {
     const val HERO_ROTATE_MS = 10_000L
     const val HERO_PIN_MS = 25_000L
+    const val FINISHED_FRACTION = 0.9
   }
 }
 
@@ -318,8 +400,10 @@ class DetailViewModel(private val repository: CineraRepository) : ViewModel() {
 
   private var libraryCollectJob: Job? = null
   private var watchLinksJob: Job? = null
+  private var providerName: String? = null
 
   fun load(type: MediaType, id: String) {
+    providerName = null
     libraryCollectJob?.cancel()
     watchLinksJob?.cancel()
     libraryCollectJob = viewModelScope.launch {
@@ -342,6 +426,33 @@ class DetailViewModel(private val repository: CineraRepository) : ViewModel() {
         .onFailure { err ->
           _uiState.update {
             it.copy(isLoading = false, errorMessage = err.message ?: "Failed to load details")
+          }
+        }
+    }
+  }
+
+  /** Loads a title straight from an installed CloudStream plugin. */
+  fun loadProvider(provider: String, url: String) {
+    providerName = provider
+    libraryCollectJob?.cancel()
+    watchLinksJob?.cancel()
+    _isInLibrary.value = false
+    viewModelScope.launch {
+      _uiState.value = DetailUiState(isLoading = true)
+      repository.loadProviderDetail(provider, url)
+        .onSuccess { detail ->
+          val seasons = detail.episodes.map { it.season }.filter { it > 0 }.distinct().sorted()
+          val defaultSeason = seasons.firstOrNull() ?: detail.episodes.firstOrNull()?.season ?: 1
+          _uiState.update {
+            it.copy(isLoading = false, detail = detail, selectedSeason = defaultSeason)
+          }
+        }
+        .onFailure { err ->
+          _uiState.update {
+            it.copy(
+              isLoading = false,
+              errorMessage = err.message ?: "$provider could not load this title"
+            )
           }
         }
     }
@@ -421,17 +532,45 @@ class DetailViewModel(private val repository: CineraRepository) : ViewModel() {
         )
       }
       val detail = _uiState.value.detail
-      repository.queryStreamsProgressively(
-        type = type,
-        mediaOrEpisodeId = targetId,
-        // Extension providers search by title and need the year to reject sequels
-        // and same-name remakes, so both travel with the request.
-        title = detail?.title.orEmpty(),
-        year = detail?.releaseInfo.orEmpty(),
-        season = episode?.season,
-        episode = episode?.episode
-      ).collect { snapshot ->
-        _uiState.update { it.copy(streamQuery = snapshot) }
+      val provider = providerName
+      val providerData = if (provider != null) {
+        if (episode != null) episode.id else detail?.providerDataUrl
+      } else {
+        null
+      }
+      if (provider != null && !providerData.isNullOrBlank()) {
+        repository.queryProviderStreamsProgressively(
+          providerName = provider,
+          dataUrl = providerData,
+          title = detail?.title.orEmpty(),
+          year = detail?.releaseInfo.orEmpty(),
+          season = episode?.season,
+          episode = episode?.episode
+        ).collect { snapshot ->
+          _uiState.update { it.copy(streamQuery = snapshot) }
+        }
+      } else if (provider != null) {
+        _uiState.update {
+          it.copy(
+            streamQuery = StreamQueryState(
+              finished = true,
+              errors = listOf("This provider title has no episode payload to resolve")
+            )
+          )
+        }
+      } else {
+        repository.queryStreamsProgressively(
+          type = type,
+          mediaOrEpisodeId = targetId,
+          // Extension providers search by title and need the year to reject sequels
+          // and same-name remakes, so both travel with the request.
+          title = detail?.title.orEmpty(),
+          year = detail?.releaseInfo.orEmpty(),
+          season = episode?.season,
+          episode = episode?.episode
+        ).collect { snapshot ->
+          _uiState.update { it.copy(streamQuery = snapshot) }
+        }
       }
     }
   }
@@ -464,6 +603,8 @@ class DetailViewModel(private val repository: CineraRepository) : ViewModel() {
       providerName = stream.providerName,
       addonName = stream.addonName,
       releaseYear = detail.releaseInfo,
+      detailProviderName = detail.providerName,
+      detailProviderUrl = detail.providerUrl,
       container = stream.container
     )
   }
@@ -513,18 +654,7 @@ data class AddonsUiState(
   /** True once an APK is downloaded and can be handed to the installer. */
   val updateReadyToInstall: Boolean = false,
   val updateMessage: String? = null,
-  val updateError: Boolean = false,
-  // Trakt account and watched history
-  val traktClientId: String = TraktPrefs.clientId(),
-  val traktClientSecret: String = TraktPrefs.clientSecret(),
-  val traktLoggedIn: Boolean = TraktPrefs.isLoggedIn(),
-  val traktUsername: String? = null,
-  val traktHistory: List<TraktHistoryItem> = emptyList(),
-  val traktDeviceCode: TraktDeviceCode? = null,
-  val traktIsLoggingIn: Boolean = false,
-  val traktIsLoadingHistory: Boolean = false,
-  val traktMessage: String? = null,
-  val traktError: Boolean = false
+  val updateError: Boolean = false
 )
 
 class AddonsAndMagnetViewModel(
@@ -893,190 +1023,6 @@ class AddonsAndMagnetViewModel(
       }
   }
 
-  // --- Trakt account ---
-
-  private var traktLoginJob: Job? = null
-
-  fun updateTraktClientId(value: String) {
-    _uiState.update { it.copy(traktClientId = value, traktMessage = null, traktError = false) }
-  }
-
-  fun updateTraktClientSecret(value: String) {
-    _uiState.update { it.copy(traktClientSecret = value, traktMessage = null, traktError = false) }
-  }
-
-  /** Starts Trakt's device-code login and waits for the user to approve it online. */
-  fun loginWithTrakt() {
-    val state = _uiState.value
-    val clientId = state.traktClientId.trim()
-    val clientSecret = state.traktClientSecret.trim()
-    if (clientId.isBlank() || clientSecret.isBlank()) {
-      _uiState.update {
-        it.copy(
-          traktMessage = "Enter your Trakt Client ID and Client Secret first.",
-          traktError = true
-        )
-      }
-      return
-    }
-    TraktPrefs.saveCredentials(clientId, clientSecret)
-    traktLoginJob?.cancel()
-    traktLoginJob = viewModelScope.launch {
-      _uiState.update {
-        it.copy(
-          traktIsLoggingIn = true,
-          traktDeviceCode = null,
-          traktMessage = "Requesting a Trakt login code…",
-          traktError = false
-        )
-      }
-      val device = TraktClient.requestDeviceCode(clientId).fold(
-        onSuccess = { it },
-        onFailure = { err ->
-          if (err is CancellationException) throw err
-          _uiState.update {
-            it.copy(
-              traktIsLoggingIn = false,
-              traktDeviceCode = null,
-              traktMessage = "Trakt login failed: ${err.message ?: "Network error"}",
-              traktError = true
-            )
-          }
-          return@launch
-        }
-      )
-      _uiState.update {
-        it.copy(
-          traktDeviceCode = device,
-          traktMessage = "Enter the code on the Trakt activate page."
-        )
-      }
-      TraktClient.pollDeviceToken(device, clientId, clientSecret).fold(
-        onSuccess = { tokens ->
-          TraktPrefs.saveTokens(tokens)
-          val username = TraktClient.fetchProfile().getOrNull()
-          _uiState.update {
-            it.copy(
-              traktIsLoggingIn = false,
-              traktDeviceCode = null,
-              traktLoggedIn = true,
-              traktUsername = username,
-              traktMessage = if (username != null) {
-                "Signed in to Trakt as $username."
-              } else {
-                "Signed in to Trakt."
-              },
-              traktError = false
-            )
-          }
-          refreshTraktHistory()
-        },
-        onFailure = { err ->
-          if (err is CancellationException) throw err
-          _uiState.update {
-            it.copy(
-              traktIsLoggingIn = false,
-              traktDeviceCode = null,
-              traktMessage = "Trakt login failed: ${err.message ?: "Network error"}",
-              traktError = true
-            )
-          }
-        }
-      )
-    }
-  }
-
-  fun cancelTraktLogin() {
-    traktLoginJob?.cancel()
-    traktLoginJob = null
-    _uiState.update {
-      it.copy(
-        traktIsLoggingIn = false,
-        traktDeviceCode = null,
-        traktMessage = "Trakt login cancelled.",
-        traktError = false
-      )
-    }
-  }
-
-  fun logoutTrakt() {
-    traktLoginJob?.cancel()
-    traktLoginJob = null
-    _uiState.update {
-      it.copy(
-        traktLoggedIn = false,
-        traktUsername = null,
-        traktHistory = emptyList(),
-        traktDeviceCode = null,
-        traktIsLoggingIn = false,
-        traktIsLoadingHistory = false,
-        traktMessage = "Signing out of Trakt…",
-        traktError = false
-      )
-    }
-    viewModelScope.launch {
-      TraktClient.logout()
-      _uiState.update {
-        it.copy(traktMessage = "Signed out of Trakt.", traktError = false)
-      }
-    }
-  }
-
-  fun refreshTraktHistory() {
-    if (!TraktPrefs.isLoggedIn()) return
-    if (_uiState.value.traktIsLoadingHistory) return
-    viewModelScope.launch {
-      _uiState.update { it.copy(traktIsLoadingHistory = true) }
-      val username = _uiState.value.traktUsername
-        ?: TraktClient.fetchProfile().getOrNull()
-      TraktClient.fetchHistory(20).fold(
-        onSuccess = { items ->
-          _uiState.update {
-            it.copy(
-              traktIsLoadingHistory = false,
-              traktHistory = items,
-              traktUsername = username ?: it.traktUsername,
-              traktMessage = if (items.isEmpty()) {
-                "No watched history on Trakt yet."
-              } else {
-                "Loaded ${items.size} Trakt history item(s)."
-              },
-              traktError = false
-            )
-          }
-        },
-        onFailure = { err ->
-          if (err is CancellationException) throw err
-          val loggedOut = !TraktPrefs.isLoggedIn()
-          _uiState.update {
-            it.copy(
-              traktIsLoadingHistory = false,
-              traktLoggedIn = !loggedOut,
-              traktUsername = if (loggedOut) null else it.traktUsername,
-              traktHistory = if (loggedOut) emptyList() else it.traktHistory,
-              traktMessage = if (loggedOut) {
-                "Trakt session expired. Sign in again."
-              } else {
-                "Could not load Trakt history: ${err.message ?: "Network error"}"
-              },
-              traktError = true
-            )
-          }
-        }
-      )
-    }
-  }
-
-  /** Loads history once when Settings opens while signed in. */
-  fun checkTraktIfNeeded() {
-    if (TraktPrefs.isLoggedIn() &&
-      _uiState.value.traktHistory.isEmpty() &&
-      !_uiState.value.traktIsLoadingHistory
-    ) {
-      refreshTraktHistory()
-    }
-  }
-
   // --- CloudStream extension providers ---
 
   /**
@@ -1309,11 +1255,6 @@ class PlayerViewModel(
   private var episodesJob: Job? = null
   private var episodeStreamsJob: Job? = null
   private var watchStreamsJob: Job? = null
-  private val traktMarkedKeys = mutableSetOf<String>()
-
-  private companion object {
-    const val TRAKT_WATCHED_FRACTION = 0.85
-  }
 
   /**
    * Starts playback of [request]. [activeStreamId] identifies the picker row
@@ -1411,7 +1352,14 @@ class PlayerViewModel(
     episodesJob?.cancel()
     episodesJob = viewModelScope.launch {
       _uiState.update { it.copy(isLoadingEpisodes = true) }
-      repository.loadDetail(MediaType.SERIES, request.mediaId)
+      val providerName = request.detailProviderName
+      val providerUrl = request.detailProviderUrl
+      val result = if (!providerName.isNullOrBlank() && !providerUrl.isNullOrBlank()) {
+        repository.loadProviderDetail(providerName, providerUrl)
+      } else {
+        repository.loadDetail(MediaType.SERIES, request.mediaId)
+      }
+      result
         .onSuccess { detail ->
           val eps = detail.episodes
           val next = findNextEpisode(eps, request.episodeId)
@@ -1657,7 +1605,7 @@ class PlayerViewModel(
   fun loadOnlineSubtitles(request: PlaybackRequest? = _uiState.value.request) {
     val target = request ?: return
     val lookupId = target.episodeId ?: target.mediaId
-    if (lookupId.isBlank() || lookupId.startsWith("direct_") || lookupId.startsWith("intent_") || lookupId.startsWith("open_")) {
+    if (lookupId.isBlank() || !lookupId.startsWith("tt")) {
       return
     }
     subtitleJob?.cancel()
@@ -1701,45 +1649,6 @@ class PlayerViewModel(
         durationMs = durationMs
       )
     }
-    maybeMarkWatchedOnTrakt(req, positionMs, durationMs)
-  }
-
-  /**
-   * Marks a title or episode watched on Trakt once playback reaches
-   * [TRAKT_WATCHED_FRACTION] of its duration. Runs at most once per play
-   * session for each item.
-   */
-  private fun maybeMarkWatchedOnTrakt(req: PlaybackRequest, positionMs: Long, durationMs: Long) {
-    if (durationMs <= 0L || !TraktPrefs.isLoggedIn()) return
-    val fraction = positionMs.toDouble() / durationMs.toDouble()
-    if (fraction < TRAKT_WATCHED_FRACTION) return
-    val imdbId = req.mediaId.substringBefore(':').trim()
-    if (!imdbId.startsWith("tt")) return
-    val isEpisode = req.mediaType == MediaType.SERIES && !req.episodeId.isNullOrBlank()
-    val season: Int?
-    val episodeNumber: Int?
-    if (isEpisode) {
-      val id = req.episodeId.orEmpty()
-      val fromList = _uiState.value.seriesEpisodes.firstOrNull { it.id == id }
-      val parts = id.split(":")
-      season = fromList?.season ?: parts.getOrNull(1)?.toIntOrNull()
-      episodeNumber = fromList?.episode ?: parts.getOrNull(2)?.toIntOrNull()
-      if (season == null || episodeNumber == null) return
-    } else {
-      season = null
-      episodeNumber = null
-    }
-    val key = if (isEpisode) req.episodeId.orEmpty() else imdbId
-    if (key.isBlank() || !traktMarkedKeys.add(key)) return
-    val progress = (fraction * 100.0).coerceIn(0.0, 100.0)
-    viewModelScope.launch(Dispatchers.IO) {
-      TraktClient.scrobbleStop(
-        imdbId = imdbId,
-        progressPercent = progress,
-        season = season,
-        episode = episodeNumber
-      )
-    }
   }
 
   fun stopPlayback() {
@@ -1747,7 +1656,6 @@ class PlayerViewModel(
     episodesJob?.cancel()
     episodeStreamsJob?.cancel()
     watchStreamsJob?.cancel()
-    traktMarkedKeys.clear()
     torrentEngine.stopStream()
     _uiState.value = PlayerUiState()
   }

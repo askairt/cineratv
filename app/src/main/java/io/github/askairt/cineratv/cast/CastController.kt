@@ -24,9 +24,13 @@ import io.github.askairt.cineratv.cast.protocol.Stop
 import io.github.askairt.cineratv.cast.protocol.TracksState
 import io.github.askairt.cineratv.cast.protocol.Unpair
 import io.github.askairt.cineratv.data.network.TlsSupport
+import io.github.askairt.cineratv.data.provider.ProviderIds
 import io.github.askairt.cineratv.data.repository.CineraRepository
+import io.github.askairt.cineratv.model.MediaType
 import io.github.askairt.cineratv.model.PlaybackRequest
 import io.github.askairt.cineratv.model.StreamContainer
+import io.github.askairt.cineratv.model.StreamKind
+import io.github.askairt.cineratv.model.StreamSource
 import io.github.askairt.cineratv.model.SubtitleTrack
 import io.github.askairt.cineratv.player.TorrentStreamEngine
 import io.github.askairt.cineratv.player.TorrentStreamState
@@ -46,6 +50,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -84,6 +89,10 @@ class CastController(
   @Volatile private var sessionRequest: PlaybackRequest? = null
   @Volatile private var lastProgressSavedAtMs: Long = 0L
   @Volatile private var castJob: Job? = null
+  @Volatile private var sessionReceiver: PairedReceiver? = null
+  @Volatile private var sessionQueue: List<CastQueueItem> = emptyList()
+  @Volatile private var reconnectJob: Job? = null
+  @Volatile private var advanceJob: Job? = null
 
   fun refreshReceivers() {
     _state.update { it.copy(receivers = store.all()) }
@@ -248,12 +257,17 @@ class CastController(
     receiver: PairedReceiver,
     startPositionMs: Long = 0L,
     subtitle: SubtitleTrack? = null,
-    subtitleOptions: List<SubtitleTrack> = emptyList()
+    subtitleOptions: List<SubtitleTrack> = emptyList(),
+    queue: List<CastQueueItem> = emptyList()
   ) {
+    advanceJob?.cancel()
+    advanceJob = null
     stopCastInternal(stopService = false)
     val newSessionId = UUID.randomUUID().toString()
     sessionId = newSessionId
     sessionRequest = request
+    sessionReceiver = receiver
+    sessionQueue = queue
     lastProgressSavedAtMs = 0L
     _state.update {
       it.copy(
@@ -265,7 +279,13 @@ class CastController(
           phase = CastPhase.CONNECTING,
           subtitleLabel = request.subtitle,
           posterUrl = request.posterUrl,
-          backdropUrl = request.backdropUrl
+          backdropUrl = request.backdropUrl,
+          nextTitle = queue.firstOrNull()?.subtitle,
+          episodeLabel = if (request.mediaType == MediaType.SERIES) {
+            request.subtitle
+          } else {
+            ""
+          }
         )
       )
     }
@@ -347,7 +367,8 @@ class CastController(
             subtitleUrl = selectedSubtitleUrl,
             subtitleMime = selectedOption?.mime,
             subtitleLanguage = selectedOption?.language,
-            subtitleOptions = options
+            subtitleOptions = options,
+            nextTitle = queue.firstOrNull()?.subtitle
           )
         ) ?: false
         if (!sent) {
@@ -570,8 +591,14 @@ class CastController(
     }
     castJob?.cancel()
     castJob = null
+    reconnectJob?.cancel()
+    reconnectJob = null
+    advanceJob?.cancel()
+    advanceJob = null
     sessionId = null
     sessionRequest = null
+    sessionReceiver = null
+    sessionQueue = emptyList()
     teardownMedia()
     _state.update { it.copy(session = null) }
     if (stopService) CastService.stop(appContext)
@@ -583,6 +610,12 @@ class CastController(
     saveProgressIfNeeded(force = true)
     sessionId = null
     sessionRequest = null
+    reconnectJob?.cancel()
+    reconnectJob = null
+    advanceJob?.cancel()
+    advanceJob = null
+    sessionReceiver = null
+    sessionQueue = emptyList()
     teardownMedia()
     _state.update { current ->
       val session = current.session ?: return@update current
@@ -598,6 +631,174 @@ class CastController(
     if (id != null) CastService.stop(appContext)
   }
 
+  /** Manual next-episode control from the phone remote. */
+  fun skipToNextEpisode() {
+    val id = sessionId ?: return
+    val next = sessionQueue.firstOrNull() ?: return
+    val receiver = sessionReceiver ?: return
+    val remaining = sessionQueue.drop(1)
+    saveProgressIfNeeded(force = true)
+    client?.send(Stop(id))
+    castJob?.cancel()
+    castJob = null
+    reconnectJob?.cancel()
+    reconnectJob = null
+    sessionId = null
+    sessionRequest = null
+    sessionReceiver = null
+    sessionQueue = emptyList()
+    teardownMedia()
+    startNextEpisode(next, remaining, receiver)
+  }
+
+  private fun startNextEpisode(
+    next: CastQueueItem,
+    remaining: List<CastQueueItem>,
+    receiver: PairedReceiver
+  ) {
+    advanceJob?.cancel()
+    val pendingId = "next-${UUID.randomUUID()}"
+    _state.update { current ->
+      current.copy(
+        session = CastSessionState(
+          receiverId = receiver.id,
+          receiverName = receiver.name,
+          title = next.title,
+          sessionId = pendingId,
+          phase = CastPhase.PREPARING,
+          episodeLabel = next.subtitle,
+          nextTitle = remaining.firstOrNull()?.subtitle,
+          posterUrl = next.posterUrl,
+          backdropUrl = next.backdropUrl
+        )
+      )
+    }
+    advanceJob = scope.launch {
+      val request = runCatching { resolveNextRequest(next) }.getOrNull()
+      if (sessionId != null) return@launch
+      if (request == null) {
+        _state.update { current ->
+          val session = current.session ?: return@update current
+          if (session.sessionId != pendingId) return@update current
+          current.copy(
+            session = session.copy(
+              phase = CastPhase.ERROR,
+              error = "Could not prepare the next episode"
+            )
+          )
+        }
+        CastService.stop(appContext)
+        return@launch
+      }
+      advanceJob = null
+      cast(
+        request = request,
+        receiver = receiver,
+        startPositionMs = 0L,
+        subtitle = null,
+        subtitleOptions = emptyList(),
+        queue = remaining
+      )
+    }
+  }
+
+  private suspend fun resolveNextRequest(item: CastQueueItem): PlaybackRequest? {
+    var selected: StreamSource? = null
+    val providerName = item.providerName
+    val providerData = item.providerDataUrl
+    if (!providerName.isNullOrBlank() && !providerData.isNullOrBlank()) {
+      selected = repository.queryProviderStreamsProgressively(
+        providerName = providerName,
+        dataUrl = providerData,
+        title = item.title,
+        year = item.releaseYear,
+        season = item.season,
+        episode = item.episode
+      ).firstOrNull { it.streams.isNotEmpty() || it.finished }
+        ?.streams
+        ?.firstOrNull { it.isPlayable() }
+    }
+    if (selected == null) {
+      val (streams, _) = repository.queryAllStreams(
+        type = item.mediaType,
+        mediaOrEpisodeId = item.episodeId,
+        title = item.title,
+        year = item.releaseYear,
+        season = item.season,
+        episode = item.episode
+      )
+      selected = streams.firstOrNull { it.isPlayable() }
+    }
+    val stream = selected ?: return null
+    val providerDetail = ProviderIds.decode(item.mediaId)
+    return PlaybackRequest(
+      title = item.title,
+      subtitle = item.subtitle,
+      mediaId = item.mediaId,
+      mediaType = item.mediaType,
+      episodeId = item.episodeId,
+      posterUrl = item.posterUrl,
+      backdropUrl = item.backdropUrl,
+      logoUrl = item.logoUrl,
+      streamUrl = if (stream.kind == StreamKind.DIRECT_HTTP) stream.url else null,
+      magnetUri = if (stream.kind == StreamKind.MAGNET_OR_TORRENT) stream.magnetUri else null,
+      fileIdx = stream.fileIdx,
+      headers = stream.headers,
+      providerName = stream.providerName,
+      addonName = stream.addonName,
+      releaseYear = item.releaseYear,
+      detailProviderName = item.providerName ?: providerDetail?.first,
+      detailProviderUrl = providerDetail?.second,
+      container = stream.container
+    )
+  }
+
+  private fun StreamSource.isPlayable(): Boolean =
+    kind != StreamKind.EXTERNAL_LINK &&
+      (!url.isNullOrBlank() || !magnetUri.isNullOrBlank())
+
+  private fun scheduleReconnect(forSession: String, message: String?) {
+    if (sessionId != forSession) return
+    if (reconnectJob?.isActive == true) return
+    val receiver = sessionReceiver ?: return
+    saveProgressIfNeeded(force = true)
+    updateSession(forSession) {
+      it.copy(
+        phase = CastPhase.RECONNECTING,
+        isPlaying = false,
+        isBuffering = true,
+        error = null
+      )
+    }
+    val oldClient = client
+    client = null
+    oldClient?.close()
+    reconnectJob = scope.launch {
+      var lastError = message
+      for (attempt in 1..RECONNECT_ATTEMPTS) {
+        delay(1_000L)
+        if (sessionId != forSession) return@launch
+        val result = runCatching { connectForCast(receiver, forSession) }
+          .getOrElse { CastConnectResult.Failed(it.message ?: "Could not reach the TV") }
+        if (result is CastConnectResult.Connected) {
+          updateSession(forSession) {
+            it.copy(phase = CastPhase.BUFFERING, isBuffering = true, error = null)
+          }
+          reconnectJob = null
+          return@launch
+        }
+        lastError = (result as? CastConnectResult.Failed)?.message ?: lastError
+      }
+      if (sessionId == forSession) {
+        reconnectJob = null
+        failSession(
+          lastError?.takeIf { it.isNotBlank() } ?: "Lost connection to the TV",
+          forSession
+        )
+      }
+    }
+  }
+
   private fun clientListener(forSession: String) = object : CastClient.Listener {
     override fun onPlaybackState(state: PlaybackState) {
       if (sessionId != forSession) return
@@ -607,7 +808,9 @@ class CastController(
           state.error != null -> CastPhase.ERROR
           state.isBuffering -> CastPhase.BUFFERING
           state.isPlaying -> CastPhase.PLAYING
-          session.phase == CastPhase.PLAYING || session.phase == CastPhase.BUFFERING ->
+          session.phase == CastPhase.PLAYING ||
+            session.phase == CastPhase.BUFFERING ||
+            session.phase == CastPhase.RECONNECTING ->
             CastPhase.PAUSED
           else -> session.phase
         }
@@ -638,35 +841,30 @@ class CastController(
       if (sessionId != forSession) return
       if (ended.sessionId != null && ended.sessionId != forSession) return
       saveProgressIfNeeded(force = true)
+      val next = sessionQueue.firstOrNull()
+      val remaining = if (next != null) sessionQueue.drop(1) else emptyList()
+      val receiver = sessionReceiver
+      val autoAdvance = ended.reason == "ended" && next != null && receiver != null
       castJob?.cancel()
       castJob = null
+      reconnectJob?.cancel()
+      reconnectJob = null
       sessionId = null
       sessionRequest = null
+      sessionReceiver = null
+      sessionQueue = emptyList()
       teardownMedia()
-      _state.update { it.copy(session = null) }
-      CastService.stop(appContext)
+      if (autoAdvance) {
+        startNextEpisode(next, remaining, receiver)
+      } else {
+        _state.update { it.copy(session = null) }
+        CastService.stop(appContext)
+      }
     }
 
     override fun onDisconnected(message: String?) {
       if (sessionId != forSession) return
-      saveProgressIfNeeded(force = true)
-      castJob?.cancel()
-      castJob = null
-      sessionId = null
-      sessionRequest = null
-      teardownMedia()
-      _state.update { current ->
-        val session = current.session ?: return@update current
-        current.copy(
-          session = session.copy(
-            phase = CastPhase.ERROR,
-            isPlaying = false,
-            isBuffering = false,
-            error = message?.takeIf { it.isNotBlank() } ?: "TV disconnected"
-          )
-        )
-      }
-      CastService.stop(appContext)
+      scheduleReconnect(forSession, message)
     }
   }
 
@@ -745,5 +943,6 @@ class CastController(
   private companion object {
     const val KEY_PHONE_ID = "phone_id"
     const val PROGRESS_SAVE_INTERVAL_MS = 10_000L
+    const val RECONNECT_ATTEMPTS = 8
   }
 }

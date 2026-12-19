@@ -106,7 +106,7 @@ fun MagnetLauncherScreen(
       clean.startsWith("https://", ignoreCase = true)
 
     if (!isMagnet && !isHttp) {
-      validationError = "Enter a valid magnet:?xt=urn:btih:â€¦ URI or http(s):// direct video link."
+      validationError = "Enter a valid magnet:?xt=urn:btih:Ã¢â‚¬Â¦ URI or http(s):// direct video link."
       return
     }
     validationError = null
@@ -169,7 +169,7 @@ fun MagnetLauncherScreen(
               validationError = null
             },
             label = { Text("Magnet URI or Direct Video URL") },
-            placeholder = { Text("magnet:?xt=urn:btih:â€¦ or https://â€¦/video.mp4") },
+            placeholder = { Text("magnet:?xt=urn:btih:Ã¢â‚¬Â¦ or https://Ã¢â‚¬Â¦/video.mp4") },
             leadingIcon = {
               Icon(Icons.Filled.Link, contentDescription = null, tint = ProjectorAmber)
             },
@@ -314,570 +314,7 @@ fun MagnetLauncherScreen(
 }
 
 @Composable
-fun AddonsSettingsScreen(
-  viewModel: AddonsAndMagnetViewModel,
-  isWideLayout: Boolean,
-  modifier: Modifier = Modifier
-) {
-  val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-  val installedAddons by viewModel.installedAddons.collectAsStateWithLifecycle()
-  val pad = if (isWideLayout) 28.dp else 16.dp
-  val installedUrls = installedAddons.map { it.manifestUrl.trimEnd('/').lowercase() }.toSet()
-
-  LaunchedEffect(Unit) {
-    viewModel.refreshCacheSize()
-  }
-
-  LazyColumn(
-    modifier = modifier
-      .fillMaxSize()
-      .testTag("addons_settings_screen"),
-    contentPadding = PaddingValues(horizontal = pad, vertical = 20.dp),
-    verticalArrangement = Arrangement.spacedBy(20.dp)
-  ) {
-    item(key = "addons_header") {
-      Column {
-        Text(
-          text = "Addons, JSON Collections & Cache",
-          style = MaterialTheme.typography.headlineLarge,
-          color = MaterialTheme.colorScheme.onBackground
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-          text = "Install individual manifests, browse legal open-protocol addons, or import your own JSON addon collection config.",
-          style = MaterialTheme.typography.bodyLarge,
-          color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-      }
-    }
-
-    // 1. Install Single Manifest URL
-    item(key = "addon_install_card") {
-      Surface(
-        modifier = Modifier
-          .fillMaxWidth()
-          .widthIn(max = 880.dp),
-        shape = RoundedCornerShape(18.dp),
-        color = CinemaSurface,
-        border = BorderStroke(1.dp, CinemaOutline)
-      ) {
-        Column(
-          modifier = Modifier.padding(20.dp),
-          verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-          Text(
-            text = "Install Addon by Manifest URL",
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onBackground
-          )
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-          ) {
-            OutlinedTextField(
-              value = uiState.manifestInput,
-              onValueChange = viewModel::updateManifestInput,
-              placeholder = { Text("https://your-addon.example/manifest.json") },
-              leadingIcon = {
-                Icon(Icons.Filled.Extension, contentDescription = null, tint = ProjectorAmber)
-              },
-              singleLine = true,
-              keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-              keyboardActions = KeyboardActions(onDone = { viewModel.installAddon() }),
-              shape = RoundedCornerShape(12.dp),
-              colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = ProjectorAmber,
-                unfocusedBorderColor = CinemaOutline,
-                focusedContainerColor = CinemaSurfaceHigh,
-                unfocusedContainerColor = CinemaSurfaceHigh
-              ),
-              modifier = Modifier
-                .weight(1f)
-                .testTag("addon_manifest_input")
-            )
-
-            if (uiState.isInstalling) {
-              CircularProgressIndicator(
-                color = ProjectorAmber,
-                modifier = Modifier.size(32.dp),
-                strokeWidth = 3.dp
-              )
-            } else {
-              TvActionButton(
-                label = "Install",
-                icon = Icons.Filled.Add,
-                onClick = { viewModel.installAddon() },
-                tag = "addon_install_button"
-              )
-            }
-          }
-
-          if (uiState.statusMessage != null) {
-            Text(
-              text = uiState.statusMessage!!,
-              style = MaterialTheme.typography.bodyMedium,
-              color = if (uiState.isError) MaterialTheme.colorScheme.error else StreamReadyEmerald
-            )
-          }
-        }
-      }
-    }
-
-    // 2. JSON Addon Collection Importer & Config Template
-    item(key = "json_collection_card") {
-      Surface(
-        modifier = Modifier
-          .fillMaxWidth()
-          .widthIn(max = 880.dp),
-        shape = RoundedCornerShape(18.dp),
-        color = CinemaSurface,
-        border = BorderStroke(1.dp, CinemaOutline)
-      ) {
-        Column(
-          modifier = Modifier.padding(20.dp),
-          verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-              text = "JSON Addon Collection Config",
-              style = MaterialTheme.typography.titleLarge,
-              color = MaterialTheme.colorScheme.onBackground
-            )
-            Text(
-              text = "Import a collection of addons from a remote JSON URL (e.g. Gist / self-hosted config) or paste JSON directly. Supports Cinera template, Stremio transportUrl arrays, or plain URL lists.",
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-          }
-
-          // Remote JSON Collection URL fetcher
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-          ) {
-            OutlinedTextField(
-              value = uiState.collectionUrlInput,
-              onValueChange = viewModel::updateCollectionUrlInput,
-              placeholder = { Text("https://example.com/my-addons-collection.json") },
-              leadingIcon = {
-                Icon(Icons.Filled.CloudDownload, contentDescription = null, tint = ProjectorAmber)
-              },
-              singleLine = true,
-              keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-              keyboardActions = KeyboardActions(onDone = { viewModel.fetchCollectionFromUrl() }),
-              shape = RoundedCornerShape(12.dp),
-              colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = ProjectorAmber,
-                unfocusedBorderColor = CinemaOutline,
-                focusedContainerColor = CinemaSurfaceHigh,
-                unfocusedContainerColor = CinemaSurfaceHigh
-              ),
-              modifier = Modifier
-                .weight(1f)
-                .testTag("collection_url_input")
-            )
-
-            if (uiState.isLoadingCollection) {
-              CircularProgressIndicator(
-                color = ProjectorAmber,
-                modifier = Modifier.size(30.dp),
-                strokeWidth = 3.dp
-              )
-            } else {
-              TvActionButton(
-                label = "Fetch URL",
-                icon = Icons.Filled.CloudDownload,
-                onClick = viewModel::fetchCollectionFromUrl,
-                primary = false,
-                tag = "collection_fetch_url_button"
-              )
-            }
-          }
-
-          // Raw JSON Editor / Config Template Box
-          OutlinedTextField(
-            value = uiState.collectionJsonInput,
-            onValueChange = viewModel::updateCollectionJsonInput,
-            label = { Text("JSON Config Editor") },
-            placeholder = {
-              Text("""{ "name": "My Collection", "addons": [ { "manifestUrl": "https://â€¦/manifest.json" } ] }""")
-            },
-            minLines = 4,
-            maxLines = 9,
-            textStyle = MaterialTheme.typography.labelMedium,
-            shape = RoundedCornerShape(12.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-              focusedBorderColor = ProjectorAmber,
-              unfocusedBorderColor = CinemaOutline,
-              focusedContainerColor = CinemaSurfaceHigh,
-              unfocusedContainerColor = CinemaSurfaceHigh
-            ),
-            modifier = Modifier
-              .fillMaxWidth()
-              .testTag("collection_json_editor")
-          )
-
-          // Wrap instead of scrolling sideways: on a phone the third button ran
-          // past the card edge and looked cut off.
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-          ) {
-            TvActionButton(
-              label = "Parse JSON List",
-              icon = Icons.Filled.UploadFile,
-              onClick = viewModel::parsePastedJsonCollection,
-              primary = true,
-              tag = "collection_parse_json_button"
-            )
-            TvActionButton(
-              label = "Load Template",
-              icon = Icons.Filled.Code,
-              onClick = viewModel::loadSampleJsonTemplate,
-              primary = false,
-              tag = "collection_load_template_button"
-            )
-            TvActionButton(
-              label = "Export Installed",
-              icon = Icons.Filled.DownloadDone,
-              onClick = viewModel::exportInstalledToJsonEditor,
-              primary = false,
-              tag = "collection_export_button"
-            )
-          }
-        }
-      }
-    }
-
-    // 3. Imported Collection Preview (if user loaded a JSON collection)
-    if (uiState.importedCollection.isNotEmpty()) {
-      item(key = "imported_collection_header") {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .widthIn(max = 880.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-          Text(
-            text = "Loaded JSON Collection (${uiState.importedCollection.size})",
-            style = MaterialTheme.typography.titleLarge,
-            color = ProjectorAmber
-          )
-          TvActionButton(
-            label = "Install All",
-            icon = Icons.Filled.Add,
-            onClick = viewModel::installAllFromImportedCollection,
-            primary = true,
-            tag = "collection_install_all_button"
-          )
-        }
-      }
-
-      items(uiState.importedCollection, key = { "imported_${it.manifestUrl}" }) { item ->
-        val isInstalled = installedUrls.contains(item.manifestUrl.trimEnd('/').lowercase())
-        AddonDirectoryRow(
-          item = item,
-          isInstalled = isInstalled,
-          onInstall = { viewModel.installAddon(item.manifestUrl) }
-        )
-      }
-    }
-
-    // 4. Curated Safe Legal Addon Directory (Excluding Pirated Content)
-    item(key = "curated_directory_header") {
-      Column(modifier = Modifier.widthIn(max = 880.dp)) {
-        Text(
-          text = "Curated Legal Addon Directory",
-          style = MaterialTheme.typography.titleLarge,
-          color = MaterialTheme.colorScheme.onBackground
-        )
-        Text(
-          text = "Verified public-domain, legal streaming guide, metadata, and subtitle addons.",
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-      }
-    }
-
-    items(uiState.curatedDirectory, key = { "curated_${it.manifestUrl}" }) { item ->
-      val isInstalled = installedUrls.contains(item.manifestUrl.trimEnd('/').lowercase())
-      AddonDirectoryRow(
-        item = item,
-        isInstalled = isInstalled,
-        onInstall = { viewModel.installAddon(item.manifestUrl) }
-      )
-    }
-
-    // 5. Built-in Core Providers
-    item(key = "builtin_providers") {
-      Column(
-        modifier = Modifier.widthIn(max = 880.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-      ) {
-        Text(
-          text = "Built-In Providers",
-          style = MaterialTheme.typography.titleLarge,
-          color = MaterialTheme.colorScheme.onBackground
-        )
-        BuiltInProviderRow(
-          name = "Cinemeta Catalog & Metadata",
-          description = "Movies, TV series, cast, directors, release dates & episode guides (v3-cinemeta.strem.io).",
-          badge = "CATALOG â€¢ META"
-        )
-        BuiltInProviderRow(
-          name = "OpenSubtitles v3 Online Subtitles",
-          description = "Automatic multi-language online subtitles fetched by IMDb/episode ID with zero API key required.",
-          badge = "SUBTITLES"
-        )
-        BuiltInProviderRow(
-          name = "Open Cinema (Public Domain)",
-          description = "Creative Commons & Blender Open Movies with instant 1080p direct playback.",
-          badge = "CATALOG â€¢ STREAM"
-        )
-      }
-    }
-
-    // 5b. CloudStream Extension Sources
-    //
-    // Split across several placeable items on purpose: a single item holding a
-    // Column of ~750 rows defeats the LazyColumn and composes all of them per
-    // frame, which is what made refreshing feel like a freeze.
-    item(key = "extension_sources_header") {
-      ExtensionSourcesHeader(
-        uiState = uiState,
-        onRefresh = viewModel::refreshProviders,
-        onRepoInputChange = viewModel::updateRepoInput,
-        onAddRepository = viewModel::addRepository,
-        onRemoveRepository = viewModel::removeRepository
-      )
-    }
-
-    val installedProviders = uiState.providers.filter { it.installed }
-    if (installedProviders.isNotEmpty()) {
-      item(key = "extension_installed_title") {
-        ExtensionSectionTitle(
-          "Installed (${installedProviders.count { it.enabled }} of ${installedProviders.size} enabled)"
-        )
-      }
-      items(installedProviders, key = { "provider_installed_${it.internalName}" }) { entry ->
-        ExtensionProviderRow(
-          entry = entry,
-          busy = uiState.providerBusyName == entry.internalName,
-          onInstall = { viewModel.installProvider(entry) },
-          onUninstall = { viewModel.uninstallProvider(entry) },
-          onToggle = { viewModel.toggleProvider(entry, it) }
-        )
-      }
-    }
-
-    val query = uiState.providerQuery.trim()
-    val availableProviders = uiState.providers.filterNot { it.installed }.filter {
-      query.isEmpty() ||
-        it.displayName.contains(query, ignoreCase = true) ||
-        it.repoName.contains(query, ignoreCase = true) ||
-        it.language?.contains(query, ignoreCase = true) == true
-    }
-    val visibleProviders = availableProviders.take(uiState.providerPageSize)
-
-    if (uiState.providers.isNotEmpty()) {
-      item(key = "extension_available_title") {
-        ExtensionAvailableHeader(
-          query = uiState.providerQuery,
-          onQueryChange = viewModel::updateProviderQuery,
-          matchedCount = availableProviders.size,
-          totalCount = uiState.providers.count { !it.installed }
-        )
-      }
-      items(visibleProviders, key = { "provider_available_${it.internalName}" }) { entry ->
-        ExtensionProviderRow(
-          entry = entry,
-          busy = uiState.providerBusyName == entry.internalName,
-          onInstall = { viewModel.installProvider(entry) },
-          onUninstall = { viewModel.uninstallProvider(entry) },
-          onToggle = { viewModel.toggleProvider(entry, it) }
-        )
-      }
-      if (visibleProviders.size < availableProviders.size) {
-        item(key = "extension_show_more") {
-          ShowMoreProvidersRow(
-            shown = visibleProviders.size,
-            total = availableProviders.size,
-            onShowMore = viewModel::showMoreProviders
-          )
-        }
-      }
-    }
-
-    // 6. User-Installed Addons
-    item(key = "custom_addons_title") {
-      Text(
-        text = "Installed Addons (${installedAddons.size})",
-        style = MaterialTheme.typography.titleLarge,
-        color = MaterialTheme.colorScheme.onBackground
-      )
-    }
-
-    if (installedAddons.isEmpty()) {
-      item(key = "no_custom_addons") {
-        Surface(
-          modifier = Modifier
-            .fillMaxWidth()
-            .widthIn(max = 880.dp),
-          shape = RoundedCornerShape(14.dp),
-          color = CinemaSurfaceHigh
-        ) {
-          Text(
-            text = "No extra addons installed yet. Install from the Curated Directory, paste a manifest URL, or import a JSON collection above.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(16.dp)
-          )
-        }
-      }
-    } else {
-      items(installedAddons, key = { it.id }) { addon ->
-        Surface(
-          modifier = Modifier
-            .fillMaxWidth()
-            .widthIn(max = 880.dp)
-            .testTag("addon_row_${addon.id}"),
-          shape = RoundedCornerShape(14.dp),
-          color = CinemaSurface,
-          border = BorderStroke(1.dp, CinemaOutline)
-        ) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-          ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                  text = addon.name,
-                  style = MaterialTheme.typography.titleMedium,
-                  color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                  text = "v${addon.version}",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = ProjectorAmber
-                )
-              }
-              if (addon.description.isNotBlank()) {
-                Text(
-                  text = addon.description,
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  maxLines = 2,
-                  overflow = TextOverflow.Ellipsis
-                )
-              }
-              Text(
-                text = addon.manifestUrl,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-              )
-            }
-
-            Switch(
-              checked = addon.enabled,
-              onCheckedChange = { viewModel.toggleAddon(addon.id, it) },
-              colors = SwitchDefaults.colors(
-                checkedThumbColor = CinemaObsidian,
-                checkedTrackColor = ProjectorAmber
-              )
-            )
-            IconButton(
-              onClick = { viewModel.removeAddon(addon.id) },
-              modifier = Modifier.size(48.dp)
-            ) {
-              Icon(
-                imageVector = Icons.Filled.Delete,
-                contentDescription = "Remove ${addon.name}",
-                tint = MaterialTheme.colorScheme.error
-              )
-            }
-          }
-        }
-      }
-    }
-
-    // 6b. Stream list limits (torrent-heavy addons flood the picker)
-    item(key = "stream_prefs_card") {
-      StreamPreferencesCard(
-        allowedQualities = uiState.allowedQualities,
-        maxPerQuality = uiState.maxPerQuality,
-        sortOrder = uiState.streamSortOrder,
-        onToggleQuality = viewModel::toggleQuality,
-        onMaxPerQuality = viewModel::setMaxPerQuality,
-        onSortOrder = viewModel::setStreamSortOrder
-      )
-    }
-
-    // 7. Local Torrent Cache Control
-    item(key = "cache_management") {
-      Surface(
-        modifier = Modifier
-          .fillMaxWidth()
-          .widthIn(max = 880.dp),
-        shape = RoundedCornerShape(18.dp),
-        color = CinemaSurface,
-        border = BorderStroke(1.dp, CinemaOutline)
-      ) {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(20.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier.weight(1f)
-          ) {
-            Icon(
-              imageVector = Icons.Filled.Storage,
-              contentDescription = null,
-              tint = ProjectorAmber,
-              modifier = Modifier.size(30.dp)
-            )
-            Column {
-              Text(
-                text = "Local Torrent Stream Cache",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-              )
-              Text(
-                text = "App-private storage (zero permissions required) â€¢ Currently using ${formatBytes(uiState.cacheSizeBytes)}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-              )
-            }
-          }
-          Spacer(Modifier.width(12.dp))
-          TvActionButton(
-            label = "Clear Cache",
-            icon = Icons.Filled.DeleteSweep,
-            onClick = viewModel::clearTorrentCache,
-            primary = false,
-            tag = "clear_torrent_cache_button"
-          )
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun AddonDirectoryRow(
+internal fun AddonDirectoryRow(
   item: AddonDirectoryItem,
   isInstalled: Boolean,
   onInstall: () -> Unit
@@ -949,7 +386,7 @@ private fun AddonDirectoryRow(
 }
 
 @Composable
-private fun BuiltInProviderRow(
+internal fun BuiltInProviderRow(
   name: String,
   description: String,
   badge: String
@@ -1002,7 +439,7 @@ private fun BuiltInProviderRow(
 }
 
 @Composable
-private fun ExtensionSourcesHeader(
+internal fun ExtensionSourcesHeader(
   uiState: AddonsUiState,
   onRefresh: () -> Unit,
   onRepoInputChange: (String) -> Unit,
@@ -1154,7 +591,7 @@ private fun ExtensionSourcesHeader(
 }
 
 @Composable
-private fun ExtensionSectionTitle(text: String) {
+internal fun ExtensionSectionTitle(text: String) {
   Text(
     text = text,
     style = MaterialTheme.typography.titleMedium,
@@ -1171,7 +608,7 @@ private fun ExtensionSectionTitle(text: String) {
  * "Show more" affordance honest.
  */
 @Composable
-private fun ExtensionAvailableHeader(
+internal fun ExtensionAvailableHeader(
   query: String,
   onQueryChange: (String) -> Unit,
   matchedCount: Int,
@@ -1222,7 +659,7 @@ private fun ExtensionAvailableHeader(
 }
 
 @Composable
-private fun ShowMoreProvidersRow(
+internal fun ShowMoreProvidersRow(
   shown: Int,
   total: Int,
   onShowMore: () -> Unit
@@ -1249,7 +686,7 @@ private fun ShowMoreProvidersRow(
 }
 
 @Composable
-private fun ExtensionProviderRow(
+internal fun ExtensionProviderRow(
   entry: ProviderEntry,
   busy: Boolean,
   onInstall: () -> Unit,
@@ -1297,8 +734,8 @@ private fun ExtensionProviderRow(
         Text(
           text = buildString {
             append(entry.repoName)
-            entry.language?.takeIf { it.isNotBlank() }?.let { append(" â€¢ ").append(it.uppercase()) }
-            if (entry.installed) append(" â€¢ v").append(entry.installedVersion ?: 0)
+            entry.language?.takeIf { it.isNotBlank() }?.let { append(" Ã¢â‚¬Â¢ ").append(it.uppercase()) }
+            if (entry.installed) append(" Ã¢â‚¬Â¢ v").append(entry.installedVersion ?: 0)
           },
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,

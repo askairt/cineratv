@@ -3,6 +3,7 @@ package io.github.askairt.cineratv.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.askairt.cineratv.cast.CastController
+import io.github.askairt.cineratv.cast.CastQueueItem
 import io.github.askairt.cineratv.cast.CastUiState
 import io.github.askairt.cineratv.cast.DiscoveredReceiver
 import io.github.askairt.cineratv.cast.PairedReceiver
@@ -44,11 +45,7 @@ class CastViewModel(
     _isLoadingSubtitles.value = false
     if (request == null) return
     val lookupId = request.episodeId?.takeIf { it.isNotBlank() } ?: request.mediaId
-    if (lookupId.isBlank() ||
-      lookupId.startsWith("direct_") ||
-      lookupId.startsWith("intent_") ||
-      lookupId.startsWith("open_")
-    ) {
+    if (lookupId.isBlank() || !lookupId.startsWith("tt")) {
       return
     }
     subtitleJob = viewModelScope.launch {
@@ -83,8 +80,9 @@ class CastViewModel(
     receiver: PairedReceiver,
     startPositionMs: Long,
     subtitle: SubtitleTrack?,
-    subtitleOptions: List<SubtitleTrack> = emptyList()
-  ) = controller.cast(request, receiver, startPositionMs, subtitle, subtitleOptions)
+    subtitleOptions: List<SubtitleTrack> = emptyList(),
+    queue: List<CastQueueItem> = emptyList()
+  ) = controller.cast(request, receiver, startPositionMs, subtitle, subtitleOptions, queue)
 
   fun pause() = controller.pause()
   fun resume() = controller.resume()
@@ -97,5 +95,6 @@ class CastViewModel(
   fun setAspect(aspect: AspectMode) = controller.setAspect(aspect)
   fun setSubtitle(option: CastSubtitleOption?) = controller.setSubtitle(option)
   fun setAudio(track: CastAudioTrack) = controller.setAudio(track)
+  fun skipToNext() = controller.skipToNextEpisode()
   fun stop() = controller.stopCast()
 }

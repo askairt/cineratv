@@ -2,8 +2,6 @@
 
 package io.github.askairt.cineratv.ui.screens
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,8 +31,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Login
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
@@ -42,13 +38,10 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -71,7 +64,6 @@ import io.github.askairt.cineratv.data.settings.HeroMode
 import io.github.askairt.cineratv.data.settings.HomePrefs
 import io.github.askairt.cineratv.data.settings.ThemeMode
 import io.github.askairt.cineratv.data.settings.ThemePrefs
-import io.github.askairt.cineratv.data.trakt.TraktHistoryItem
 import io.github.askairt.cineratv.ui.components.CinemaChip
 import io.github.askairt.cineratv.ui.components.TvActionButton
 import io.github.askairt.cineratv.ui.components.formatBytes
@@ -115,7 +107,6 @@ fun AppSettingsScreen(
     viewModel.refreshLinkCacheStats()
     viewModel.refreshCacheSize()
     viewModel.checkForUpdatesIfNeeded()
-    viewModel.checkTraktIfNeeded()
   }
 
   LazyColumn(
@@ -286,10 +277,23 @@ fun AppSettingsScreen(
             tag = "settings_home_open_cinema",
             onChange = HomePrefs::setShowOpenCinema
           )
+          HomeShelfToggle(
+            label = "Personalized rows",
+            selected = homeSettings.showPersonalized,
+            tag = "settings_home_personalized",
+            onChange = HomePrefs::setShowPersonalized
+          )
+          HomeShelfToggle(
+            label = "Hide finished titles",
+            selected = homeSettings.hideWatched,
+            tag = "settings_home_hide_watched",
+            onChange = HomePrefs::setHideWatched
+          )
         }
         Text(
           text = "Genre shelves add Action, Comedy, Sci-Fi, Horror, Drama and " +
-            "Romance rows (movies and series mixed). Kids mixes Family and Animation.",
+            "Romance rows (movies and series mixed). Kids mixes Family and Animation. " +
+            "Personalized rows add Up Next and Because You Watched from your local history.",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -381,189 +385,7 @@ fun AppSettingsScreen(
       }
     }
 
-    // 3. Trakt account: device-code login, watched history, auto scrobble
-    item(key = "settings_trakt_card") {
-      SettingsCard(title = "Trakt", tag = "settings_trakt_card") {
-        if (uiState.traktLoggedIn) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-          ) {
-            Icon(
-              imageVector = Icons.Filled.Sync,
-              contentDescription = null,
-              tint = ProjectorAmber,
-              modifier = Modifier.size(28.dp)
-            )
-            Column(modifier = Modifier.weight(1f)) {
-              Text(
-                text = "Signed in to Trakt",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-              )
-              Text(
-                text = uiState.traktUsername?.let { "Account: $it" }
-                  ?: "Watched titles are marked on Trakt when playback finishes.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-              )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              TvActionButton(
-                label = if (uiState.traktIsLoadingHistory) "Loading…" else "Refresh History",
-                icon = Icons.Filled.Refresh,
-                onClick = viewModel::refreshTraktHistory,
-                primary = false,
-                tag = "settings_trakt_refresh"
-              )
-              TvActionButton(
-                label = "Logout",
-                onClick = viewModel::logoutTrakt,
-                primary = false,
-                tag = "settings_trakt_logout"
-              )
-            }
-          }
-
-          Text(
-            text = "Watched history from Trakt",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface
-          )
-          when {
-            uiState.traktIsLoadingHistory && uiState.traktHistory.isEmpty() -> Text(
-              text = "Loading history…",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            uiState.traktHistory.isEmpty() -> Text(
-              text = "No watched history found on this Trakt account.",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            else -> Column(
-              modifier = Modifier
-                .fillMaxWidth()
-                .testTag("settings_trakt_history"),
-              verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-              uiState.traktHistory.forEach { item ->
-                TraktHistoryRow(item)
-              }
-            }
-          }
-        } else {
-          Text(
-            text = "Connect your Trakt account to read your watch history and to mark " +
-              "titles or episodes as watched when you finish them.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-          )
-          val device = uiState.traktDeviceCode
-          if (device == null) {
-            OutlinedTextField(
-              value = uiState.traktClientId,
-              onValueChange = viewModel::updateTraktClientId,
-              label = { Text("Trakt Client ID") },
-              singleLine = true,
-              shape = RoundedCornerShape(12.dp),
-              colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = ProjectorAmber,
-                unfocusedBorderColor = CinemaOutline,
-                focusedContainerColor = CinemaSurfaceHigh,
-                unfocusedContainerColor = CinemaSurfaceHigh
-              ),
-              modifier = Modifier
-                .fillMaxWidth()
-                .testTag("settings_trakt_client_id")
-            )
-            OutlinedTextField(
-              value = uiState.traktClientSecret,
-              onValueChange = viewModel::updateTraktClientSecret,
-              label = { Text("Trakt Client Secret") },
-              singleLine = true,
-              shape = RoundedCornerShape(12.dp),
-              colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = ProjectorAmber,
-                unfocusedBorderColor = CinemaOutline,
-                focusedContainerColor = CinemaSurfaceHigh,
-                unfocusedContainerColor = CinemaSurfaceHigh
-              ),
-              modifier = Modifier
-                .fillMaxWidth()
-                .testTag("settings_trakt_client_secret")
-            )
-            Text(
-              text = "Trakt requires each app to use its own API keys. Create a free " +
-                "API app at trakt.tv/settings/apps/api, then paste its Client ID " +
-                "and Client Secret here.",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            TvActionButton(
-              label = if (uiState.traktIsLoggingIn) "Starting…" else "Login with Trakt",
-              icon = Icons.AutoMirrored.Filled.Login,
-              onClick = viewModel::loginWithTrakt,
-              primary = true,
-              tag = "settings_trakt_login"
-            )
-          } else {
-            Text(
-              text = "Open this page on a phone or computer and enter the code below:",
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-              text = device.verificationUrl,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-              text = device.userCode,
-              style = MaterialTheme.typography.headlineMedium,
-              color = ProjectorAmber,
-              modifier = Modifier.testTag("settings_trakt_user_code")
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-              TvActionButton(
-                label = "Open Activate Page",
-                icon = Icons.AutoMirrored.Filled.OpenInNew,
-                onClick = { openExternalUrl(context, device.verificationUrl) },
-                primary = true,
-                tag = "settings_trakt_open_activate"
-              )
-              TvActionButton(
-                label = "Cancel",
-                onClick = viewModel::cancelTraktLogin,
-                primary = false,
-                tag = "settings_trakt_cancel"
-              )
-            }
-            Text(
-              text = "Waiting for Trakt authorization…",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-          }
-        }
-
-        if (uiState.traktMessage != null) {
-          Text(
-            text = uiState.traktMessage.orEmpty(),
-            style = MaterialTheme.typography.bodySmall,
-            color = if (uiState.traktError) {
-              MaterialTheme.colorScheme.error
-            } else {
-              StreamReadyEmerald
-            },
-            modifier = Modifier.testTag("settings_trakt_message")
-          )
-        }
-      }
-    }
-
-    // 4. Resolved-link cache
+    // 3. Resolved-link cache
     item(key = "link_cache_card") {
       SettingsCard(title = "Resolved Link Cache", tag = "settings_link_cache_card") {
         Row(
@@ -828,47 +650,6 @@ fun AppSettingsScreen(
         )
       }
     }
-  }
-}
-
-@Composable
-private fun TraktHistoryRow(item: TraktHistoryItem) {
-  Surface(
-    modifier = Modifier
-      .fillMaxWidth()
-      .testTag("settings_trakt_history_item"),
-    shape = RoundedCornerShape(10.dp),
-    color = CinemaSurfaceHigh
-  ) {
-    Column(
-      modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-    ) {
-      Text(
-        text = item.title,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurface,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis
-      )
-      val meta = listOf(item.subtitle, item.watchedAt.take(10))
-        .filter { it.isNotBlank() }
-        .joinToString(" • ")
-      if (meta.isNotBlank()) {
-        Text(
-          text = meta,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-      }
-    }
-  }
-}
-
-private fun openExternalUrl(context: android.content.Context, url: String) {
-  runCatching {
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    context.startActivity(intent)
   }
 }
 

@@ -118,6 +118,7 @@ import coil.compose.AsyncImage
 import io.github.askairt.cineratv.R
 import io.github.askairt.cineratv.model.EpisodeItem
 import io.github.askairt.cineratv.model.MediaType
+import io.github.askairt.cineratv.cast.buildCastQueue
 import io.github.askairt.cineratv.model.StreamKind
 import io.github.askairt.cineratv.model.StreamSource
 import io.github.askairt.cineratv.model.SubtitleTrack
@@ -870,11 +871,24 @@ fun PlayerScreen(
 
       val castRequest = uiState.request
       if (showCastDialog && castRequest != null) {
+        val castQueue = buildCastQueue(
+          mediaId = castRequest.mediaId,
+          mediaType = castRequest.mediaType,
+          title = castRequest.title,
+          posterUrl = castRequest.posterUrl,
+          backdropUrl = castRequest.backdropUrl,
+          logoUrl = castRequest.logoUrl,
+          releaseYear = castRequest.releaseYear,
+          providerName = castRequest.detailProviderName,
+          episodes = uiState.seriesEpisodes,
+          currentEpisodeId = castRequest.episodeId
+        )
         CastDeviceDialog(
           viewModel = castViewModel,
           request = castRequest,
           startPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
           initialSubtitle = uiState.selectedSubtitle,
+          queue = castQueue,
           onDismiss = {
             showCastDialog = false
             bumpControls()

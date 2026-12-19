@@ -37,6 +37,8 @@ class HomePrefsTest {
     assertTrue(settings.showGenreShelves)
     assertTrue(settings.showKids)
     assertTrue(settings.showOpenCinema)
+    assertTrue(settings.showPersonalized)
+    assertTrue(settings.hideWatched)
   }
 
   @Test
@@ -48,6 +50,8 @@ class HomePrefsTest {
     HomePrefs.setShowGenreShelves(false)
     HomePrefs.setShowKids(false)
     HomePrefs.setShowOpenCinema(false)
+    HomePrefs.setShowPersonalized(false)
+    HomePrefs.setHideWatched(false)
 
     // Simulate a process restart: only disk survives.
     HomePrefs.attach(context)
@@ -60,6 +64,8 @@ class HomePrefsTest {
     assertFalse(settings.showGenreShelves)
     assertFalse(settings.showKids)
     assertFalse(settings.showOpenCinema)
+    assertFalse(settings.showPersonalized)
+    assertFalse(settings.hideWatched)
   }
 
   @Test

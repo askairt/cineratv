@@ -1,6 +1,7 @@
 package io.github.askairt.cineratv.ui.screens
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,13 +50,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import io.github.askairt.cineratv.R
 import io.github.askairt.cineratv.data.local.WatchHistoryEntity
+import io.github.askairt.cineratv.model.HomeUpNextItem
 import io.github.askairt.cineratv.model.MediaItem
 import io.github.askairt.cineratv.model.MediaType
 import io.github.askairt.cineratv.model.PlaybackRequest
 import io.github.askairt.cineratv.ui.components.ContinueWatchingCard
 import io.github.askairt.cineratv.ui.components.MediaPosterCard
 import io.github.askairt.cineratv.ui.components.TvActionButton
+import io.github.askairt.cineratv.ui.components.TvFocusableSurface
 import io.github.askairt.cineratv.ui.theme.CinemaObsidian
+import io.github.askairt.cineratv.ui.theme.CinemaOutline
 import io.github.askairt.cineratv.ui.theme.CinemaSurfaceHigh
 import io.github.askairt.cineratv.ui.theme.ProjectorAmber
 import io.github.askairt.cineratv.ui.viewmodel.HomeViewModel
@@ -187,6 +192,55 @@ fun HomeScreen(
       }
     }
 
+    if (uiState.upNext.isNotEmpty()) {
+      item(key = "up_next_shelf") {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+          ShelfHeader(
+            title = "Up Next",
+            subtitle = "The next episode from series you are watching",
+            horizontalPadding = horizontalPadding
+          )
+          LazyRow(
+            contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+          ) {
+            items(uiState.upNext, key = { "up_next_${it.mediaId}_${it.season}_${it.episode}" }) { next ->
+              UpNextCard(
+                item = next,
+                onClick = { onOpenDetail(next.mediaType, next.mediaId) }
+              )
+            }
+          }
+        }
+      }
+    }
+
+    if (uiState.becauseYouWatched != null) {
+      val shelf = uiState.becauseYouWatched!!
+      item(key = "because_you_watched_shelf") {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+          ShelfHeader(
+            title = shelf.title,
+            subtitle = shelf.subtitle,
+            horizontalPadding = horizontalPadding
+          )
+          LazyRow(
+            contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+          ) {
+            items(shelf.items, key = { "because_${it.id}" }) { media ->
+              MediaPosterCard(
+                item = media,
+                cardWidth = if (isWideLayout) 156.dp else 136.dp,
+                onClick = { onOpenDetail(media.type, media.id) },
+                onFocused = { viewModel.onItemFocused(media) }
+              )
+            }
+          }
+        }
+      }
+    }
+
     // 3. Catalog Shelves (Popular Movies, Popular TV, Open Cinema, Top Rated)
     items(uiState.shelves, key = { it.id }) { shelf ->
       Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -232,6 +286,74 @@ private fun ShelfHeader(
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant
       )
+    }
+  }
+}
+
+@Composable
+private fun UpNextCard(
+  item: HomeUpNextItem,
+  onClick: () -> Unit
+) {
+  TvFocusableSurface(
+    onClick = onClick,
+    modifier = Modifier
+      .width(250.dp)
+      .testTag("up_next_card_${item.mediaId}_${item.season}_${item.episode}"),
+    shape = RoundedCornerShape(16.dp),
+    focusedScale = 1.04f
+  ) { isFocused ->
+    Surface(
+      color = CinemaSurfaceHigh,
+      border = BorderStroke(1.dp, if (isFocused) ProjectorAmber else CinemaOutline),
+      shape = RoundedCornerShape(16.dp)
+    ) {
+      Row(
+        modifier = Modifier.padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+      ) {
+        Box(
+          modifier = Modifier
+            .width(72.dp)
+            .aspectRatio(2f / 3f)
+            .clip(RoundedCornerShape(10.dp))
+            .background(CinemaObsidian)
+        ) {
+          if (!item.posterUrl.isNullOrBlank()) {
+            AsyncImage(
+              model = item.posterUrl,
+              contentDescription = item.seriesTitle,
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.fillMaxSize()
+            )
+          }
+        }
+        Column(
+          modifier = Modifier.weight(1f),
+          verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+          Text(
+            text = item.seriesTitle,
+            style = MaterialTheme.typography.titleSmall,
+            color = if (isFocused) ProjectorAmber else MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+          )
+          Text(
+            text = "S${item.season}E${item.episode}",
+            style = MaterialTheme.typography.labelSmall,
+            color = ProjectorAmber
+          )
+          Text(
+            text = item.episodeTitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+          )
+        }
+      }
     }
   }
 }

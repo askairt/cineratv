@@ -1,6 +1,8 @@
 package io.github.askairt.cineratv.data.provider
 
 import com.lagradost.cloudstream3.APIHolder
+import com.lagradost.cloudstream3.AnimeLoadResponse
+import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MainPageRequest
@@ -16,6 +18,10 @@ import io.github.askairt.cineratv.data.stream.StreamPrefs
 import io.github.askairt.cineratv.model.StreamContainer
 import io.github.askairt.cineratv.model.StreamKind
 import io.github.askairt.cineratv.model.StreamSource
+import io.github.askairt.cineratv.model.EpisodeItem
+import io.github.askairt.cineratv.model.MediaDetail
+import io.github.askairt.cineratv.model.MediaItem
+import io.github.askairt.cineratv.model.MediaType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -80,56 +86,127 @@ object CloudStreamResolver {
   fun enabledProviderNames(): List<String> =
     enabledProviders().map { it.name }.filter { it.isNotBlank() }.distinct().sorted()
 
+  /** Provider search results, or its main-page rows when [query] is blank. */
+  private suspend fun providerHits(api: MainAPI, query: String): List<SearchResponse> {
+    if (query.isNotBlank()) {
+      val paged = runCatching {
+        withTimeoutOrNull(SEARCH_TIMEOUT_MS) { api.search(query, 1) }
+      }
+      if (paged.isSuccess) return paged.getOrNull()?.items.orEmpty()
+      return withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
+        runCatching { api.search(query) }.getOrNull()
+      }.orEmpty()
+    }
+    val pages = api.mainPage.filter { it.data.isNotBlank() || it.name.isNotBlank() }.take(8)
+    if (pages.isEmpty()) return emptyList()
+    return coroutineScope {
+      pages.map { page ->
+        async {
+          withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
+            runCatching {
+              api.getMainPage(1, MainPageRequest(page.name, page.data, page.horizontalImages))
+            }.getOrNull()
+          }?.items?.flatMap { it.list }.orEmpty()
+        }
+      }.awaitAll()
+    }.flatten()
+  }
+
   /**
-   * Titles a provider currently advertises for Discover. A non-blank [query]
-   * uses the provider's search; otherwise its main-page rows are read. The
-   * result is only used to intersect with Cinemeta, so titles are enough.
+   * Provider catalogue entries for Discover. Unlike the Cinemeta intersection
+   * this keeps the provider's own titles, so plugin-only content is browsable.
    */
-  suspend fun providerTitles(
+  suspend fun providerCatalog(
     providerName: String,
     query: String,
     wantSeries: Boolean
-  ): List<String> = withContext(Dispatchers.IO) {
-    val api = enabledProviders().firstOrNull { it.name == providerName }
-      ?: error("$providerName is not installed or is disabled")
-    val hits = mutableListOf<SearchResponse>()
-    if (query.isNotBlank()) {
-      val result = withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
-        runCatching {
-          val paged = api.search(query, 1)
-          if (paged != null) {
-            paged.items
-          } else {
-            api.search(query).orEmpty()
-          }
-        }.getOrNull()
-      }.orEmpty()
-      hits.addAll(result)
-    } else {
-      val pages = api.mainPage.filter { it.data.isNotBlank() || it.name.isNotBlank() }.take(8)
-      if (pages.isNotEmpty()) {
-        val fromPages = coroutineScope {
-          pages.map { page ->
-            async {
-              withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
-                runCatching {
-                  api.getMainPage(
-                    1,
-                    MainPageRequest(page.name, page.data, page.horizontalImages)
-                  )
-                }.getOrNull()
-              }?.items?.flatMap { it.list }.orEmpty()
-            }
-          }.awaitAll()
-        }
-        hits.addAll(fromPages.flatten())
+  ): Result<List<MediaItem>> = withContext(Dispatchers.IO) {
+    runCatching {
+      val api = enabledProviders().firstOrNull { it.name == providerName }
+        ?: error("$providerName is not installed or is disabled")
+      providerHits(api, query)
+        .mapNotNull { it.toProviderItem(api.name, wantSeries) }
+        .distinctBy { it.providerUrl }
+    }
+  }
+
+  /** Full metadata for a provider title, for the provider detail page. */
+  suspend fun loadProviderDetail(providerName: String, url: String): Result<MediaDetail> =
+    withContext(Dispatchers.IO) {
+      runCatching {
+        val api = enabledProviders().firstOrNull { it.name == providerName }
+          ?: error("$providerName is not installed or is disabled")
+        val loaded = withTimeoutOrNull(LOAD_TIMEOUT_MS) {
+          runCatching { api.load(url) }.getOrNull()
+        } ?: error("$providerName could not load this title")
+        loaded.toMediaDetail(providerName)
       }
     }
-    hits
-      .filter { providerTypeMatches(it.type, wantSeries) }
-      .map { it.name }
-      .filter { it.isNotBlank() }
-      .distinct()
+
+  private fun SearchResponse.toProviderItem(providerName: String, wantSeries: Boolean): MediaItem? {
+    if (!providerTypeMatches(type, wantSeries)) return null
+    val link = url.takeIf { it.isNotBlank() } ?: return null
+    val mediaType = mediaTypeFor(type, wantSeries)
+    return MediaItem(
+      id = ProviderIds.encode(providerName, link),
+      type = mediaType,
+      title = name,
+      posterUrl = posterUrl,
+      providerName = providerName,
+      providerUrl = link
+    )
+  }
+
+  private fun mediaTypeFor(type: TvType?, wantSeries: Boolean): MediaType = when (type) {
+    TvType.Movie,
+    TvType.AnimeMovie,
+    TvType.Documentary,
+    TvType.Torrent,
+    TvType.Others -> MediaType.MOVIE
+    TvType.TvSeries,
+    TvType.Anime,
+    TvType.OVA,
+    TvType.Cartoon,
+    TvType.AsianDrama -> MediaType.SERIES
+    else -> if (wantSeries) MediaType.SERIES else MediaType.MOVIE
+  }
+
+  private fun LoadResponse.toMediaDetail(providerName: String): MediaDetail {
+    val mediaType = mediaTypeFor(type, type == TvType.TvSeries || type == TvType.Anime)
+    val episodeList: List<Episode> = when (this) {
+      is TvSeriesLoadResponse -> episodes
+      is AnimeLoadResponse -> episodes.values.flatten()
+      else -> emptyList()
+    }
+    return MediaDetail(
+      id = ProviderIds.encode(providerName, url),
+      type = mediaType,
+      title = name,
+      posterUrl = posterUrl,
+      backdropUrl = backgroundPosterUrl ?: posterUrl,
+      logoUrl = logoUrl,
+      description = plot.orEmpty(),
+      releaseInfo = year?.toString().orEmpty(),
+      imdbRating = score?.toString().orEmpty(),
+      runtime = duration?.let { "$it min" }.orEmpty(),
+      genres = tags.orEmpty(),
+      cast = actors?.map { it.actor.name }.orEmpty(),
+      episodes = episodeList.mapIndexedNotNull { index, ep ->
+        val data = ep.data.takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
+        EpisodeItem(
+          id = data,
+          season = ep.season ?: 1,
+          episode = ep.episode ?: (index + 1),
+          title = ep.name?.takeIf { it.isNotBlank() } ?: "Episode ${index + 1}",
+          overview = ep.description.orEmpty(),
+          thumbnailUrl = ep.posterUrl
+        )
+      },
+      isOpenCinema = false,
+      providerName = providerName,
+      providerUrl = url,
+      providerDataUrl = (this as? MovieLoadResponse)?.dataUrl
+    )
   }
 
   private fun providerTypeMatches(type: TvType?, wantSeries: Boolean): Boolean = when (type) {
@@ -240,9 +317,45 @@ object CloudStreamResolver {
 
     val data = episodeDataFor(chosen, season, episode) ?: return@withContext emptyList()
 
-    // Concurrent because extractors may answer in parallel. Every link is stored
-    // before the quality filter runs, so the cache stays reusable after the user
-    // changes the allow-list; the filter is re-applied on the way out.
+    linksForData(api, data, cacheKey, allowedQualities, onSource)
+  }
+
+  /**
+   * Resolves a known provider payload (a movie's `dataUrl` or one episode's
+   * data) without searching by title again. Used by the provider detail page,
+   * where the URL already came from the provider itself.
+   */
+  suspend fun resolveProviderDataProgressively(
+    providerName: String,
+    dataUrl: String,
+    title: String,
+    year: String,
+    season: Int?,
+    episode: Int?,
+    onSource: (StreamSource) -> Unit
+  ): List<StreamSource> = withContext(Dispatchers.IO) {
+    val api = enabledProviders().firstOrNull { it.name == providerName }
+      ?: error("$providerName is not installed or is disabled")
+    val cacheKey = LinkCache.key(api.name, title, year, season, episode)
+    val allowedQualities = StreamPrefs.allowedQualities()
+    LinkCache.get(cacheKey)?.let { cached ->
+      val allowed = cached.links.filter { StreamLens.isQualityAllowed(it, allowedQualities) }
+      allowed.forEach(onSource)
+      return@withContext allowed
+    }
+    linksForData(api, dataUrl, cacheKey, allowedQualities, onSource)
+  }
+
+  // Concurrent because extractors may answer in parallel. Every link is stored
+  // before the quality filter runs, so the cache stays reusable after the user
+  // changes the allow-list; the filter is re-applied on the way out.
+  private suspend fun linksForData(
+    api: MainAPI,
+    data: String,
+    cacheKey: String,
+    allowedQualities: Set<String>?,
+    onSource: (StreamSource) -> Unit
+  ): List<StreamSource> {
     val emitted = ConcurrentHashMap<String, StreamSource>()
     withTimeoutOrNull(LINKS_TIMEOUT_MS) {
       runCatching {
@@ -267,7 +380,7 @@ object CloudStreamResolver {
     // A partial result (the window closed, one extractor threw) is still worth
     // caching: it is exactly what the picker is showing.
     if (all.isNotEmpty()) LinkCache.put(cacheKey, api.name, all)
-    all.filter { StreamLens.isQualityAllowed(it, allowedQualities) }
+    return all.filter { StreamLens.isQualityAllowed(it, allowedQualities) }
   }
 
   internal suspend fun searchCandidates(api: MainAPI, title: String): List<SearchResponse> {
@@ -394,21 +507,4 @@ object CloudStreamResolver {
     val union = aGrams.union(bGrams).size.toDouble()
     return if (union == 0.0) 0.0 else aGrams.intersect(bGrams).size / union
   }
-}
-
-/**
- * Provider results and Cinemeta titles are matched by name, so strip case,
- * punctuation and a trailing year before comparing. Keeping this exact avoids
- * treating "Dune" as "Dune: Part Two".
- */
-internal fun normalizeCatalogTitle(value: String): String =
-  value.lowercase()
-    .replace(Regex("\\((19|20)\\d{2}\\)"), " ")
-    .replace(Regex("[^a-z0-9]+"), " ")
-    .trim()
-
-internal fun catalogTitleMatches(cinemaTitle: String, providerTitle: String): Boolean {
-  val left = normalizeCatalogTitle(cinemaTitle)
-  val right = normalizeCatalogTitle(providerTitle)
-  return left.isNotBlank() && left == right
 }

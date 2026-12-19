@@ -101,6 +101,8 @@ class ReceiverActivity : Activity(), CastServer.Listener {
   private var subtitleOptions: List<CastSubtitleOption> = emptyList()
   private var selectedSubtitleUrl: String? = null
   private var audioTracks: List<CastAudioTrack> = emptyList()
+  private var nextTitle: String? = null
+  private var upNextShown = false
   private var osdVisible = false
   private var osdSelection = 0
 
@@ -119,6 +121,17 @@ class ReceiverActivity : Activity(), CastServer.Listener {
       if (exoPlayer != null) {
         sendPlaybackState()
         if (osdVisible) refreshOsd()
+        val player = exoPlayer
+        val upcoming = nextTitle
+        if (!upNextShown && player != null && !upcoming.isNullOrBlank()) {
+          val duration = player.duration
+          val remaining = duration - player.currentPosition
+          if (duration > 0L && remaining in 0L..UP_NEXT_WINDOW_MS) {
+            upNextShown = true
+            playbackStateText.text = "Up Next: $upcoming"
+            showPlaybackOverlay(persistent = false)
+          }
+        }
         handler.postDelayed(this, 500L)
       }
     }
@@ -126,6 +139,9 @@ class ReceiverActivity : Activity(), CastServer.Listener {
 
   private val hidePlaybackOverlayRunnable = Runnable { fadeOutPlaybackOverlay() }
   private val hideOsdRunnable = Runnable { if (exoPlayer?.isPlaying == true) hideOsd() }
+  private val stopAfterDisconnectRunnable = Runnable {
+    if (controllerName == null) stopPlayback(sendEnded = false)
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -458,6 +474,7 @@ class ReceiverActivity : Activity(), CastServer.Listener {
 
   override fun onControllerConnected(phoneName: String) {
     controllerName = phoneName
+    handler.removeCallbacks(stopAfterDisconnectRunnable)
     runOnUiThread {
       updateWaitingUi()
       if (exoPlayer != null) playbackStateText.text = "Controlled by $phoneName"
@@ -469,10 +486,10 @@ class ReceiverActivity : Activity(), CastServer.Listener {
     runOnUiThread {
       updateWaitingUi()
       if (exoPlayer != null) {
-        // The phone owns the only copy of the media URL. Letting the TV keep
-        // playing after the controller vanished leaves a silent, unstoppable
-        // session behind, so return to the waiting screen instead.
-        stopPlayback(sendEnded = false)
+        // Keep playing through a short phone/network hiccup so the phone can
+        // reconnect and resume control. If it never comes back, stop cleanly.
+        handler.removeCallbacks(stopAfterDisconnectRunnable)
+        handler.postDelayed(stopAfterDisconnectRunnable, DISCONNECT_GRACE_MS)
       }
     }
   }
@@ -571,6 +588,8 @@ class ReceiverActivity : Activity(), CastServer.Listener {
     muted = false
     aspect = AspectMode.FIT
     subtitleOptions = command.subtitleOptions
+    nextTitle = command.nextTitle?.takeIf { it.isNotBlank() }
+    upNextShown = false
     selectedSubtitleUrl = command.subtitleUrl?.takeIf { it.isNotBlank() }
     audioTracks = emptyList()
     osdSelection = 0
@@ -727,6 +746,8 @@ class ReceiverActivity : Activity(), CastServer.Listener {
     subtitleOptions = emptyList()
     selectedSubtitleUrl = null
     audioTracks = emptyList()
+    nextTitle = null
+    upNextShown = false
     osdSelection = 0
     playerView.player = null
     playerView.visibility = View.GONE
@@ -1098,5 +1119,7 @@ class ReceiverActivity : Activity(), CastServer.Listener {
     const val OVERLAY_FADE_MS = 320L
     const val OSD_VISIBLE_MS = 6_000L
     const val OSD_ITEM_COUNT = 6
+    const val UP_NEXT_WINDOW_MS = 30_000L
+    const val DISCONNECT_GRACE_MS = 20_000L
   }
 }

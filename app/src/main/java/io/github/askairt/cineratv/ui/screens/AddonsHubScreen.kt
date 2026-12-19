@@ -1,0 +1,693 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
+package io.github.askairt.cineratv.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.askairt.cineratv.data.local.InstalledAddonEntity
+import io.github.askairt.cineratv.ui.components.CinemaChip
+import io.github.askairt.cineratv.ui.components.TvActionButton
+import io.github.askairt.cineratv.ui.components.formatBytes
+import io.github.askairt.cineratv.ui.theme.CinemaObsidian
+import io.github.askairt.cineratv.ui.theme.CinemaOutline
+import io.github.askairt.cineratv.ui.theme.CinemaSurface
+import io.github.askairt.cineratv.ui.theme.CinemaSurfaceHigh
+import io.github.askairt.cineratv.ui.theme.ProjectorAmber
+import io.github.askairt.cineratv.ui.theme.StreamReadyEmerald
+import io.github.askairt.cineratv.ui.viewmodel.AddonsAndMagnetViewModel
+import io.github.askairt.cineratv.ui.viewmodel.AddonsUiState
+
+private enum class AddonsTab(val label: String, val tag: String) {
+  SOURCES("Sources", "addons_tab_sources"),
+  ADDONS("Add-ons", "addons_tab_addons"),
+  IMPORT("Import", "addons_tab_import"),
+  ADVANCED("Advanced", "addons_tab_advanced")
+}
+
+/**
+ * Add-ons are grouped by what the user is trying to do instead of being one
+ * continuous wall of cards: sources for streaming extensions, add-ons for
+ * Stremio manifests, import for pasted/collection configs, and advanced for
+ * limits and caches.
+ */
+@Composable
+fun AddonsSettingsScreen(
+  viewModel: AddonsAndMagnetViewModel,
+  isWideLayout: Boolean,
+  modifier: Modifier = Modifier
+) {
+  val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  val installedAddons by viewModel.installedAddons.collectAsStateWithLifecycle()
+  val pad = if (isWideLayout) 28.dp else 16.dp
+  val installedUrls = installedAddons.map { it.manifestUrl.trimEnd('/').lowercase() }.toSet()
+  var selectedTabName by rememberSaveable { mutableStateOf(AddonsTab.SOURCES.name) }
+  val selectedTab = AddonsTab.entries.firstOrNull { it.name == selectedTabName } ?: AddonsTab.SOURCES
+
+  LaunchedEffect(Unit) {
+    viewModel.refreshCacheSize()
+  }
+  LaunchedEffect(selectedTab) {
+    if (selectedTab == AddonsTab.SOURCES &&
+      uiState.providers.isEmpty() &&
+      !uiState.isLoadingProviders
+    ) {
+      viewModel.refreshProviders()
+    }
+  }
+
+  LazyColumn(
+    modifier = modifier
+      .fillMaxSize()
+      .testTag("addons_settings_screen"),
+    contentPadding = PaddingValues(horizontal = pad, vertical = 20.dp),
+    verticalArrangement = Arrangement.spacedBy(18.dp)
+  ) {
+    item(key = "addons_header") {
+      Column(modifier = Modifier.widthIn(max = 900.dp)) {
+        Text(
+          text = "Add-ons & Sources",
+          style = MaterialTheme.typography.headlineLarge,
+          color = MaterialTheme.colorScheme.onBackground
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+          text = "Install streaming extensions, manage Stremio add-ons, and tune how sources are resolved.",
+          style = MaterialTheme.typography.bodyLarge,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+      }
+    }
+
+    item(key = "addons_tabs") {
+      LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(vertical = 2.dp)
+      ) {
+        items(AddonsTab.entries, key = { it.name }) { tab ->
+          CinemaChip(
+            label = tab.label,
+            selected = selectedTab == tab,
+            onClick = { selectedTabName = tab.name },
+            tag = tab.tag
+          )
+        }
+      }
+    }
+
+    when (selectedTab) {
+      AddonsTab.SOURCES -> sourcesTab(uiState, viewModel)
+      AddonsTab.ADDONS -> addonsTab(uiState, viewModel, installedAddons, installedUrls)
+      AddonsTab.IMPORT -> importTab(uiState, viewModel, installedUrls)
+      AddonsTab.ADVANCED -> advancedTab(uiState, viewModel)
+    }
+  }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.sourcesTab(
+  uiState: AddonsUiState,
+  viewModel: AddonsAndMagnetViewModel
+) {
+  item(key = "extension_sources_header") {
+    ExtensionSourcesHeader(
+      uiState = uiState,
+      onRefresh = viewModel::refreshProviders,
+      onRepoInputChange = viewModel::updateRepoInput,
+      onAddRepository = viewModel::addRepository,
+      onRemoveRepository = viewModel::removeRepository
+    )
+  }
+
+  val installedProviders = uiState.providers.filter { it.installed }
+  if (installedProviders.isNotEmpty()) {
+    item(key = "extension_installed_title") {
+      ExtensionSectionTitle(
+        "Installed (${installedProviders.count { it.enabled }} of ${installedProviders.size} enabled)"
+      )
+    }
+    items(installedProviders, key = { "provider_installed_${it.internalName}" }) { entry ->
+      ExtensionProviderRow(
+        entry = entry,
+        busy = uiState.providerBusyName == entry.internalName,
+        onInstall = { viewModel.installProvider(entry) },
+        onUninstall = { viewModel.uninstallProvider(entry) },
+        onToggle = { viewModel.toggleProvider(entry, it) }
+      )
+    }
+  }
+
+  val query = uiState.providerQuery.trim()
+  val availableProviders = uiState.providers.filterNot { it.installed }.filter {
+    query.isEmpty() ||
+      it.displayName.contains(query, ignoreCase = true) ||
+      it.repoName.contains(query, ignoreCase = true) ||
+      it.language?.contains(query, ignoreCase = true) == true
+  }
+  val visibleProviders = availableProviders.take(uiState.providerPageSize)
+
+  if (uiState.providers.isNotEmpty()) {
+    item(key = "extension_available_title") {
+      ExtensionAvailableHeader(
+        query = uiState.providerQuery,
+        onQueryChange = viewModel::updateProviderQuery,
+        matchedCount = availableProviders.size,
+        totalCount = uiState.providers.count { !it.installed }
+      )
+    }
+    items(visibleProviders, key = { "provider_available_${it.internalName}" }) { entry ->
+      ExtensionProviderRow(
+        entry = entry,
+        busy = uiState.providerBusyName == entry.internalName,
+        onInstall = { viewModel.installProvider(entry) },
+        onUninstall = { viewModel.uninstallProvider(entry) },
+        onToggle = { viewModel.toggleProvider(entry, it) }
+      )
+    }
+    if (visibleProviders.size < availableProviders.size) {
+      item(key = "extension_show_more") {
+        ShowMoreProvidersRow(
+          shown = visibleProviders.size,
+          total = availableProviders.size,
+          onShowMore = viewModel::showMoreProviders
+        )
+      }
+    }
+  }
+
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.addonsTab(
+  uiState: AddonsUiState,
+  viewModel: AddonsAndMagnetViewModel,
+  installedAddons: List<InstalledAddonEntity>,
+  installedUrls: Set<String>
+) {
+  item(key = "addons_installed_title") {
+    SectionHeading(
+      title = "Installed Add-ons",
+      subtitle = "Stremio-compatible manifests used for streams, subtitles and watch links."
+    )
+  }
+  val installed = installedAddons
+  if (installed.isEmpty()) {
+    item(key = "no_custom_addons") {
+      EmptyPanel("No add-ons installed yet. Browse the curated directory below or import one.")
+    }
+  } else {
+    items(installed, key = { it.id }) { addon ->
+      InstalledAddonRow(addon, viewModel)
+    }
+  }
+
+  item(key = "curated_directory_header") {
+    SectionHeading(
+      title = "Curated Directory",
+      subtitle = "Verified legal metadata, public-domain, guide and subtitle add-ons."
+    )
+  }
+  items(uiState.curatedDirectory, key = { "curated_${it.manifestUrl}" }) { item ->
+    AddonDirectoryRow(
+      item = item,
+      isInstalled = installedUrls.contains(item.manifestUrl.trimEnd('/').lowercase()),
+      onInstall = { viewModel.installAddon(item.manifestUrl) }
+    )
+  }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.importTab(
+  uiState: AddonsUiState,
+  viewModel: AddonsAndMagnetViewModel,
+  installedUrls: Set<String>
+) {
+  item(key = "addon_install_card") {
+    HubPanel(tag = "addon_install_card") {
+      Text(
+        text = "Install Add-on by Manifest URL",
+        style = MaterialTheme.typography.titleLarge,
+        color = MaterialTheme.colorScheme.onBackground
+      )
+      Text(
+        text = "Paste a Stremio-compatible manifest URL.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+      )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+      ) {
+        OutlinedTextField(
+          value = uiState.manifestInput,
+          onValueChange = viewModel::updateManifestInput,
+          placeholder = { Text("https://your-addon.example/manifest.json") },
+          leadingIcon = {
+            Icon(Icons.Filled.Extension, contentDescription = null, tint = ProjectorAmber)
+          },
+          singleLine = true,
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+          keyboardActions = KeyboardActions(onDone = { viewModel.installAddon() }),
+          shape = RoundedCornerShape(12.dp),
+          colors = addonFieldColors(),
+          modifier = Modifier
+            .weight(1f)
+            .testTag("addon_manifest_input")
+        )
+        if (uiState.isInstalling) {
+          CircularProgressIndicator(
+            color = ProjectorAmber,
+            modifier = Modifier.size(32.dp),
+            strokeWidth = 3.dp
+          )
+        } else {
+          TvActionButton(
+            label = "Install",
+            icon = Icons.Filled.Add,
+            onClick = { viewModel.installAddon() },
+            tag = "addon_install_button"
+          )
+        }
+      }
+      StatusLine(uiState.statusMessage, uiState.isError)
+    }
+  }
+
+  item(key = "json_collection_card") {
+    HubPanel(tag = "json_collection_card") {
+      Text(
+        text = "Import Add-on Collection",
+        style = MaterialTheme.typography.titleLarge,
+        color = MaterialTheme.colorScheme.onBackground
+      )
+      Text(
+        text = "Fetch a remote collection JSON, or paste one directly. " +
+          "Cinera templates, Stremio transportUrl arrays and plain URL lists are accepted.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+      )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+      ) {
+        OutlinedTextField(
+          value = uiState.collectionUrlInput,
+          onValueChange = viewModel::updateCollectionUrlInput,
+          placeholder = { Text("https://example.com/addons.json") },
+          leadingIcon = {
+            Icon(Icons.Filled.CloudDownload, contentDescription = null, tint = ProjectorAmber)
+          },
+          singleLine = true,
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+          keyboardActions = KeyboardActions(onDone = { viewModel.fetchCollectionFromUrl() }),
+          shape = RoundedCornerShape(12.dp),
+          colors = addonFieldColors(),
+          modifier = Modifier
+            .weight(1f)
+            .testTag("collection_url_input")
+        )
+        if (uiState.isLoadingCollection) {
+          CircularProgressIndicator(
+            color = ProjectorAmber,
+            modifier = Modifier.size(30.dp),
+            strokeWidth = 3.dp
+          )
+        } else {
+          TvActionButton(
+            label = "Fetch URL",
+            icon = Icons.Filled.CloudDownload,
+            onClick = viewModel::fetchCollectionFromUrl,
+            primary = false,
+            tag = "collection_fetch_url_button"
+          )
+        }
+      }
+      OutlinedTextField(
+        value = uiState.collectionJsonInput,
+        onValueChange = viewModel::updateCollectionJsonInput,
+        label = { Text("JSON Config Editor") },
+        placeholder = {
+          Text("""{ "name": "My Collection", "addons": [ { "manifestUrl": "https://…/manifest.json" } ] }""")
+        },
+        minLines = 4,
+        maxLines = 9,
+        textStyle = MaterialTheme.typography.labelMedium,
+        shape = RoundedCornerShape(12.dp),
+        colors = addonFieldColors(),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("collection_json_editor")
+      )
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        TvActionButton(
+          label = "Parse JSON List",
+          icon = Icons.Filled.UploadFile,
+          onClick = viewModel::parsePastedJsonCollection,
+          tag = "collection_parse_json_button"
+        )
+        TvActionButton(
+          label = "Load Template",
+          icon = Icons.Filled.Code,
+          onClick = viewModel::loadSampleJsonTemplate,
+          primary = false,
+          tag = "collection_load_template_button"
+        )
+        TvActionButton(
+          label = "Export Installed",
+          icon = Icons.Filled.DownloadDone,
+          onClick = viewModel::exportInstalledToJsonEditor,
+          primary = false,
+          tag = "collection_export_button"
+        )
+      }
+    }
+  }
+
+  if (uiState.importedCollection.isNotEmpty()) {
+    item(key = "imported_collection_header") {
+      Row(
+        modifier = Modifier.fillMaxWidth().widthIn(max = 900.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = "Loaded Collection",
+            style = MaterialTheme.typography.titleLarge,
+            color = ProjectorAmber
+          )
+          Text(
+            text = "${uiState.importedCollection.size} add-on(s) ready to install",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+        }
+        TvActionButton(
+          label = "Install All",
+          icon = Icons.Filled.Add,
+          onClick = viewModel::installAllFromImportedCollection,
+          tag = "collection_install_all_button"
+        )
+      }
+    }
+    items(uiState.importedCollection, key = { "imported_${it.manifestUrl}" }) { item ->
+      AddonDirectoryRow(
+        item = item,
+        isInstalled = installedUrls.contains(item.manifestUrl.trimEnd('/').lowercase()),
+        onInstall = { viewModel.installAddon(item.manifestUrl) }
+      )
+    }
+  }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.advancedTab(
+  uiState: AddonsUiState,
+  viewModel: AddonsAndMagnetViewModel
+) {
+  item(key = "stream_prefs_card") {
+    StreamPreferencesCard(
+      allowedQualities = uiState.allowedQualities,
+      maxPerQuality = uiState.maxPerQuality,
+      sortOrder = uiState.streamSortOrder,
+      onToggleQuality = viewModel::toggleQuality,
+      onMaxPerQuality = viewModel::setMaxPerQuality,
+      onSortOrder = viewModel::setStreamSortOrder
+    )
+  }
+
+  item(key = "builtin_providers") {
+    HubPanel {
+      Text(
+        text = "Built-In Providers",
+        style = MaterialTheme.typography.titleLarge,
+        color = MaterialTheme.colorScheme.onBackground
+      )
+      BuiltInProviderRow(
+        name = "Cinemeta Catalog & Metadata",
+        description = "Movies, TV series, cast, release dates & episode guides (v3-cinemeta.strem.io).",
+        badge = "CATALOG • META"
+      )
+      BuiltInProviderRow(
+        name = "OpenSubtitles v3",
+        description = "Multi-language online subtitles by IMDb/episode ID, no API key required.",
+        badge = "SUBTITLES"
+      )
+      BuiltInProviderRow(
+        name = "Open Cinema",
+        description = "Public-domain and Creative Commons films with direct playback.",
+        badge = "CATALOG • STREAM"
+      )
+    }
+  }
+
+  item(key = "cache_management") {
+    HubPanel(tag = "cache_management") {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(14.dp),
+          modifier = Modifier.weight(1f)
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Storage,
+            contentDescription = null,
+            tint = ProjectorAmber,
+            modifier = Modifier.size(30.dp)
+          )
+          Column {
+            Text(
+              text = "Torrent Stream Cache",
+              style = MaterialTheme.typography.titleMedium,
+              color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+              text = "App-private storage • ${formatBytes(uiState.cacheSizeBytes)} used",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+        }
+        Spacer(Modifier.width(12.dp))
+        TvActionButton(
+          label = "Clear Cache",
+          icon = Icons.Filled.DeleteSweep,
+          onClick = viewModel::clearTorrentCache,
+          primary = false,
+          tag = "clear_torrent_cache_button"
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun HubPanel(
+  tag: String? = null,
+  content: @Composable () -> Unit
+) {
+  Surface(
+    modifier = Modifier
+      .fillMaxWidth()
+      .widthIn(max = 900.dp)
+      .then(if (tag != null) Modifier.testTag(tag) else Modifier),
+    shape = RoundedCornerShape(18.dp),
+    color = CinemaSurface,
+    border = BorderStroke(1.dp, CinemaOutline)
+  ) {
+    Column(
+      modifier = Modifier.padding(20.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) { content() }
+  }
+}
+
+@Composable
+private fun SectionHeading(title: String, subtitle: String) {
+  Column(
+    modifier = Modifier.widthIn(max = 900.dp),
+    verticalArrangement = Arrangement.spacedBy(2.dp)
+  ) {
+    Text(
+      text = title,
+      style = MaterialTheme.typography.titleLarge,
+      color = MaterialTheme.colorScheme.onBackground
+    )
+    Text(
+      text = subtitle,
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+  }
+}
+
+@Composable
+private fun EmptyPanel(text: String) {
+  Surface(
+    modifier = Modifier
+      .fillMaxWidth()
+      .widthIn(max = 900.dp),
+    shape = RoundedCornerShape(14.dp),
+    color = CinemaSurfaceHigh
+  ) {
+    Text(
+      text = text,
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.padding(16.dp)
+    )
+  }
+}
+
+@Composable
+private fun StatusLine(message: String?, isError: Boolean) {
+  if (message != null) {
+    Text(
+      text = message,
+      style = MaterialTheme.typography.bodyMedium,
+      color = if (isError) MaterialTheme.colorScheme.error else StreamReadyEmerald
+    )
+  }
+}
+
+@Composable
+private fun addonFieldColors() = OutlinedTextFieldDefaults.colors(
+  focusedBorderColor = ProjectorAmber,
+  unfocusedBorderColor = CinemaOutline,
+  focusedContainerColor = CinemaSurfaceHigh,
+  unfocusedContainerColor = CinemaSurfaceHigh
+)
+
+@Composable
+private fun InstalledAddonRow(
+  addon: InstalledAddonEntity,
+  viewModel: AddonsAndMagnetViewModel
+) {
+  Surface(
+    modifier = Modifier
+      .fillMaxWidth()
+      .widthIn(max = 900.dp)
+      .testTag("addon_row_${addon.id}"),
+    shape = RoundedCornerShape(14.dp),
+    color = CinemaSurface,
+    border = BorderStroke(1.dp, CinemaOutline)
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(16.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          Text(
+            text = addon.name,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
+          Text(
+            text = "v${addon.version}",
+            style = MaterialTheme.typography.labelSmall,
+            color = ProjectorAmber
+          )
+        }
+        if (addon.description.isNotBlank()) {
+          Text(
+            text = addon.description,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+          )
+        }
+        Text(
+          text = addon.manifestUrl,
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis
+        )
+      }
+      Switch(
+        checked = addon.enabled,
+        onCheckedChange = { viewModel.toggleAddon(addon.id, it) },
+        colors = SwitchDefaults.colors(
+          checkedThumbColor = CinemaObsidian,
+          checkedTrackColor = ProjectorAmber
+        )
+      )
+      IconButton(
+        onClick = { viewModel.removeAddon(addon.id) },
+        modifier = Modifier.size(48.dp)
+      ) {
+        Icon(
+          imageVector = Icons.Filled.Delete,
+          contentDescription = "Remove ${addon.name}",
+          tint = MaterialTheme.colorScheme.error
+        )
+      }
+    }
+  }
+}

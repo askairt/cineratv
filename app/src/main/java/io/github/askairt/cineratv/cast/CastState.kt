@@ -10,6 +10,7 @@ enum class CastPhase {
   PLAYING,
   PAUSED,
   BUFFERING,
+  RECONNECTING,
   ERROR
 }
 
@@ -34,7 +35,9 @@ data class CastSessionState(
   val aspect: AspectMode = AspectMode.FIT,
   val subtitleOptions: List<CastSubtitleOption> = emptyList(),
   val selectedSubtitleUrl: String? = null,
-  val audioTracks: List<CastAudioTrack> = emptyList()
+  val audioTracks: List<CastAudioTrack> = emptyList(),
+  val nextTitle: String? = null,
+  val episodeLabel: String = ""
 )
 
 data class CastUiState(

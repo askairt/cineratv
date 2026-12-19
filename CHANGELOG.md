@@ -4,6 +4,38 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - 2026-12-19
+
+### Added
+
+- **Real plugin browsing.** The Discover source filter now shows an installed
+  CloudStream plugin's own catalogue instead of intersecting it with Cinemeta.
+  Provider titles open a detail page with the provider's plot, episodes and
+  links, and streams resolve from that exact provider payload.
+- **Cast queue and auto-next.** Casting a series builds a queue of upcoming
+  episodes. The phone resolves the next episode when the current one ends, the
+  remote has a **Next episode** action, and the TV shows an **Up Next** hint
+  near the end.
+- **Cast reconnect/resume.** A short Wi-Fi drop no longer tears down the relay.
+  The phone reconnects while the TV keeps playing, and the receiver waits 20
+  seconds for the controller before stopping.
+- **Cast mini-player.** The active TV session stays visible above the bottom
+  navigation while you browse the rest of the app.
+- **Home personalization.** Adds an **Up Next** row, a **Because you watched**
+  row from local history, and a **Hide finished titles** option. All are
+  controlled in Settings → Home.
+
+### Changed
+
+- **Add-ons page redesigned** into four focused tabs: Sources, Add-ons, Import
+  and Advanced. Cards and sections are grouped by task instead of one long pile.
+
+### Removed
+
+- **Trakt integration** and its build-time `TRAKT_CLIENT_ID` /
+  `TRAKT_CLIENT_SECRET` fields. The feature was not usable without per-user API
+  keys and has been removed from Settings and playback.
+
 ## [1.6.0] - 2026-12-19
 
 ### Added
