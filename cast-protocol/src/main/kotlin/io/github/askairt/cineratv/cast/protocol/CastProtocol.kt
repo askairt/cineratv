@@ -38,6 +38,32 @@ enum class CastFormat {
   HLS
 }
 
+@Serializable
+enum class AspectMode {
+  FIT,
+  FILL,
+  STRETCH
+}
+
+/** One subtitle the TV may switch to during a cast (phone-local URL). */
+@Serializable
+data class CastSubtitleOption(
+  val url: String,
+  val mime: String,
+  val language: String? = null,
+  val label: String? = null
+)
+
+/** One audio rendition the receiver can switch to, reported after prepare(). */
+@Serializable
+data class CastAudioTrack(
+  val groupIndex: Int,
+  val trackIndex: Int,
+  val label: String,
+  val language: String? = null,
+  val selected: Boolean = false
+)
+
 /** Sent by the receiver as soon as the phone opens the control socket. */
 @Serializable
 @SerialName("hello")
@@ -97,7 +123,8 @@ data class Play(
   val episodeId: String? = null,
   val subtitleUrl: String? = null,
   val subtitleMime: String? = null,
-  val subtitleLanguage: String? = null
+  val subtitleLanguage: String? = null,
+  val subtitleOptions: List<CastSubtitleOption> = emptyList()
 ) : CastMessage
 
 @Serializable
@@ -113,6 +140,39 @@ data class Resume(val sessionId: String) : CastMessage
 data class Seek(val sessionId: String, val positionMs: Long) : CastMessage
 
 @Serializable
+@SerialName("set_speed")
+data class SetSpeed(val sessionId: String, val speed: Float) : CastMessage
+
+@Serializable
+@SerialName("set_volume")
+data class SetVolume(
+  val sessionId: String,
+  val volume: Float,
+  val muted: Boolean = false
+) : CastMessage
+
+@Serializable
+@SerialName("set_aspect")
+data class SetAspect(val sessionId: String, val mode: AspectMode) : CastMessage
+
+@Serializable
+@SerialName("set_subtitle")
+data class SetSubtitle(
+  val sessionId: String,
+  val subtitleUrl: String? = null,
+  val subtitleMime: String? = null,
+  val subtitleLanguage: String? = null
+) : CastMessage
+
+@Serializable
+@SerialName("set_audio")
+data class SetAudio(
+  val sessionId: String,
+  val groupIndex: Int,
+  val trackIndex: Int
+) : CastMessage
+
+@Serializable
 @SerialName("stop")
 data class Stop(val sessionId: String? = null) : CastMessage
 
@@ -124,7 +184,20 @@ data class PlaybackState(
   val durationMs: Long = 0L,
   val isPlaying: Boolean = false,
   val isBuffering: Boolean = false,
-  val error: String? = null
+  val error: String? = null,
+  val speed: Float = 1f,
+  val volume: Float = 1f,
+  val muted: Boolean = false,
+  val aspect: AspectMode = AspectMode.FIT,
+  val subtitleUrl: String? = null
+) : CastMessage
+
+/** Audio renditions the TV currently exposes, sent after tracks change. */
+@Serializable
+@SerialName("tracks_state")
+data class TracksState(
+  val sessionId: String? = null,
+  val audioTracks: List<CastAudioTrack> = emptyList()
 ) : CastMessage
 
 /** Sent by the receiver when playback ends or the TV remote stops it. */

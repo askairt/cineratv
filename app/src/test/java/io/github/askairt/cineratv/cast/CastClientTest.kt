@@ -9,6 +9,7 @@ import io.github.askairt.cineratv.cast.protocol.PairResponse
 import io.github.askairt.cineratv.cast.protocol.Play
 import io.github.askairt.cineratv.cast.protocol.PlaybackEnded
 import io.github.askairt.cineratv.cast.protocol.PlaybackState
+import io.github.askairt.cineratv.cast.protocol.TracksState
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -81,6 +82,7 @@ class CastClientTest {
       listener = object : CastClient.Listener {
         override fun onPlaybackState(state: PlaybackState) = Unit
         override fun onPlaybackEnded(ended: PlaybackEnded) = Unit
+        override fun onTracksState(state: TracksState) = Unit
         override fun onDisconnected(message: String?) = Unit
       }
     )

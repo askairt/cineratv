@@ -11,6 +11,11 @@ import io.github.askairt.cineratv.cast.protocol.Pause
 import io.github.askairt.cineratv.cast.protocol.Play
 import io.github.askairt.cineratv.cast.protocol.Resume
 import io.github.askairt.cineratv.cast.protocol.Seek
+import io.github.askairt.cineratv.cast.protocol.SetAspect
+import io.github.askairt.cineratv.cast.protocol.SetAudio
+import io.github.askairt.cineratv.cast.protocol.SetSpeed
+import io.github.askairt.cineratv.cast.protocol.SetSubtitle
+import io.github.askairt.cineratv.cast.protocol.SetVolume
 import io.github.askairt.cineratv.cast.protocol.Stop
 import io.github.askairt.cineratv.cast.protocol.Unpair
 import io.github.askairt.cineratv.cast.protocol.UnpairResponse
@@ -42,6 +47,11 @@ class CastServer(
     fun onPause(command: Pause)
     fun onResume(command: Resume)
     fun onSeek(command: Seek)
+    fun onSetSpeed(command: SetSpeed)
+    fun onSetVolume(command: SetVolume)
+    fun onSetAspect(command: SetAspect)
+    fun onSetSubtitle(command: SetSubtitle)
+    fun onSetAudio(command: SetAudio)
     fun onStop(command: Stop)
     fun onServerError(message: String)
   }
@@ -125,13 +135,19 @@ class CastServer(
       is PairRequest -> handlePair(conn, decoded)
       is AuthRequest -> handleAuth(conn, decoded)
       is Unpair -> handleUnpair(conn, decoded)
-      is Play, is Pause, is Resume, is Seek, is Stop -> {
+      is Play, is Pause, is Resume, is Seek, is SetSpeed, is SetVolume,
+      is SetAspect, is SetSubtitle, is SetAudio, is Stop -> {
         if (!isAuthenticated(conn)) return
         when (decoded) {
           is Play -> listener.onPlay(decoded)
           is Pause -> listener.onPause(decoded)
           is Resume -> listener.onResume(decoded)
           is Seek -> listener.onSeek(decoded)
+          is SetSpeed -> listener.onSetSpeed(decoded)
+          is SetVolume -> listener.onSetVolume(decoded)
+          is SetAspect -> listener.onSetAspect(decoded)
+          is SetSubtitle -> listener.onSetSubtitle(decoded)
+          is SetAudio -> listener.onSetAudio(decoded)
           is Stop -> listener.onStop(decoded)
           else -> Unit
         }

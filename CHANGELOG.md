@@ -4,6 +4,26 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-12-19
+
+### Added
+
+- **Full cast remote.** The phone's now-playing cast screen now has a draggable
+  seek bar, -30s/+30s, playback speed (0.5×–2×), TV player volume with mute,
+  aspect mode (Fit/Fill/Stretch), subtitle switching, and audio track selection.
+- **Mid-cast change controls.** New control messages let the phone change speed,
+  volume, aspect, subtitle and audio track while casting. The phone relays every
+  subtitle option through its local media server so the TV never fetches remote
+  subtitle URLs.
+- **TV-side OSD.** On the receiver, the TV remote's Up or Menu button opens a
+  control panel with a progress bar and rows for play/pause, subtitles, audio,
+  speed, aspect and stop. Up/Down selects a row, OK activates it, Left/Right
+  seeks ±10s, and Back closes the panel.
+- **Audio track reporting.** The receiver reports the audio renditions ExoPlayer
+  exposes so the phone and TV OSD can switch between them.
+- **Notification transport actions.** The cast notification now has Back 30s,
+  Play/Pause, Forward 30s and Stop actions.
+
 ## [1.4.1] - 2026-12-19
 
 ### Fixed

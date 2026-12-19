@@ -1,5 +1,9 @@
 package io.github.askairt.cineratv.cast
 
+import io.github.askairt.cineratv.cast.protocol.AspectMode
+import io.github.askairt.cineratv.cast.protocol.CastAudioTrack
+import io.github.askairt.cineratv.cast.protocol.CastSubtitleOption
+
 enum class CastPhase {
   CONNECTING,
   PREPARING,
@@ -20,7 +24,17 @@ data class CastSessionState(
   val isPlaying: Boolean = false,
   val isBuffering: Boolean = false,
   val error: String? = null,
-  val streamUrl: String? = null
+  val streamUrl: String? = null,
+  val subtitleLabel: String = "",
+  val posterUrl: String? = null,
+  val backdropUrl: String? = null,
+  val speed: Float = 1f,
+  val volume: Float = 1f,
+  val muted: Boolean = false,
+  val aspect: AspectMode = AspectMode.FIT,
+  val subtitleOptions: List<CastSubtitleOption> = emptyList(),
+  val selectedSubtitleUrl: String? = null,
+  val audioTracks: List<CastAudioTrack> = emptyList()
 )
 
 data class CastUiState(

@@ -9,6 +9,7 @@ import io.github.askairt.cineratv.cast.protocol.PairRequest
 import io.github.askairt.cineratv.cast.protocol.PairResponse
 import io.github.askairt.cineratv.cast.protocol.PlaybackEnded
 import io.github.askairt.cineratv.cast.protocol.PlaybackState
+import io.github.askairt.cineratv.cast.protocol.TracksState
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
@@ -47,6 +48,7 @@ class CastClient(
   interface Listener {
     fun onPlaybackState(state: PlaybackState)
     fun onPlaybackEnded(ended: PlaybackEnded)
+    fun onTracksState(state: TracksState)
     fun onDisconnected(message: String?)
   }
 
@@ -154,6 +156,7 @@ class CastClient(
         }
         is PlaybackState -> listener.onPlaybackState(message)
         is PlaybackEnded -> listener.onPlaybackEnded(message)
+        is TracksState -> listener.onTracksState(message)
         else -> Unit
       }
     }

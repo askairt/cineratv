@@ -1,6 +1,7 @@
 package io.github.askairt.cineratv.cast
 
 import io.github.askairt.cineratv.cast.protocol.CastFormat
+import io.github.askairt.cineratv.cast.protocol.CastSubtitleOption
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
@@ -31,7 +32,7 @@ class CastMediaServer(
   private val sourceUrl: String,
   private val sourceHeaders: Map<String, String>,
   private val format: CastFormat,
-  private val subtitleUrl: String? = null,
+  private val subtitleSources: List<SubtitleSource> = emptyList(),
   private val subtitleHeaders: Map<String, String> = emptyMap(),
   private val httpClient: OkHttpClient = defaultClient()
 ) {
@@ -51,8 +52,21 @@ class CastMediaServer(
       CastFormat.PROGRESSIVE -> "$baseUrl/media"
     }
 
-  val subtitleStreamUrl: String?
-    get() = subtitleUrl?.let { "$baseUrl/subtitle" }
+  fun subtitleLocalUrl(upstreamUrl: String): String? {
+    val index = subtitleSources.indexOfFirst { it.url == upstreamUrl }
+    if (index < 0) return null
+    return "$baseUrl/subtitle/$index"
+  }
+
+  fun subtitleOptions(): List<CastSubtitleOption> =
+    subtitleSources.mapIndexed { index, source ->
+      CastSubtitleOption(
+        url = "$baseUrl/subtitle/$index",
+        mime = source.mime,
+        language = source.language,
+        label = source.label
+      )
+    }
 
   @Synchronized
   fun start(): String {
@@ -129,17 +143,23 @@ class CastMediaServer(
           proxyStream(resource.url, sourceHeaders, request, out)
         }
       }
-      rest == "subtitle" && subtitleUrl != null -> proxyStream(subtitleUrl, subtitleHeaders, request, out)
-      else -> writeError(out, 404, "Not Found")
+      else -> if (!serveSubtitle(rest, request, out)) writeError(out, 404, "Not Found")
     }
   }
 
   private fun routeProgressive(rest: String, request: HttpRequest, out: OutputStream) {
     when {
       rest == "media" -> proxyStream(sourceUrl, sourceHeaders, request, out)
-      rest == "subtitle" && subtitleUrl != null -> proxyStream(subtitleUrl, subtitleHeaders, request, out)
-      else -> writeError(out, 404, "Not Found")
+      else -> if (!serveSubtitle(rest, request, out)) writeError(out, 404, "Not Found")
     }
+  }
+
+  private fun serveSubtitle(rest: String, request: HttpRequest, out: OutputStream): Boolean {
+    if (!rest.startsWith("subtitle/")) return false
+    val index = rest.removePrefix("subtitle/").substringBefore('?').toIntOrNull() ?: return false
+    val source = subtitleSources.getOrNull(index) ?: return false
+    proxyStream(source.url, subtitleHeaders, request, out)
+    return true
   }
 
   private fun proxyStream(
@@ -340,6 +360,13 @@ class CastMediaServer(
     val method: String,
     val path: String,
     val headers: Map<String, String>
+  )
+
+  data class SubtitleSource(
+    val url: String,
+    val mime: String,
+    val language: String? = null,
+    val label: String? = null
   )
 
   companion object {

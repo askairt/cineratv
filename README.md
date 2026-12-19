@@ -50,6 +50,12 @@ TV. Install it on the TV, keep it open, and pair it from the phone.
 4. The phone resolves the source, starts a foreground media relay and sends the
    TV only phone-local URLs. Locking the phone does not stop the cast.
 
+While casting, the phone's cast screen controls the seek bar, ±30s, play/pause,
+speed, TV player volume, aspect mode, subtitles and audio tracks. On the TV
+remote, **Up** or **Menu** opens the on-screen control panel; Up/Down moves
+between rows, OK activates, Left/Right seeks ±10s, and Back closes it. The
+notification also has Back/Play-Pause/Forward/Stop actions.
+
 The receiver does not contain CloudStream providers, a torrent engine, a
 catalogue or accounts. A provider that is incompatible with the phone (or a link
 that cannot be resolved) still cannot be cast — the phone is the resolver.
@@ -61,9 +67,8 @@ cast it. If the TV or phone leaves the network mid-cast, reopen the receiver and
 start the cast again. Casting uses cleartext HTTP/WebSocket on the LAN only —
 never expose the phone's cast port to the internet.
 Continue Watching progress is saved from cast sessions, but Trakt watched marks
-are not sent for a cast. The cast dialog lets you choose a subtitle track (or
-Off) before casting; switching subtitles or audio during a cast is not available
-yet.
+are not sent for a cast. Subtitles and audio tracks can be changed in the
+phone's cast screen or from the TV-side OSD while casting.
 
 ## Content sources
 

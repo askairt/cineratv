@@ -6,6 +6,9 @@ import io.github.askairt.cineratv.cast.CastController
 import io.github.askairt.cineratv.cast.CastUiState
 import io.github.askairt.cineratv.cast.DiscoveredReceiver
 import io.github.askairt.cineratv.cast.PairedReceiver
+import io.github.askairt.cineratv.cast.protocol.AspectMode
+import io.github.askairt.cineratv.cast.protocol.CastAudioTrack
+import io.github.askairt.cineratv.cast.protocol.CastSubtitleOption
 import io.github.askairt.cineratv.data.repository.CineraRepository
 import io.github.askairt.cineratv.model.PlaybackRequest
 import io.github.askairt.cineratv.model.SubtitleTrack
@@ -79,11 +82,20 @@ class CastViewModel(
     request: PlaybackRequest,
     receiver: PairedReceiver,
     startPositionMs: Long,
-    subtitle: SubtitleTrack?
-  ) = controller.cast(request, receiver, startPositionMs, subtitle)
+    subtitle: SubtitleTrack?,
+    subtitleOptions: List<SubtitleTrack> = emptyList()
+  ) = controller.cast(request, receiver, startPositionMs, subtitle, subtitleOptions)
 
   fun pause() = controller.pause()
   fun resume() = controller.resume()
+  fun togglePlayPause() = controller.togglePlayPause()
   fun seek(positionMs: Long) = controller.seek(positionMs)
+  fun seekBy(deltaMs: Long) = controller.seekBy(deltaMs)
+  fun setSpeed(speed: Float) = controller.setSpeed(speed)
+  fun setVolume(volume: Float) = controller.setVolume(volume)
+  fun setMuted(muted: Boolean) = controller.setMuted(muted)
+  fun setAspect(aspect: AspectMode) = controller.setAspect(aspect)
+  fun setSubtitle(option: CastSubtitleOption?) = controller.setSubtitle(option)
+  fun setAudio(track: CastAudioTrack) = controller.setAudio(track)
   fun stop() = controller.stopCast()
 }

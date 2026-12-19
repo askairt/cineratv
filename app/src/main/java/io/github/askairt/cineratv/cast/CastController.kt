@@ -4,7 +4,10 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import io.github.askairt.cineratv.cast.protocol.AuthResponse
+import io.github.askairt.cineratv.cast.protocol.AspectMode
+import io.github.askairt.cineratv.cast.protocol.CastAudioTrack
 import io.github.askairt.cineratv.cast.protocol.CastFormat
+import io.github.askairt.cineratv.cast.protocol.CastSubtitleOption
 import io.github.askairt.cineratv.cast.protocol.Pause
 import io.github.askairt.cineratv.cast.protocol.PairRequest
 import io.github.askairt.cineratv.cast.protocol.Play
@@ -12,7 +15,13 @@ import io.github.askairt.cineratv.cast.protocol.PlaybackEnded
 import io.github.askairt.cineratv.cast.protocol.PlaybackState
 import io.github.askairt.cineratv.cast.protocol.Resume
 import io.github.askairt.cineratv.cast.protocol.Seek
+import io.github.askairt.cineratv.cast.protocol.SetAspect
+import io.github.askairt.cineratv.cast.protocol.SetAudio
+import io.github.askairt.cineratv.cast.protocol.SetSpeed
+import io.github.askairt.cineratv.cast.protocol.SetSubtitle
+import io.github.askairt.cineratv.cast.protocol.SetVolume
 import io.github.askairt.cineratv.cast.protocol.Stop
+import io.github.askairt.cineratv.cast.protocol.TracksState
 import io.github.askairt.cineratv.cast.protocol.Unpair
 import io.github.askairt.cineratv.data.network.TlsSupport
 import io.github.askairt.cineratv.data.repository.CineraRepository
@@ -238,7 +247,8 @@ class CastController(
     request: PlaybackRequest,
     receiver: PairedReceiver,
     startPositionMs: Long = 0L,
-    subtitle: SubtitleTrack? = null
+    subtitle: SubtitleTrack? = null,
+    subtitleOptions: List<SubtitleTrack> = emptyList()
   ) {
     stopCastInternal(stopService = false)
     val newSessionId = UUID.randomUUID().toString()
@@ -252,7 +262,10 @@ class CastController(
           receiverName = receiver.name,
           title = request.title,
           sessionId = newSessionId,
-          phase = CastPhase.CONNECTING
+          phase = CastPhase.CONNECTING,
+          subtitleLabel = request.subtitle,
+          posterUrl = request.posterUrl,
+          backdropUrl = request.backdropUrl
         )
       )
     }
@@ -275,8 +288,17 @@ class CastController(
         val prepared = prepareSource(request, newSessionId)
         if (sessionId != newSessionId) return@launch
         val token = newToken()
-        val subtitleRelay = subtitle?.let {
-          SubtitleRelay(url = it.url, mime = SubtitleMime.infer(it.url, it.label))
+        val subtitleCandidates = buildList {
+          if (subtitle != null) add(subtitle)
+          addAll(subtitleOptions)
+        }.distinctBy { it.url }
+        val subtitleSources = subtitleCandidates.map { track ->
+          CastMediaServer.SubtitleSource(
+            url = track.url,
+            mime = SubtitleMime.infer(track.url, track.label),
+            language = track.langCode,
+            label = track.label
+          )
         }
         val server = CastMediaServer(
           bindAddress = bindAddress,
@@ -284,7 +306,7 @@ class CastController(
           sourceUrl = prepared.url,
           sourceHeaders = prepared.headers,
           format = prepared.format,
-          subtitleUrl = subtitleRelay?.url,
+          subtitleSources = subtitleSources,
           httpClient = newMediaClient()
         )
         val url = server.start()
@@ -300,11 +322,16 @@ class CastController(
           server.stop()
           return@launch
         }
+        val options = server.subtitleOptions()
+        val selectedSubtitleUrl = subtitle?.let { server.subtitleLocalUrl(it.url) }
+        val selectedOption = options.firstOrNull { it.url == selectedSubtitleUrl }
         updateSession(newSessionId) {
           it.copy(
             phase = CastPhase.PLAYING,
             isBuffering = true,
-            streamUrl = url
+            streamUrl = url,
+            subtitleOptions = options,
+            selectedSubtitleUrl = selectedSubtitleUrl
           )
         }
         val startAt = if (startPositionMs > 0L) startPositionMs else request.startPositionMs
@@ -317,9 +344,10 @@ class CastController(
             startPositionMs = startAt.coerceAtLeast(0L),
             mediaId = request.mediaId,
             episodeId = request.episodeId,
-            subtitleUrl = server.subtitleStreamUrl,
-            subtitleMime = subtitleRelay?.mime,
-            subtitleLanguage = subtitle?.langCode
+            subtitleUrl = selectedSubtitleUrl,
+            subtitleMime = selectedOption?.mime,
+            subtitleLanguage = selectedOption?.language,
+            subtitleOptions = options
           )
         ) ?: false
         if (!sent) {
@@ -467,6 +495,69 @@ class CastController(
     updateSession(id) { it.copy(positionMs = target) }
   }
 
+  fun togglePlayPause() {
+    val session = _state.value.session ?: return
+    if (session.isPlaying) pause() else resume()
+  }
+
+  fun seekBy(deltaMs: Long) {
+    val session = _state.value.session ?: return
+    val upper = if (session.durationMs > 0L) session.durationMs else Long.MAX_VALUE
+    seek((session.positionMs + deltaMs).coerceIn(0L, upper))
+  }
+
+  fun setSpeed(speed: Float) {
+    val id = sessionId ?: return
+    val connection = client ?: return
+    val safe = speed.coerceIn(0.25f, 4f)
+    connection.send(SetSpeed(id, safe))
+    updateSession(id) { it.copy(speed = safe) }
+  }
+
+  fun setVolume(volume: Float) {
+    val id = sessionId ?: return
+    val connection = client ?: return
+    val safe = volume.coerceIn(0f, 1f)
+    val muted = _state.value.session?.muted ?: false
+    connection.send(SetVolume(id, safe, muted))
+    updateSession(id) { it.copy(volume = safe) }
+  }
+
+  fun setMuted(muted: Boolean) {
+    val id = sessionId ?: return
+    val connection = client ?: return
+    val session = _state.value.session ?: return
+    connection.send(SetVolume(id, session.volume, muted))
+    updateSession(id) { it.copy(muted = muted) }
+  }
+
+  fun setAspect(aspect: AspectMode) {
+    val id = sessionId ?: return
+    val connection = client ?: return
+    connection.send(SetAspect(id, aspect))
+    updateSession(id) { it.copy(aspect = aspect) }
+  }
+
+  fun setSubtitle(option: CastSubtitleOption?) {
+    val id = sessionId ?: return
+    val connection = client ?: return
+    connection.send(SetSubtitle(id, option?.url, option?.mime, option?.language))
+    updateSession(id) { it.copy(selectedSubtitleUrl = option?.url) }
+  }
+
+  fun setAudio(track: CastAudioTrack) {
+    val id = sessionId ?: return
+    val connection = client ?: return
+    connection.send(SetAudio(id, track.groupIndex, track.trackIndex))
+    updateSession(id) { session ->
+      session.copy(
+        audioTracks = session.audioTracks.map {
+          it.copy(selected = it.groupIndex == track.groupIndex && it.trackIndex == track.trackIndex)
+        }
+      )
+    }
+  }
+
   fun stopCast() {
     stopCastInternal(stopService = true)
   }
@@ -526,10 +617,21 @@ class CastController(
           durationMs = if (state.durationMs > 0L) state.durationMs else session.durationMs,
           isPlaying = state.isPlaying,
           isBuffering = state.isBuffering,
-          error = state.error
+          error = state.error,
+          speed = if (state.speed > 0f) state.speed else session.speed,
+          volume = state.volume,
+          muted = state.muted,
+          aspect = state.aspect,
+          selectedSubtitleUrl = state.subtitleUrl
         )
       }
       saveProgressIfNeeded()
+    }
+
+    override fun onTracksState(state: TracksState) {
+      if (sessionId != forSession) return
+      if (state.sessionId != null && state.sessionId != forSession) return
+      updateSession(forSession) { it.copy(audioTracks = state.audioTracks) }
     }
 
     override fun onPlaybackEnded(ended: PlaybackEnded) {
@@ -633,14 +735,10 @@ class CastController(
     val format: CastFormat
   )
 
-  private data class SubtitleRelay(
-    val url: String,
-    val mime: String
-  )
-
   private val noopListener = object : CastClient.Listener {
     override fun onPlaybackState(state: PlaybackState) = Unit
     override fun onPlaybackEnded(ended: PlaybackEnded) = Unit
+    override fun onTracksState(state: TracksState) = Unit
     override fun onDisconnected(message: String?) = Unit
   }
 

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -26,13 +27,18 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
@@ -55,10 +62,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.content.ContextCompat
+import coil.compose.AsyncImage
 import io.github.askairt.cineratv.cast.CastPhase
 import io.github.askairt.cineratv.cast.CastSessionState
 import io.github.askairt.cineratv.cast.DiscoveredReceiver
 import io.github.askairt.cineratv.cast.PairedReceiver
+import io.github.askairt.cineratv.cast.protocol.AspectMode
 import io.github.askairt.cineratv.model.PlaybackRequest
 import io.github.askairt.cineratv.model.SubtitleTrack
 import io.github.askairt.cineratv.ui.components.CinemaChip
@@ -70,6 +79,8 @@ import io.github.askairt.cineratv.ui.theme.ProjectorAmber
 import io.github.askairt.cineratv.ui.theme.StreamReadyEmerald
 import io.github.askairt.cineratv.ui.viewmodel.CastViewModel
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Pairing and device selection. Discovery starts when the dialog opens and
@@ -256,7 +267,13 @@ fun CastDeviceDialog(
             canCast = request != null,
             onCast = {
               if (request != null) {
-                viewModel.cast(request, receiver, startPositionMs, selectedSubtitle)
+                viewModel.cast(
+                  request,
+                  receiver,
+                  startPositionMs,
+                  selectedSubtitle,
+                  availableSubtitles
+                )
                 onDismiss()
                 onCastStarted()
               }
@@ -456,7 +473,7 @@ fun CastRemoteScreen(
     modifier = Modifier
       .fillMaxSize()
       .background(CinemaObsidian)
-      .padding(24.dp),
+      .padding(16.dp),
     contentAlignment = Alignment.Center
   ) {
     if (session == null) {
@@ -474,13 +491,7 @@ fun CastRemoteScreen(
     } else {
       RemoteControls(
         session = session,
-        onPause = { viewModel.pause() },
-        onResume = { viewModel.resume() },
-        onSeekBy = { delta ->
-          val target = (session.positionMs + delta).coerceAtLeast(0L)
-          viewModel.seek(target)
-        },
-        onStop = { viewModel.stop() },
+        viewModel = viewModel,
         onBack = onBack
       )
     }
@@ -490,53 +501,104 @@ fun CastRemoteScreen(
 @Composable
 private fun RemoteControls(
   session: CastSessionState,
-  onPause: () -> Unit,
-  onResume: () -> Unit,
-  onSeekBy: (Long) -> Unit,
-  onStop: () -> Unit,
+  viewModel: CastViewModel,
   onBack: () -> Unit
 ) {
+  val controlsEnabled = session.phase == CastPhase.PLAYING ||
+    session.phase == CastPhase.PAUSED ||
+    session.phase == CastPhase.BUFFERING
+  val duration = session.durationMs.coerceAtLeast(0L)
+  val maxSlider = duration.coerceAtLeast(1L).toFloat()
+
+  var scrubbing by remember { mutableStateOf(false) }
+  var scrubMs by remember(session.sessionId) { mutableStateOf(session.positionMs) }
+  LaunchedEffect(session.positionMs) {
+    if (!scrubbing) scrubMs = session.positionMs
+  }
+  var volumeDraft by remember(session.sessionId) { mutableStateOf(session.volume) }
+  var volumeDragging by remember { mutableStateOf(false) }
+  LaunchedEffect(session.volume) {
+    if (!session.muted) volumeDraft = session.volume
+  }
+  val displayPosition = if (scrubbing) scrubMs else session.positionMs
+
   Surface(
     modifier = Modifier
       .fillMaxWidth(0.96f)
-      .widthIn(max = 620.dp),
+      .widthIn(max = 680.dp),
     shape = MaterialTheme.shapes.extraLarge,
     color = CinemaSurface,
     border = BorderStroke(1.dp, CinemaOutline)
   ) {
     Column(
-      modifier = Modifier.padding(24.dp),
-      horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.spacedBy(12.dp)
+      modifier = Modifier
+        .verticalScroll(rememberScrollState())
+        .padding(20.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-      Icon(Icons.Filled.Tv, contentDescription = null, tint = ProjectorAmber, modifier = Modifier.size(38.dp))
-      Text(
-        session.title,
-        style = MaterialTheme.typography.headlineSmall,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis
-      )
-      Text(
-        "On ${session.receiverName}",
-        color = ProjectorAmber,
-        style = MaterialTheme.typography.titleMedium
-      )
+      session.backdropUrl?.takeIf { it.isNotBlank() }?.let { url ->
+        AsyncImage(
+          model = url,
+          contentDescription = null,
+          contentScale = ContentScale.Crop,
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(150.dp)
+        )
+      }
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        Icon(
+          Icons.Filled.Tv,
+          contentDescription = null,
+          tint = ProjectorAmber,
+          modifier = Modifier.size(30.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            session.title,
+            style = MaterialTheme.typography.headlineSmall,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+          )
+          if (session.subtitleLabel.isNotBlank()) {
+            Text(
+              session.subtitleLabel,
+              style = MaterialTheme.typography.bodySmall,
+              color = ProjectorAmber,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
+          Text(
+            "On ${session.receiverName}",
+            color = ProjectorAmber,
+            style = MaterialTheme.typography.labelMedium
+          )
+        }
+        IconButton(onClick = onBack) {
+          Icon(Icons.Filled.Close, contentDescription = "Close controls")
+        }
+      }
       Text(
         phaseLabel(session),
-        color = if (session.phase == CastPhase.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        color = if (session.phase == CastPhase.ERROR) {
+          MaterialTheme.colorScheme.error
+        } else {
+          MaterialTheme.colorScheme.onSurfaceVariant
+        },
         style = MaterialTheme.typography.bodyMedium
       )
       if (session.phase == CastPhase.CONNECTING ||
         session.phase == CastPhase.PREPARING ||
         session.phase == CastPhase.BUFFERING
       ) {
-        CircularProgressIndicator(color = ProjectorAmber, modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
-      }
-      if (session.durationMs > 0L) {
-        Text(
-          "${formatTime(session.positionMs)} / ${formatTime(session.durationMs)}",
-          style = MaterialTheme.typography.labelMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant
+        CircularProgressIndicator(
+          color = ProjectorAmber,
+          modifier = Modifier.size(24.dp),
+          strokeWidth = 3.dp
         )
       }
       session.error?.let {
@@ -546,31 +608,190 @@ private fun RemoteControls(
           style = MaterialTheme.typography.bodySmall
         )
       }
+
+      if (duration > 0L) {
+        Slider(
+          value = displayPosition.coerceIn(0L, duration).toFloat(),
+          onValueChange = {
+            scrubbing = true
+            scrubMs = it.toLong()
+          },
+          onValueChangeFinished = {
+            viewModel.seek(scrubMs)
+            scrubbing = false
+          },
+          valueRange = 0f..maxSlider,
+          enabled = controlsEnabled,
+          modifier = Modifier.fillMaxWidth()
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+          Text(formatTime(displayPosition), style = MaterialTheme.typography.labelSmall)
+          Text(formatTime(duration), style = MaterialTheme.typography.labelSmall)
+        }
+      }
+
       Row(
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
       ) {
-        val controlsEnabled = session.phase == CastPhase.PLAYING ||
-          session.phase == CastPhase.PAUSED ||
-          session.phase == CastPhase.BUFFERING
-        TextButton(onClick = { onSeekBy(-10_000L) }, enabled = controlsEnabled) { Text("-10s") }
+        TextButton(
+          onClick = { viewModel.seekBy(-30_000L) },
+          enabled = controlsEnabled
+        ) { Text("-30s") }
         Button(
-          onClick = { if (session.isPlaying) onPause() else onResume() },
+          onClick = { viewModel.togglePlayPause() },
           enabled = controlsEnabled
         ) {
+          Icon(
+            if (session.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+            contentDescription = null
+          )
+          Spacer(Modifier.width(6.dp))
           Text(if (session.isPlaying) "Pause" else "Play")
         }
-        TextButton(onClick = { onSeekBy(10_000L) }, enabled = controlsEnabled) { Text("+10s") }
+        TextButton(
+          onClick = { viewModel.seekBy(30_000L) },
+          enabled = controlsEnabled
+        ) { Text("+30s") }
       }
+
+      SectionLabel("Playback")
+      LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(SPEED_OPTIONS, key = { "cast_speed_$it" }) { speed ->
+          CinemaChip(
+            label = formatSpeed(speed),
+            selected = abs(session.speed - speed) < 0.01f,
+            onClick = { viewModel.setSpeed(speed) },
+            tag = "cast_speed_${speed.toString().replace('.', '_')}",
+            compact = true
+          )
+        }
+      }
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+      ) {
+        IconButton(
+          onClick = { viewModel.setMuted(!session.muted) },
+          enabled = controlsEnabled
+        ) {
+          Icon(
+            if (session.muted || session.volume <= 0f) {
+              Icons.Filled.VolumeOff
+            } else {
+              Icons.Filled.VolumeUp
+            },
+            contentDescription = if (session.muted) "Unmute" else "Mute"
+          )
+        }
+        Slider(
+          value = if (session.muted && !volumeDragging) {
+            0f
+          } else {
+            volumeDraft.coerceIn(0f, 1f)
+          },
+          onValueChange = {
+            volumeDragging = true
+            volumeDraft = it
+          },
+          onValueChangeFinished = {
+            volumeDragging = false
+            if (session.muted) viewModel.setMuted(false)
+            viewModel.setVolume(volumeDraft)
+          },
+          valueRange = 0f..1f,
+          enabled = controlsEnabled,
+          modifier = Modifier.weight(1f)
+        )
+        Text(
+          "${(volumeDraft * 100f).roundToInt()}%",
+          style = MaterialTheme.typography.labelSmall
+        )
+      }
+
+      SectionLabel("Aspect")
+      LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(AspectMode.entries.toList(), key = { "cast_aspect_${it.name}" }) { mode ->
+          CinemaChip(
+            label = aspectLabel(mode),
+            selected = session.aspect == mode,
+            onClick = { viewModel.setAspect(mode) },
+            tag = "cast_aspect_${mode.name.lowercase()}",
+            compact = true
+          )
+        }
+      }
+
+      SectionLabel("Subtitles")
+      if (session.subtitleOptions.isEmpty()) {
+        Text(
+          "No subtitles available for this title.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+      } else {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          item(key = "cast_remote_sub_off") {
+            CinemaChip(
+              label = "Off",
+              selected = session.selectedSubtitleUrl == null,
+              onClick = { viewModel.setSubtitle(null) },
+              tag = "cast_remote_sub_off",
+              compact = true
+            )
+          }
+          items(session.subtitleOptions, key = { "cast_remote_sub_${it.url}" }) { option ->
+            CinemaChip(
+              label = option.language?.takeIf { it.isNotBlank() }
+                ?: option.label?.takeIf { it.isNotBlank() }
+                ?: "Subtitle",
+              selected = session.selectedSubtitleUrl == option.url,
+              onClick = { viewModel.setSubtitle(option) },
+              tag = "cast_remote_sub_${option.url.hashCode()}",
+              compact = true
+            )
+          }
+        }
+      }
+
+      SectionLabel("Audio")
+      if (session.audioTracks.isEmpty()) {
+        Text(
+          "Audio tracks appear once the TV starts playing.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+      } else {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          items(
+            session.audioTracks,
+            key = { "cast_audio_${it.groupIndex}_${it.trackIndex}" }
+          ) { track ->
+            CinemaChip(
+              label = track.label,
+              selected = track.selected,
+              onClick = { viewModel.setAudio(track) },
+              tag = "cast_remote_audio_${track.groupIndex}_${track.trackIndex}",
+              compact = true
+            )
+          }
+        }
+      }
+
       Button(
-        onClick = onStop,
+        onClick = { viewModel.stop() },
+        modifier = Modifier.fillMaxWidth(),
         colors = androidx.compose.material3.ButtonDefaults.buttonColors(
           containerColor = MaterialTheme.colorScheme.error
         )
       ) {
         Text("Stop casting")
       }
-      TextButton(onClick = onBack) { Text("Close controls") }
       Text(
         "Casting keeps running when you close this screen. Use the notification " +
           "or this screen to stop it.",
@@ -579,6 +800,23 @@ private fun RemoteControls(
       )
     }
   }
+}
+
+private val SPEED_OPTIONS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+
+private fun formatSpeed(speed: Float): String {
+  val text = if (abs(speed - speed.roundToInt()) < 0.01f) {
+    speed.roundToInt().toString()
+  } else {
+    String.format(Locale.US, "%.2f", speed).trimEnd('0').trimEnd('.')
+  }
+  return "$text×"
+}
+
+private fun aspectLabel(mode: AspectMode): String = when (mode) {
+  AspectMode.FIT -> "Fit"
+  AspectMode.FILL -> "Fill"
+  AspectMode.STRETCH -> "Stretch"
 }
 
 private fun phaseLabel(session: CastSessionState): String = when (session.phase) {

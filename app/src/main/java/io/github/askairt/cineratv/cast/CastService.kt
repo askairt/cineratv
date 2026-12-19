@@ -47,10 +47,15 @@ class CastService : Service() {
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    if (intent?.action == ACTION_STOP) {
-      controller.stopCast()
-      stopSelf()
-      return START_NOT_STICKY
+    when (intent?.action) {
+      ACTION_STOP -> {
+        controller.stopCast()
+        stopSelf()
+        return START_NOT_STICKY
+      }
+      ACTION_TOGGLE -> controller.togglePlayPause()
+      ACTION_SEEK_BACK -> controller.seekBy(-30_000L)
+      ACTION_SEEK_FORWARD -> controller.seekBy(30_000L)
     }
     ServiceCompat.startForeground(
       this,
@@ -119,6 +124,25 @@ class CastService : Service() {
       Intent(this, CastService::class.java).setAction(ACTION_STOP),
       flags
     )
+    val toggleIntent = PendingIntent.getService(
+      this,
+      3,
+      Intent(this, CastService::class.java).setAction(ACTION_TOGGLE),
+      flags
+    )
+    val backIntent = PendingIntent.getService(
+      this,
+      4,
+      Intent(this, CastService::class.java).setAction(ACTION_SEEK_BACK),
+      flags
+    )
+    val forwardIntent = PendingIntent.getService(
+      this,
+      5,
+      Intent(this, CastService::class.java).setAction(ACTION_SEEK_FORWARD),
+      flags
+    )
+    val isPlaying = state.session?.isPlaying == true
     return NotificationCompat.Builder(this, CHANNEL_ID)
       .setSmallIcon(R.drawable.ic_cast_notification)
       .setContentTitle(title)
@@ -127,7 +151,14 @@ class CastService : Service() {
       .setOngoing(state.session != null)
       .setOnlyAlertOnce(true)
       .setSilent(true)
-      .addAction(0, "Stop", stopIntent)
+      .addAction(android.R.drawable.ic_media_rew, "Back 30s", backIntent)
+      .addAction(
+        if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+        if (isPlaying) "Pause" else "Play",
+        toggleIntent
+      )
+      .addAction(android.R.drawable.ic_media_ff, "Forward 30s", forwardIntent)
+      .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopIntent)
       .build()
   }
 
@@ -177,6 +208,9 @@ class CastService : Service() {
   companion object {
     const val ACTION_START = "io.github.askairt.cineratv.cast.START"
     const val ACTION_STOP = "io.github.askairt.cineratv.cast.STOP"
+    const val ACTION_TOGGLE = "io.github.askairt.cineratv.cast.TOGGLE"
+    const val ACTION_SEEK_BACK = "io.github.askairt.cineratv.cast.SEEK_BACK"
+    const val ACTION_SEEK_FORWARD = "io.github.askairt.cineratv.cast.SEEK_FORWARD"
     private const val CHANNEL_ID = "cinera_cast"
     private const val NOTIFICATION_ID = 4101
 

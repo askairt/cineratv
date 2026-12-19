@@ -8,6 +8,12 @@ import io.github.askairt.cineratv.cast.protocol.CastProtocol
 import io.github.askairt.cineratv.cast.protocol.PairRequest
 import io.github.askairt.cineratv.cast.protocol.PairResponse
 import io.github.askairt.cineratv.cast.protocol.Play
+import io.github.askairt.cineratv.cast.protocol.AspectMode
+import io.github.askairt.cineratv.cast.protocol.SetAspect
+import io.github.askairt.cineratv.cast.protocol.SetAudio
+import io.github.askairt.cineratv.cast.protocol.SetSpeed
+import io.github.askairt.cineratv.cast.protocol.SetSubtitle
+import io.github.askairt.cineratv.cast.protocol.SetVolume
 import java.net.ServerSocket
 import java.net.URI
 import java.util.concurrent.LinkedBlockingQueue
@@ -128,6 +134,76 @@ class CastServerTest {
     }
   }
 
+  @Test
+  fun controlCommandsReachTheListener() {
+    val identity = FakeIdentity(pairedToken = "saved-token", pairedName = "Test Phone")
+    val speeds = LinkedBlockingQueue<Float>()
+    val volumes = LinkedBlockingQueue<Pair<Float, Boolean>>()
+    val aspects = LinkedBlockingQueue<AspectMode>()
+    val subtitles = LinkedBlockingQueue<String?>()
+    val audios = LinkedBlockingQueue<Pair<Int, Int>>()
+    val port = freePort()
+    val server = CastServer(
+      store = identity,
+      receiverName = "Test TV",
+      listener = object : CastServer.Listener {
+        override fun onPairingChanged() = Unit
+        override fun onControllerConnected(phoneName: String) = Unit
+        override fun onControllerDisconnected() = Unit
+        override fun onPlay(command: Play) = Unit
+        override fun onPause(command: io.github.askairt.cineratv.cast.protocol.Pause) = Unit
+        override fun onResume(command: io.github.askairt.cineratv.cast.protocol.Resume) = Unit
+        override fun onSeek(command: io.github.askairt.cineratv.cast.protocol.Seek) = Unit
+        override fun onSetSpeed(command: SetSpeed) {
+          speeds.add(command.speed)
+        }
+        override fun onSetVolume(command: SetVolume) {
+          volumes.add(command.volume to command.muted)
+        }
+        override fun onSetAspect(command: SetAspect) {
+          aspects.add(command.mode)
+        }
+        override fun onSetSubtitle(command: SetSubtitle) {
+          subtitles.add(command.subtitleUrl)
+        }
+        override fun onSetAudio(command: SetAudio) {
+          audios.add(command.groupIndex to command.trackIndex)
+        }
+        override fun onStop(command: io.github.askairt.cineratv.cast.protocol.Stop) = Unit
+        override fun onServerError(message: String) = Unit
+      },
+      port = port
+    )
+    assertTrue(server.startBlocking())
+    try {
+      val client = TestClient(port)
+      assertTrue(client.connectBlocking(3, TimeUnit.SECONDS))
+      client.send(CastProtocol.encode(AuthRequest("saved-token", "phone-1", "Test Phone")))
+      assertTrue(client.awaitAuthResponse().ok)
+      val session = "session-controls"
+      client.send(CastProtocol.encode(SetSpeed(session, 1.5f)))
+      client.send(CastProtocol.encode(SetVolume(session, 0.4f, muted = true)))
+      client.send(CastProtocol.encode(SetAspect(session, AspectMode.FILL)))
+      client.send(
+        CastProtocol.encode(
+          SetSubtitle(session, "http://phone/sub/1", "application/x-subrip", "en")
+        )
+      )
+      client.send(CastProtocol.encode(SetAudio(session, 2, 1)))
+
+      val speed = speeds.poll(3, TimeUnit.SECONDS)
+      assertNotNull(speed)
+      assertEquals(1.5f, speed!!, 0.001f)
+      assertEquals(0.4f to true, volumes.poll(3, TimeUnit.SECONDS))
+      assertEquals(AspectMode.FILL, aspects.poll(3, TimeUnit.SECONDS))
+      assertEquals("http://phone/sub/1", subtitles.poll(3, TimeUnit.SECONDS))
+      assertEquals(2 to 1, audios.poll(3, TimeUnit.SECONDS))
+      client.close()
+    } finally {
+      server.stop(1000)
+    }
+  }
+
   private fun recordingListener(plays: LinkedBlockingQueue<Play>) =
     object : CastServer.Listener {
       override fun onPairingChanged() = Unit
@@ -136,6 +212,11 @@ class CastServerTest {
       override fun onPause(command: io.github.askairt.cineratv.cast.protocol.Pause) = Unit
       override fun onResume(command: io.github.askairt.cineratv.cast.protocol.Resume) = Unit
       override fun onSeek(command: io.github.askairt.cineratv.cast.protocol.Seek) = Unit
+      override fun onSetSpeed(command: SetSpeed) = Unit
+      override fun onSetVolume(command: SetVolume) = Unit
+      override fun onSetAspect(command: SetAspect) = Unit
+      override fun onSetSubtitle(command: SetSubtitle) = Unit
+      override fun onSetAudio(command: SetAudio) = Unit
       override fun onStop(command: io.github.askairt.cineratv.cast.protocol.Stop) = Unit
       override fun onServerError(message: String) = Unit
       override fun onPlay(command: Play) {
