@@ -7,6 +7,7 @@ import io.github.askairt.cineratv.data.provider.CloudStreamHost
 import io.github.askairt.cineratv.data.provider.ProviderPrefs
 import io.github.askairt.cineratv.data.repository.CineraRepository
 import io.github.askairt.cineratv.data.settings.ThemePrefs
+import io.github.askairt.cineratv.data.settings.HomePrefs
 import io.github.askairt.cineratv.data.stream.StreamPrefs
 import io.github.askairt.cineratv.data.trakt.TraktPrefs
 import io.github.askairt.cineratv.player.TorrentStreamEngine
@@ -24,6 +25,7 @@ class AppContainer(context: Context) {
     // Loaded before the first composition so the saved palette/mode is applied
     // without a flash of the default dark theme.
     ThemePrefs.attach(appContext)
+    HomePrefs.attach(appContext)
     TraktPrefs.attach(appContext)
   }
 

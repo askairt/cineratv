@@ -11,6 +11,7 @@ import io.github.askairt.cineratv.data.local.WatchHistoryEntity
 import io.github.askairt.cineratv.data.network.OpenCinemaCatalog
 import io.github.askairt.cineratv.data.network.StremioProtocolClient
 import io.github.askairt.cineratv.data.provider.CloudStreamResolver
+import io.github.askairt.cineratv.data.settings.HomePrefs
 import io.github.askairt.cineratv.model.AddonDirectoryItem
 import io.github.askairt.cineratv.model.AddonManifest
 import io.github.askairt.cineratv.model.CINEMETA_BASE_URL
@@ -25,6 +26,7 @@ import io.github.askairt.cineratv.data.stream.StreamSortOrder
 import io.github.askairt.cineratv.model.StreamSource
 import io.github.askairt.cineratv.model.StreamQueryState
 import io.github.askairt.cineratv.model.SubtitleTrack
+import java.util.Calendar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -58,6 +60,16 @@ class CineraRepository(
 
     /** Guide links load on the detail page, so they get their own short window. */
     const val WATCH_LINK_WINDOW_MS = 12_000L
+
+    /** (shelf id, display label, Cinemeta genre) for the optional Home rows. */
+    val HOME_GENRE_SHELVES = listOf(
+      Triple("action", "Action", "Action"),
+      Triple("comedy", "Comedy", "Comedy"),
+      Triple("scifi", "Sci-Fi", "Sci-Fi"),
+      Triple("horror", "Horror", "Horror"),
+      Triple("drama", "Drama", "Drama"),
+      Triple("romance", "Romance", "Romance")
+    )
   }
 
   val libraryItems: Flow<List<MediaItem>> = libraryDao.observeLibrary().map { list ->
@@ -121,6 +133,7 @@ class CineraRepository(
   }
 
   suspend fun loadHomeShelves(): List<CatalogShelf> = coroutineScope {
+    val settings = HomePrefs.settings.value
     val openCinemaShelf = CatalogShelf(
       id = "open_cinema",
       title = "Open Cinema • Ready to Stream",
@@ -128,24 +141,85 @@ class CineraRepository(
       items = OpenCinemaCatalog.getMediaItems()
     )
 
-    val popularMoviesDeferred = async {
-      protocolClient.fetchCatalog(CINEMETA_BASE_URL, MediaType.MOVIE, "top").getOrDefault(emptyList())
+    val popularMoviesTask = if (settings.showTrending) {
+      async {
+        protocolClient.fetchCatalog(CINEMETA_BASE_URL, MediaType.MOVIE, "top")
+          .getOrDefault(emptyList())
+          .take(24)
+      }
+    } else {
+      null
     }
-    val popularSeriesDeferred = async {
-      protocolClient.fetchCatalog(CINEMETA_BASE_URL, MediaType.SERIES, "top").getOrDefault(emptyList())
+    val popularSeriesTask = if (settings.showTrending) {
+      async {
+        protocolClient.fetchCatalog(CINEMETA_BASE_URL, MediaType.SERIES, "top")
+          .getOrDefault(emptyList())
+          .take(24)
+      }
+    } else {
+      null
     }
-    val featuredMoviesDeferred = async {
-      protocolClient.fetchCatalog(CINEMETA_BASE_URL, MediaType.MOVIE, "imdbRating").getOrDefault(emptyList())
+    val ratedMoviesTask = if (settings.showTopRated) {
+      async {
+        protocolClient.fetchCatalog(CINEMETA_BASE_URL, MediaType.MOVIE, "imdbRating")
+          .getOrDefault(emptyList())
+          .take(24)
+      }
+    } else {
+      null
     }
-    val featuredSeriesDeferred = async {
-      protocolClient.fetchCatalog(CINEMETA_BASE_URL, MediaType.SERIES, "imdbRating").getOrDefault(emptyList())
+    val ratedSeriesTask = if (settings.showTopRated) {
+      async {
+        protocolClient.fetchCatalog(CINEMETA_BASE_URL, MediaType.SERIES, "imdbRating")
+          .getOrDefault(emptyList())
+          .take(24)
+      }
+    } else {
+      null
+    }
+    val currentYear = Calendar.getInstance().get(Calendar.YEAR)
+    val newMoviesTask = if (settings.showNewReleases) {
+      async { loadNewShelf(MediaType.MOVIE, currentYear) }
+    } else {
+      null
+    }
+    val newSeriesTask = if (settings.showNewReleases) {
+      async { loadNewShelf(MediaType.SERIES, currentYear) }
+    } else {
+      null
+    }
+    val kidsTask = if (settings.showKids) {
+      async {
+        buildMixedGenreShelf(
+          id = "kids",
+          title = "Kids",
+          subtitle = "Family & animation picks",
+          genres = listOf("Family", "Animation")
+        )
+      }
+    } else {
+      null
+    }
+    val genreTasks = if (settings.showGenreShelves) {
+      HOME_GENRE_SHELVES.map { (id, label, genre) ->
+        async {
+          buildMixedGenreShelf(
+            id = "genre_$id",
+            title = "$label · Movies & Series",
+            subtitle = "Popular $label titles",
+            genres = listOf(genre)
+          )
+        }
+      }
+    } else {
+      emptyList()
     }
 
     val shelves = mutableListOf<CatalogShelf>()
-    val popularMovies = popularMoviesDeferred.await().take(24)
-    val popularSeries = popularSeriesDeferred.await().take(24)
-    val ratedMovies = featuredMoviesDeferred.await().take(24)
-    val ratedSeries = featuredSeriesDeferred.await().take(24)
+    val popularMovies = popularMoviesTask?.await().orEmpty()
+    val popularSeries = popularSeriesTask?.await().orEmpty()
+    val ratedMovies = ratedMoviesTask?.await().orEmpty()
+    val ratedSeries = ratedSeriesTask?.await().orEmpty()
 
     if (popularMovies.isNotEmpty()) {
       shelves.add(CatalogShelf("popular_movies", "Popular Movies", "Trending on Cinemeta", popularMovies))
@@ -153,15 +227,79 @@ class CineraRepository(
     if (popularSeries.isNotEmpty()) {
       shelves.add(CatalogShelf("popular_series", "Popular TV Shows", "Trending series & episodes", popularSeries))
     }
-    shelves.add(openCinemaShelf)
+    newMoviesTask?.await()?.let { shelves.add(it) }
+    newSeriesTask?.await()?.let { shelves.add(it) }
+    kidsTask?.await()?.let { shelves.add(it) }
+    if (settings.showOpenCinema) shelves.add(openCinemaShelf)
     if (ratedMovies.isNotEmpty()) {
       shelves.add(CatalogShelf("top_movies", "Top Rated Movies", "Highest IMDb ratings", ratedMovies))
     }
     if (ratedSeries.isNotEmpty()) {
       shelves.add(CatalogShelf("top_series", "Top Rated Series", "Critically acclaimed television", ratedSeries))
     }
+    genreTasks.forEach { task -> task.await()?.let { shelves.add(it) } }
 
     shelves
+  }
+
+  private suspend fun loadNewShelf(type: MediaType, year: Int): CatalogShelf? {
+    var usedYear = year
+    var items = protocolClient.fetchCatalog(
+      CINEMETA_BASE_URL,
+      type,
+      "year",
+      genre = year.toString()
+    ).getOrDefault(emptyList())
+    if (items.isEmpty()) {
+      usedYear = year - 1
+      items = protocolClient.fetchCatalog(
+        CINEMETA_BASE_URL,
+        type,
+        "year",
+        genre = usedYear.toString()
+      ).getOrDefault(emptyList())
+    }
+    if (items.isEmpty()) return null
+    val label = if (type == MediaType.MOVIE) "New Movies" else "New Series"
+    return CatalogShelf(
+      id = "new_${type.apiValue}",
+      title = "$label ($usedYear)",
+      subtitle = "Fresh releases from $usedYear",
+      items = items.take(24)
+    )
+  }
+
+  private suspend fun buildMixedGenreShelf(
+    id: String,
+    title: String,
+    subtitle: String,
+    genres: List<String>
+  ): CatalogShelf? = coroutineScope {
+    val moviesDeferred = async { fetchByGenres(MediaType.MOVIE, genres) }
+    val seriesDeferred = async { fetchByGenres(MediaType.SERIES, genres) }
+    val items = interleave(moviesDeferred.await(), seriesDeferred.await()).take(24)
+    if (items.isEmpty()) null else CatalogShelf(id, title, subtitle, items)
+  }
+
+  private suspend fun fetchByGenres(type: MediaType, genres: List<String>): List<MediaItem> {
+    val seen = linkedMapOf<String, MediaItem>()
+    for (genre in genres) {
+      protocolClient.fetchCatalog(CINEMETA_BASE_URL, type, "top", genre = genre)
+        .getOrDefault(emptyList())
+        .forEach { seen.putIfAbsent(it.id, it) }
+    }
+    return seen.values.toList()
+  }
+
+  private fun interleave(first: List<MediaItem>, second: List<MediaItem>): List<MediaItem> {
+    val out = mutableListOf<MediaItem>()
+    val seen = mutableSetOf<String>()
+    val count = maxOf(first.size, second.size)
+    for (i in 0 until count) {
+      first.getOrNull(i)?.let { if (seen.add(it.id)) out.add(it) }
+      second.getOrNull(i)?.let { if (seen.add(it.id)) out.add(it) }
+    }
+    return out
   }
 
   suspend fun discoverCatalog(
@@ -170,6 +308,28 @@ class CineraRepository(
     genre: String? = null
   ): Result<List<MediaItem>> {
     val cleanQuery = query.trim()
+    val selectedGenre = genre?.takeIf { it.isNotBlank() && it != "All" }
+    if (cleanQuery.isBlank() && selectedGenre == "Kids") {
+      return runCatching {
+        val family = protocolClient.fetchCatalog(
+          CINEMETA_BASE_URL,
+          type,
+          "top",
+          genre = "Family"
+        ).getOrDefault(emptyList())
+        val animation = protocolClient.fetchCatalog(
+          CINEMETA_BASE_URL,
+          type,
+          "top",
+          genre = "Animation"
+        ).getOrDefault(emptyList())
+        val combined = (family + animation)
+          .distinctBy { it.id }
+          .sortedByDescending { it.imdbRating.toFloatOrNull() ?: 0f }
+        if (combined.isEmpty()) error("No titles found for Kids")
+        combined
+      }
+    }
     val openMatches = if (type == MediaType.MOVIE && genre == null) {
       OpenCinemaCatalog.search(cleanQuery)
     } else {
@@ -181,7 +341,7 @@ class CineraRepository(
       type = type,
       catalogId = "top",
       searchQuery = cleanQuery.takeIf { it.isNotBlank() },
-      genre = genre?.takeIf { it.isNotBlank() && it != "All" }
+      genre = selectedGenre
     )
 
     return remoteResult.map { remote ->

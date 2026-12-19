@@ -4,6 +4,20 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-19
+
+### Added
+
+- **Richer Home shelves.** Besides Popular and Top Rated, Home can show New
+  Movies/Series for the current year, a Kids row (Family + Animation) and genre
+  rows for Action, Comedy, Sci-Fi, Horror, Drama and Romance that mix movies and
+  series. **Settings → Home** controls which groups appear.
+- **Rotating hero banner.** The Home banner now rotates every 10 seconds. Choose
+  **Trending** (cycles the popular movie/series pool) or **Random** (picks from
+  all enabled shelves). Focusing a shelf card pins that title for 25 seconds.
+- **Discover → Kids** category, combining Cinemeta Family and Animation titles
+  sorted by IMDb rating.
+
 ## [1.5.0] - 2026-12-19
 
 ### Added

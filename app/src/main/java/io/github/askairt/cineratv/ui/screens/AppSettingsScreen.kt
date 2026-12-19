@@ -67,6 +67,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.askairt.cineratv.BuildConfig
 import io.github.askairt.cineratv.data.provider.LinkCache
+import io.github.askairt.cineratv.data.settings.HeroMode
+import io.github.askairt.cineratv.data.settings.HomePrefs
 import io.github.askairt.cineratv.data.settings.ThemeMode
 import io.github.askairt.cineratv.data.settings.ThemePrefs
 import io.github.askairt.cineratv.data.trakt.TraktHistoryItem
@@ -103,6 +105,7 @@ fun AppSettingsScreen(
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val castState by castViewModel.uiState.collectAsStateWithLifecycle()
+  val homeSettings by HomePrefs.settings.collectAsStateWithLifecycle()
   var showCastDialog by remember { mutableStateOf(false) }
   val context = LocalContext.current
   val dark = ThemePrefs.isDark(context)
@@ -209,6 +212,87 @@ fun AppSettingsScreen(
             modifier = Modifier.testTag("settings_theme_summary")
           )
         }
+      }
+    }
+
+    // 2. Home shelves and hero banner
+    item(key = "settings_home_card") {
+      SettingsCard(title = "Home", tag = "settings_home_card") {
+        Text(
+          text = "The hero banner rotates through trending titles or random picks " +
+            "from the shelves you enable. Focusing a shelf title pins it for a while.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+          text = "Hero banner",
+          style = MaterialTheme.typography.titleMedium,
+          color = MaterialTheme.colorScheme.onSurface
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          items(HeroMode.entries.toList(), key = { "home_hero_${it.name}" }) { mode ->
+            CinemaChip(
+              label = mode.label,
+              selected = homeSettings.heroMode == mode,
+              onClick = { HomePrefs.setHeroMode(mode) },
+              tag = "settings_home_hero_${mode.name.lowercase()}",
+              compact = true
+            )
+          }
+        }
+        Text(
+          text = "Shelves",
+          style = MaterialTheme.typography.titleMedium,
+          color = MaterialTheme.colorScheme.onSurface
+        )
+        FlowRow(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          HomeShelfToggle(
+            label = "Trending",
+            selected = homeSettings.showTrending,
+            tag = "settings_home_trending",
+            onChange = HomePrefs::setShowTrending
+          )
+          HomeShelfToggle(
+            label = "Top Rated",
+            selected = homeSettings.showTopRated,
+            tag = "settings_home_top_rated",
+            onChange = HomePrefs::setShowTopRated
+          )
+          HomeShelfToggle(
+            label = "New Releases",
+            selected = homeSettings.showNewReleases,
+            tag = "settings_home_new_releases",
+            onChange = HomePrefs::setShowNewReleases
+          )
+          HomeShelfToggle(
+            label = "Genre Shelves",
+            selected = homeSettings.showGenreShelves,
+            tag = "settings_home_genres",
+            onChange = HomePrefs::setShowGenreShelves
+          )
+          HomeShelfToggle(
+            label = "Kids",
+            selected = homeSettings.showKids,
+            tag = "settings_home_kids",
+            onChange = HomePrefs::setShowKids
+          )
+          HomeShelfToggle(
+            label = "Open Cinema",
+            selected = homeSettings.showOpenCinema,
+            tag = "settings_home_open_cinema",
+            onChange = HomePrefs::setShowOpenCinema
+          )
+        }
+        Text(
+          text = "Genre shelves add Action, Comedy, Sci-Fi, Horror, Drama and " +
+            "Romance rows (movies and series mixed). Kids mixes Family and Animation.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
       }
     }
 
@@ -789,6 +873,22 @@ private fun openExternalUrl(context: android.content.Context, url: String) {
 }
 
 /** Shared card shell so every settings section has the same surface and padding. */
+@Composable
+private fun HomeShelfToggle(
+  label: String,
+  selected: Boolean,
+  tag: String,
+  onChange: (Boolean) -> Unit
+) {
+  CinemaChip(
+    label = label,
+    selected = selected,
+    onClick = { onChange(!selected) },
+    tag = tag,
+    compact = true
+  )
+}
+
 @Composable
 private fun SettingsCard(
   title: String,

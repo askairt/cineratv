@@ -21,6 +21,9 @@ streaming addons, and play — with a lean, gesture-driven player that works on 
   mode/speed/episode settings.
 - **Customisable subtitles** — colour, size and background presets that persist,
   with correct "Off" that also silences embedded captions.
+- **Configurable Home & Discover** — toggle Trending, Top Rated, New Releases,
+  Kids and genre shelves in Settings → Home; choose a Trending or Random
+  rotating hero banner; Discover has a Kids category.
 - **Picture-in-picture** on phones; Android TV leanback launcher support.
 
 ## Download

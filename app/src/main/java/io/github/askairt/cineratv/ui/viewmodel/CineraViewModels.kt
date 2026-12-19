@@ -15,6 +15,8 @@ import io.github.askairt.cineratv.data.provider.ProviderEntry
 import io.github.askairt.cineratv.data.provider.ProviderPrefs
 import io.github.askairt.cineratv.data.provider.ProviderRepo
 import io.github.askairt.cineratv.data.repository.CineraRepository
+import io.github.askairt.cineratv.data.settings.HeroMode
+import io.github.askairt.cineratv.data.settings.HomePrefs
 import io.github.askairt.cineratv.data.stream.StreamLens
 import io.github.askairt.cineratv.data.stream.StreamPrefs
 import io.github.askairt.cineratv.data.stream.StreamSortOrder
@@ -41,13 +43,18 @@ import io.github.askairt.cineratv.player.TorrentStreamState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.random.Random
 
 data class HomeUiState(
   val isLoading: Boolean = true,
@@ -66,22 +73,49 @@ class HomeViewModel(private val repository: CineraRepository) : ViewModel() {
   val libraryItems: StateFlow<List<MediaItem>> = repository.libraryItems
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+  private var trendingCandidates: List<MediaItem> = emptyList()
+  private var allCandidates: List<MediaItem> = emptyList()
+  private var heroIndex = 0
+  private var refreshJob: Job? = null
+  @Volatile private var heroPinnedAtMs = 0L
+
   init {
     refresh()
+    viewModelScope.launch {
+      HomePrefs.settings.drop(1).collect { refresh() }
+    }
+    startHeroRotation()
   }
 
   fun refresh() {
-    viewModelScope.launch {
+    refreshJob?.cancel()
+    refreshJob = viewModelScope.launch {
       _uiState.update { it.copy(isLoading = true, errorMessage = null) }
       try {
         val shelves = repository.loadHomeShelves()
-        val initialFeatured = shelves.firstOrNull()?.items?.firstOrNull()
+        val settings = HomePrefs.settings.value
+        trendingCandidates = shelves
+          .filter { it.id == "popular_movies" || it.id == "popular_series" }
+          .flatMap { it.items }
+          .distinctBy { it.id }
+        allCandidates = shelves
+          .filter { it.id != "open_cinema" }
+          .flatMap { it.items }
+          .distinctBy { it.id }
+        val initialFeatured = pickHero(settings.heroMode)
+        val anyShelfEnabled = settings.showTrending || settings.showTopRated ||
+          settings.showNewReleases || settings.showGenreShelves ||
+          settings.showKids || settings.showOpenCinema
         _uiState.update {
           it.copy(
             isLoading = false,
             shelves = shelves,
-            featuredItem = it.featuredItem ?: initialFeatured,
-            errorMessage = if (shelves.isEmpty()) "Unable to load catalogs. Check your internet connection." else null
+            featuredItem = initialFeatured ?: it.featuredItem,
+            errorMessage = if (shelves.isEmpty() && anyShelfEnabled) {
+              "Unable to load catalogs. Check your internet connection."
+            } else {
+              null
+            }
           )
         }
       } catch (e: Throwable) {
@@ -93,7 +127,54 @@ class HomeViewModel(private val repository: CineraRepository) : ViewModel() {
   }
 
   fun onItemFocused(item: MediaItem) {
+    heroPinnedAtMs = System.currentTimeMillis()
     _uiState.update { it.copy(featuredItem = item) }
+  }
+
+  private fun pickHero(mode: HeroMode): MediaItem? {
+    val pool = when (mode) {
+      HeroMode.RANDOM -> allCandidates
+      HeroMode.TRENDING -> trendingCandidates.ifEmpty { allCandidates }
+    }
+    if (pool.isEmpty()) return null
+    return when (mode) {
+      HeroMode.RANDOM -> pool[Random.nextInt(pool.size)]
+      HeroMode.TRENDING -> pool[0]
+    }
+  }
+
+  private fun startHeroRotation() {
+    viewModelScope.launch {
+      while (isActive) {
+        delay(HERO_ROTATE_MS)
+        if (System.currentTimeMillis() - heroPinnedAtMs < HERO_PIN_MS) continue
+        if (_uiState.value.isLoading) continue
+        val mode = HomePrefs.settings.value.heroMode
+        val pool = when (mode) {
+          HeroMode.RANDOM -> allCandidates
+          HeroMode.TRENDING -> trendingCandidates.ifEmpty { allCandidates }
+        }
+        if (pool.isEmpty()) continue
+        val current = _uiState.value.featuredItem
+        val next = if (mode == HeroMode.RANDOM) {
+          if (pool.size == 1) {
+            pool[0]
+          } else {
+            var candidate = pool[Random.nextInt(pool.size)]
+            while (candidate.id == current?.id) {
+              candidate = pool[Random.nextInt(pool.size)]
+            }
+            candidate
+          }
+        } else {
+          heroIndex = (heroIndex + 1) % pool.size
+          pool[heroIndex]
+        }
+        if (next.id != current?.id) {
+          _uiState.update { it.copy(featuredItem = next) }
+        }
+      }
+    }
   }
 
   fun toggleLibrary(item: MediaItem) {
@@ -105,6 +186,11 @@ class HomeViewModel(private val repository: CineraRepository) : ViewModel() {
 
   fun removeContinueWatching(key: String) {
     viewModelScope.launch { repository.removeWatchHistoryItem(key) }
+  }
+
+  private companion object {
+    const val HERO_ROTATE_MS = 10_000L
+    const val HERO_PIN_MS = 25_000L
   }
 }
 
@@ -119,7 +205,7 @@ data class DiscoverUiState(
 
 class DiscoverViewModel(private val repository: CineraRepository) : ViewModel() {
   val genres = listOf(
-    "All", "Action", "Adventure", "Animation", "Comedy",
+    "All", "Kids", "Action", "Adventure", "Animation", "Comedy",
     "Crime", "Documentary", "Drama", "Fantasy", "Horror", "Sci-Fi", "Thriller"
   )
 
