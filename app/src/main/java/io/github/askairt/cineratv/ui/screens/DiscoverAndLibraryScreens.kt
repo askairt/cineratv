@@ -76,6 +76,7 @@ fun DiscoverScreen(
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val pad = if (isWideLayout) 28.dp else 16.dp
   var categoryMenuExpanded by remember { mutableStateOf(false) }
+  var providerMenuExpanded by remember { mutableStateOf(false) }
 
   Column(
     modifier = modifier
@@ -268,6 +269,141 @@ fun DiscoverScreen(
                   categoryMenuExpanded = false
                   viewModel.selectGenre(genre)
                 }
+              )
+            }
+          }
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        Text(
+          text = "Source",
+          style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Box {
+          Surface(
+            modifier = Modifier
+              .clip(RoundedCornerShape(10.dp))
+              .clickable { providerMenuExpanded = true }
+              .testTag("discover_provider_dropdown"),
+            shape = RoundedCornerShape(10.dp),
+            color = CinemaSurfaceHigh,
+            border = BorderStroke(
+              1.dp,
+              if (state.selectedProvider != null) ProjectorAmber else CinemaOutline
+            )
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+              Text(
+                text = state.selectedProvider ?: "Cinemeta",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (state.selectedProvider != null) {
+                  ProjectorAmber
+                } else {
+                  MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+              )
+              Icon(
+                imageVector = Icons.Filled.ArrowDropDown,
+                contentDescription = "Select source",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+              )
+            }
+          }
+
+          DropdownMenu(
+            expanded = providerMenuExpanded,
+            onDismissRequest = { providerMenuExpanded = false },
+            modifier = Modifier.background(CinemaSurface)
+          ) {
+            DropdownMenuItem(
+              text = {
+                Text(
+                  text = "Cinemeta",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = if (state.selectedProvider == null) {
+                    ProjectorAmber
+                  } else {
+                    MaterialTheme.colorScheme.onSurface
+                  }
+                )
+              },
+              trailingIcon = {
+                if (state.selectedProvider == null) {
+                  Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = ProjectorAmber,
+                    modifier = Modifier.size(16.dp)
+                  )
+                }
+              },
+              onClick = {
+                providerMenuExpanded = false
+                viewModel.selectProvider(null)
+              }
+            )
+            state.providerFilters.forEach { provider ->
+              val isSelected = state.selectedProvider == provider
+              DropdownMenuItem(
+                text = {
+                  Text(
+                    text = provider,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isSelected) ProjectorAmber else MaterialTheme.colorScheme.onSurface
+                  )
+                },
+                trailingIcon = {
+                  if (isSelected) {
+                    Icon(
+                      imageVector = Icons.Filled.Check,
+                      contentDescription = null,
+                      tint = ProjectorAmber,
+                      modifier = Modifier.size(16.dp)
+                    )
+                  }
+                },
+                onClick = {
+                  providerMenuExpanded = false
+                  viewModel.selectProvider(provider)
+                }
+              )
+            }
+            if (state.providerFilters.isEmpty()) {
+              DropdownMenuItem(
+                text = {
+                  Text(
+                    text = "No plugins loaded — tap to refresh",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                  )
+                },
+                onClick = {
+                  providerMenuExpanded = false
+                  viewModel.refreshProviderFilters()
+                }
+              )
+            }
+            if (state.providerFilters.isNotEmpty()) {
+              Text(
+                text = "Stream-only addons such as Torrentio have no catalogue and cannot filter Discover.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                  .padding(horizontal = 12.dp, vertical = 8.dp)
+                  .width(240.dp)
               )
             }
           }

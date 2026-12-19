@@ -198,12 +198,17 @@ data class DiscoverUiState(
   val selectedType: MediaType = MediaType.MOVIE,
   val query: String = "",
   val selectedGenre: String = "All",
+  val selectedProvider: String? = null,
+  val providerFilters: List<String> = emptyList(),
   val isLoading: Boolean = true,
   val items: List<MediaItem> = emptyList(),
   val errorMessage: String? = null
 )
 
-class DiscoverViewModel(private val repository: CineraRepository) : ViewModel() {
+class DiscoverViewModel(
+  private val repository: CineraRepository,
+  private val appContext: android.content.Context
+) : ViewModel() {
   val genres = listOf(
     "All", "Kids", "Action", "Adventure", "Animation", "Comedy",
     "Crime", "Documentary", "Drama", "Fantasy", "Horror", "Sci-Fi", "Thriller"
@@ -215,6 +220,7 @@ class DiscoverViewModel(private val repository: CineraRepository) : ViewModel() 
   private var searchJob: Job? = null
 
   init {
+    refreshProviderFilters()
     loadCatalog()
   }
 
@@ -226,6 +232,30 @@ class DiscoverViewModel(private val repository: CineraRepository) : ViewModel() 
   fun selectGenre(genre: String) {
     _uiState.update { it.copy(selectedGenre = genre, query = "") }
     loadCatalog()
+  }
+
+  fun selectProvider(provider: String?) {
+    _uiState.update { it.copy(selectedProvider = provider) }
+    loadCatalog()
+  }
+
+  /** Installed CloudStream plugins can be used as a Discover filter. */
+  fun refreshProviderFilters() {
+    viewModelScope.launch {
+      runCatching {
+        if (CloudStreamResolver.enabledProviders().isEmpty()) {
+          CloudStreamHost.boot(appContext)
+          CloudStreamHost.loadInstalled(appContext)
+        }
+      }
+      val filters = repository.providerFilters()
+      _uiState.update { state ->
+        state.copy(
+          providerFilters = filters,
+          selectedProvider = state.selectedProvider?.takeIf { it in filters }
+        )
+      }
+    }
   }
 
   fun updateQuery(query: String) {
@@ -249,7 +279,8 @@ class DiscoverViewModel(private val repository: CineraRepository) : ViewModel() 
       val result = repository.discoverCatalog(
         type = state.selectedType,
         query = state.query,
-        genre = state.selectedGenre.takeIf { it != "All" }
+        genre = state.selectedGenre.takeIf { it != "All" },
+        provider = state.selectedProvider
       )
       result.onSuccess { items ->
         _uiState.update { it.copy(isLoading = false, items = items) }
@@ -1740,7 +1771,8 @@ class CineraViewModelFactory(
   @Suppress("UNCHECKED_CAST")
   override fun <T : ViewModel> create(modelClass: Class<T>): T = when {
     modelClass.isAssignableFrom(HomeViewModel::class.java) -> HomeViewModel(repository) as T
-    modelClass.isAssignableFrom(DiscoverViewModel::class.java) -> DiscoverViewModel(repository) as T
+    modelClass.isAssignableFrom(DiscoverViewModel::class.java) ->
+      DiscoverViewModel(repository, appContext) as T
     modelClass.isAssignableFrom(DetailViewModel::class.java) -> DetailViewModel(repository) as T
     modelClass.isAssignableFrom(AddonsAndMagnetViewModel::class.java) ->
       AddonsAndMagnetViewModel(repository, torrentEngine, appContext) as T

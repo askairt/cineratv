@@ -3,8 +3,10 @@ package io.github.askairt.cineratv.data.provider
 import com.lagradost.cloudstream3.APIHolder
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.MainPageRequest
 import com.lagradost.cloudstream3.MovieLoadResponse
 import com.lagradost.cloudstream3.SearchResponse
+import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.TvSeriesLoadResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
@@ -73,6 +75,77 @@ object CloudStreamResolver {
   /** Loaded providers the user has not disabled. */
   fun enabledProviders(): List<MainAPI> =
     APIHolder.apis.filter { api -> ProviderPrefs.isEnabledByName(api.name) }
+
+  /** Enabled plugin names, for the Discover source filter. */
+  fun enabledProviderNames(): List<String> =
+    enabledProviders().map { it.name }.filter { it.isNotBlank() }.distinct().sorted()
+
+  /**
+   * Titles a provider currently advertises for Discover. A non-blank [query]
+   * uses the provider's search; otherwise its main-page rows are read. The
+   * result is only used to intersect with Cinemeta, so titles are enough.
+   */
+  suspend fun providerTitles(
+    providerName: String,
+    query: String,
+    wantSeries: Boolean
+  ): List<String> = withContext(Dispatchers.IO) {
+    val api = enabledProviders().firstOrNull { it.name == providerName }
+      ?: error("$providerName is not installed or is disabled")
+    val hits = mutableListOf<SearchResponse>()
+    if (query.isNotBlank()) {
+      val result = withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
+        runCatching {
+          val paged = api.search(query, 1)
+          if (paged != null) {
+            paged.items
+          } else {
+            api.search(query).orEmpty()
+          }
+        }.getOrNull()
+      }.orEmpty()
+      hits.addAll(result)
+    } else {
+      val pages = api.mainPage.filter { it.data.isNotBlank() || it.name.isNotBlank() }.take(8)
+      if (pages.isNotEmpty()) {
+        val fromPages = coroutineScope {
+          pages.map { page ->
+            async {
+              withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
+                runCatching {
+                  api.getMainPage(
+                    1,
+                    MainPageRequest(page.name, page.data, page.horizontalImages)
+                  )
+                }.getOrNull()
+              }?.items?.flatMap { it.list }.orEmpty()
+            }
+          }.awaitAll()
+        }
+        hits.addAll(fromPages.flatten())
+      }
+    }
+    hits
+      .filter { providerTypeMatches(it.type, wantSeries) }
+      .map { it.name }
+      .filter { it.isNotBlank() }
+      .distinct()
+  }
+
+  private fun providerTypeMatches(type: TvType?, wantSeries: Boolean): Boolean = when (type) {
+    null -> true
+    TvType.Movie,
+    TvType.AnimeMovie,
+    TvType.Documentary,
+    TvType.Torrent,
+    TvType.Others -> !wantSeries
+    TvType.TvSeries,
+    TvType.Anime,
+    TvType.OVA,
+    TvType.Cartoon,
+    TvType.AsianDrama -> wantSeries
+    else -> true
+  }
 
   private fun describe(err: Throwable): String =
     err.message?.takeIf { it.isNotBlank() } ?: err::class.java.simpleName
@@ -321,4 +394,21 @@ object CloudStreamResolver {
     val union = aGrams.union(bGrams).size.toDouble()
     return if (union == 0.0) 0.0 else aGrams.intersect(bGrams).size / union
   }
+}
+
+/**
+ * Provider results and Cinemeta titles are matched by name, so strip case,
+ * punctuation and a trailing year before comparing. Keeping this exact avoids
+ * treating "Dune" as "Dune: Part Two".
+ */
+internal fun normalizeCatalogTitle(value: String): String =
+  value.lowercase()
+    .replace(Regex("\\((19|20)\\d{2}\\)"), " ")
+    .replace(Regex("[^a-z0-9]+"), " ")
+    .trim()
+
+internal fun catalogTitleMatches(cinemaTitle: String, providerTitle: String): Boolean {
+  val left = normalizeCatalogTitle(cinemaTitle)
+  val right = normalizeCatalogTitle(providerTitle)
+  return left.isNotBlank() && left == right
 }

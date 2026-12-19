@@ -23,7 +23,8 @@ streaming addons, and play — with a lean, gesture-driven player that works on 
   with correct "Off" that also silences embedded captions.
 - **Configurable Home & Discover** — toggle Trending, Top Rated, New Releases,
   Kids and genre shelves in Settings → Home; choose a Trending or Random
-  rotating hero banner; Discover has a Kids category.
+  rotating hero banner; Discover has a Kids category and a source filter for
+  installed CloudStream plugins.
 - **Picture-in-picture** on phones; Android TV leanback launcher support.
 
 ## Download

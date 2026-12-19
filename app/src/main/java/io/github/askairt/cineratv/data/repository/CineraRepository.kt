@@ -11,6 +11,7 @@ import io.github.askairt.cineratv.data.local.WatchHistoryEntity
 import io.github.askairt.cineratv.data.network.OpenCinemaCatalog
 import io.github.askairt.cineratv.data.network.StremioProtocolClient
 import io.github.askairt.cineratv.data.provider.CloudStreamResolver
+import io.github.askairt.cineratv.data.provider.catalogTitleMatches
 import io.github.askairt.cineratv.data.settings.HomePrefs
 import io.github.askairt.cineratv.model.AddonDirectoryItem
 import io.github.askairt.cineratv.model.AddonManifest
@@ -305,7 +306,8 @@ class CineraRepository(
   suspend fun discoverCatalog(
     type: MediaType,
     query: String = "",
-    genre: String? = null
+    genre: String? = null,
+    provider: String? = null
   ): Result<List<MediaItem>> {
     val cleanQuery = query.trim()
     val selectedGenre = genre?.takeIf { it.isNotBlank() && it != "All" }
@@ -344,7 +346,7 @@ class CineraRepository(
       genre = selectedGenre
     )
 
-    return remoteResult.map { remote ->
+    val baseResult = remoteResult.map { remote ->
       if (cleanQuery.isNotBlank()) {
         (openMatches + remote).distinctBy { it.id }
       } else {
@@ -353,7 +355,24 @@ class CineraRepository(
     }.recoverCatching { err ->
       if (openMatches.isNotEmpty()) openMatches else throw err
     }
+
+    if (provider.isNullOrBlank()) return baseResult
+    return baseResult.mapCatching { items ->
+      val titles = CloudStreamResolver.providerTitles(
+        providerName = provider,
+        query = cleanQuery,
+        wantSeries = type == MediaType.SERIES
+      )
+      if (titles.isEmpty()) {
+        error("$provider has no titles for this filter")
+      }
+      items.filter { item ->
+        titles.any { title -> catalogTitleMatches(item.title, title) }
+      }
+    }
   }
+
+  fun providerFilters(): List<String> = CloudStreamResolver.enabledProviderNames()
 
   suspend fun loadDetail(type: MediaType, id: String): Result<MediaDetail> {
     OpenCinemaCatalog.getDetailById(id)?.let { return Result.success(it) }

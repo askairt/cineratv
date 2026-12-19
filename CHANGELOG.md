@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   all enabled shelves). Focusing a shelf card pins that title for 25 seconds.
 - **Discover → Kids** category, combining Cinemeta Family and Animation titles
   sorted by IMDb rating.
+- **Discover source filter.** Pick an installed CloudStream plugin (Streamplay,
+  Dubindo, Layarkaca, …) to keep only Cinemeta titles that plugin currently
+  lists in its search or main page. Torrentio is stream-only and exposes no
+  catalogue, so it cannot be used as a Discover filter.
 
 ## [1.5.0] - 2026-12-19
 
