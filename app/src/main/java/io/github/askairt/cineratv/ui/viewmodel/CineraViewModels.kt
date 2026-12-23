@@ -9,6 +9,8 @@ import io.github.askairt.cineratv.data.local.RecentStreamEntity
 import io.github.askairt.cineratv.data.local.WatchHistoryEntity
 import io.github.askairt.cineratv.data.network.CastPortraitResolver
 import io.github.askairt.cineratv.data.network.TrailerStreamResolver
+import io.github.askairt.cineratv.data.network.TriviaFact
+import io.github.askairt.cineratv.data.network.TriviaResolver
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -29,6 +31,7 @@ import io.github.askairt.cineratv.data.update.AppUpdateManager
 import io.github.askairt.cineratv.data.update.AppUpdateParser
 import io.github.askairt.cineratv.data.update.UpdateInfo
 import io.github.askairt.cineratv.model.AddonDirectoryItem
+import io.github.askairt.cineratv.model.CastMember
 import io.github.askairt.cineratv.model.CatalogShelf
 import io.github.askairt.cineratv.model.EpisodeItem
 import io.github.askairt.cineratv.model.HomeUpNextItem
@@ -1311,7 +1314,15 @@ data class PlayerUiState(
   /** Media/episode id the drawer list belongs to, so a new title starts clean. */
   val watchStreamsKey: String? = null,
   /** The stream currently being played, so the drawer can mark it. */
-  val activeStreamId: String? = null
+  val activeStreamId: String? = null,
+  /** Lazily resolved X-Ray cast credits for the current playback title. */
+  val xrayCast: List<CastMember> = emptyList(),
+  /** Lazily resolved X-Ray production/trivia notes for the current title. */
+  val xrayTrivia: List<TriviaFact> = emptyList(),
+  val xrayCastLoading: Boolean = false,
+  val xrayTriviaLoading: Boolean = false,
+  /** Title key the X-Ray payload belongs to, so stale loads are dropped. */
+  val xrayKey: String? = null
 )
 
 class PlayerViewModel(
@@ -1328,6 +1339,7 @@ class PlayerViewModel(
   private var episodesJob: Job? = null
   private var episodeStreamsJob: Job? = null
   private var watchStreamsJob: Job? = null
+  private var xrayJob: Job? = null
 
   /**
    * Starts playback of [request]. [activeStreamId] identifies the picker row
@@ -1340,6 +1352,7 @@ class PlayerViewModel(
     torrentEngine.stopStream()
     subtitleJob?.cancel()
     episodeStreamsJob?.cancel()
+    xrayJob?.cancel()
 
     val previous = _uiState.value
     val existingSeriesEpisodes = if (
@@ -1375,7 +1388,10 @@ class PlayerViewModel(
         resumePositionMs = savedPos,
         seriesEpisodes = existingSeriesEpisodes,
         nextEpisode = computedNext,
-        activeStreamId = resolvedActive
+        activeStreamId = resolvedActive,
+        xrayCast = if (sameTarget) previous.xrayCast else emptyList(),
+        xrayTrivia = if (sameTarget) previous.xrayTrivia else emptyList(),
+        xrayKey = if (sameTarget) previous.xrayKey else null
       )
 
       // Merge instead of overwriting: while this coroutine was suspended on the
@@ -1407,6 +1423,112 @@ class PlayerViewModel(
       loadOnlineSubtitles(request)
       if (request.mediaType == MediaType.SERIES && existingSeriesEpisodes.isEmpty()) {
         loadSeriesEpisodes(request)
+      }
+      loadXRay(request, reuseExisting = sameTarget)
+    }
+  }
+
+  /**
+   * Loads player X-Ray cast and trivia in the background so opening the panel
+   * is instant. Missing data resolves quietly; network failures never surface.
+   */
+  private fun loadXRay(request: PlaybackRequest, reuseExisting: Boolean) {
+    xrayJob?.cancel()
+    val title = request.title.trim()
+    if (title.isBlank()) {
+      _uiState.update { it.copy(xrayCastLoading = false, xrayTriviaLoading = false) }
+      return
+    }
+    val key = "${request.mediaId}|${request.episodeId}|$title"
+    val current = _uiState.value
+    val haveCast = reuseExisting && current.xrayCast.isNotEmpty()
+    val haveTrivia = reuseExisting && current.xrayTrivia.isNotEmpty()
+
+    xrayJob = viewModelScope.launch {
+      _uiState.update {
+        it.copy(
+          xrayKey = key,
+          xrayCast = if (reuseExisting) it.xrayCast else emptyList(),
+          xrayTrivia = if (reuseExisting) it.xrayTrivia else emptyList(),
+          xrayCastLoading = !haveCast,
+          xrayTriviaLoading = !haveTrivia
+        )
+      }
+      if (!haveCast) launch { loadXRayCast(request, key) }
+      if (!haveTrivia) launch { loadXRayTrivia(request, key) }
+    }
+  }
+
+  private suspend fun loadXRayCast(request: PlaybackRequest, key: String) {
+    val base = if (request.mediaId.startsWith("tt")) {
+      val result = try {
+        repository.loadDetail(request.mediaType, request.mediaId)
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Throwable) {
+        null
+      }
+      result?.getOrNull()?.let { detail ->
+        detail.castMembers.ifEmpty { detail.cast.map { CastMember(name = it) } }
+      }.orEmpty().take(24)
+    } else {
+      emptyList()
+    }
+
+    val enriched = if (base.isEmpty()) {
+      base
+    } else {
+      coroutineScope {
+        base.mapIndexed { index, member ->
+          async {
+            if (!member.photoUrl.isNullOrBlank() || index >= 12) {
+              member
+            } else {
+              val url = try {
+                CastPortraitResolver.resolvePortraitUrl(member.name)
+              } catch (cancelled: CancellationException) {
+                throw cancelled
+              } catch (_: Throwable) {
+                null
+              }
+              if (url != null) member.copy(photoUrl = url) else member
+            }
+          }
+        }.awaitAll()
+      }
+    }
+
+    _uiState.update { state ->
+      if (state.xrayKey == key) {
+        state.copy(xrayCast = enriched, xrayCastLoading = false)
+      } else {
+        state
+      }
+    }
+  }
+
+  private suspend fun loadXRayTrivia(request: PlaybackRequest, key: String) {
+    val facts = try {
+      TriviaResolver.fetchFacts(
+        title = request.title,
+        year = request.releaseYear,
+        mediaType = request.mediaType,
+        episodeTitle = if (request.mediaType == MediaType.SERIES) {
+          TriviaResolver.parseEpisodeTitle(request.subtitle)
+        } else {
+          null
+        }
+      )
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Throwable) {
+      emptyList()
+    }
+    _uiState.update { state ->
+      if (state.xrayKey == key) {
+        state.copy(xrayTrivia = facts, xrayTriviaLoading = false)
+      } else {
+        state
       }
     }
   }
@@ -1729,6 +1851,7 @@ class PlayerViewModel(
     episodesJob?.cancel()
     episodeStreamsJob?.cancel()
     watchStreamsJob?.cancel()
+    xrayJob?.cancel()
     torrentEngine.stopStream()
     _uiState.value = PlayerUiState()
   }
@@ -1739,6 +1862,7 @@ class PlayerViewModel(
     episodesJob?.cancel()
     episodeStreamsJob?.cancel()
     watchStreamsJob?.cancel()
+    xrayJob?.cancel()
     torrentEngine.stopStream()
   }
 }

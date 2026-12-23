@@ -62,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -78,6 +79,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import io.github.askairt.cineratv.R
 import io.github.askairt.cineratv.cast.CastQueueItem
 import io.github.askairt.cineratv.cast.buildCastQueue
@@ -205,6 +207,7 @@ fun DetailScreen(
   BoxWithConstraints(
     modifier = modifier
       .fillMaxSize()
+      .clipToBounds()
       .background(CinemaObsidian)
       .testTag("detail_screen")
   ) {
@@ -972,8 +975,16 @@ private fun CastPortraitCard(
         )
       }
       if (!member.photoUrl.isNullOrBlank()) {
+        val portraitContext = LocalContext.current
+        val portraitRequest = remember(member.photoUrl) {
+          ImageRequest.Builder(portraitContext)
+            .data(member.photoUrl)
+            .addHeader("User-Agent", "CineraTV/1.8 (Android; editorial media client)")
+            .crossfade(true)
+            .build()
+        }
         AsyncImage(
-          model = member.photoUrl,
+          model = portraitRequest,
           contentDescription = member.name,
           contentScale = ContentScale.Crop,
           modifier = Modifier

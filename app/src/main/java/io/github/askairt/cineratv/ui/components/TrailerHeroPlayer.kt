@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -153,7 +154,7 @@ fun TrailerHeroBackdrop(
     label = "detail_kb_scale"
   )
 
-  Box(modifier = modifier.background(Color.Black)) {
+  Box(modifier = modifier.clipToBounds().background(Color.Black)) {
     // Backdrop fades out to pure black once the trailer starts playing
     val backdropAlpha = (1f - videoAlpha).coerceIn(0f, 1f)
     if (backdropAlpha > 0.01f) {

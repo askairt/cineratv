@@ -126,6 +126,9 @@ import io.github.askairt.cineratv.data.settings.PlayerPrefs
 import io.github.askairt.cineratv.player.TorrentStreamState
 import io.github.askairt.cineratv.cast.SubtitleMime
 import io.github.askairt.cineratv.ui.components.PipMode
+import io.github.askairt.cineratv.ui.components.PlayerTriviaSnippetChip
+import io.github.askairt.cineratv.ui.components.PlayerXRayOverlay
+import io.github.askairt.cineratv.ui.components.PlayerXRayTab
 import io.github.askairt.cineratv.ui.components.findActivity
 import io.github.askairt.cineratv.ui.player.PlayerAudioOption
 import io.github.askairt.cineratv.ui.player.PlayerAudioPanel
@@ -178,6 +181,8 @@ fun PlayerScreen(
   var showEpisodesDrawer by remember { mutableStateOf(false) }
   var showSourcesDrawer by remember { mutableStateOf(false) }
   var showCastDialog by remember { mutableStateOf(false) }
+  var showXRay by remember { mutableStateOf(false) }
+  var xrayInitialTab by remember { mutableStateOf(PlayerXRayTab.CAST) }
   var audioTracks by remember { mutableStateOf<List<PlayerAudioOption>>(emptyList()) }
   var isPlaying by remember { mutableStateOf(true) }
   var isBuffering by remember { mutableStateOf(true) }
@@ -187,6 +192,8 @@ fun PlayerScreen(
   var playerError by remember { mutableStateOf<String?>(null) }
   var lastInteractionTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
   var loadedUrlKey by remember { mutableStateOf<String?>(null) }
+  var embeddedSubAutoAppliedForUrl by remember { mutableStateOf<String?>(null) }
+  var onlineSubAutoAppliedForUrl by remember { mutableStateOf<String?>(null) }
   // P2P telemetry/overlay is opt-in: keep peer-to-peer status hidden (off) by
   // default so playback starts without P2P badges or peer traffic chrome.
   var telemetryEnabled by remember { mutableStateOf(false) }
@@ -312,6 +319,36 @@ fun PlayerScreen(
     )
   }
 
+  // Online subtitle fallback: if the user configured a default subtitle
+  // language, no embedded track matched, and online subtitles are available,
+  // auto-select the first matching online subtitle once per stream.
+  LaunchedEffect(
+    uiState.subtitles,
+    loadedUrlKey,
+    playerSettings.subtitleCode,
+    uiState.selectedSubtitle
+  ) {
+    val urlKey = loadedUrlKey ?: return@LaunchedEffect
+    val preferredSub = playerSettings.subtitleCode
+    if (
+      preferredSub.isNullOrBlank() ||
+      preferredSub == PlayerPrefs.SUBTITLE_OFF_CODE ||
+      uiState.selectedSubtitle != null ||
+      onlineSubAutoAppliedForUrl == urlKey ||
+      uiState.subtitles.isEmpty()
+    ) return@LaunchedEffect
+
+    if (hasSelectedTextTrack(exoPlayer.currentTracks)) return@LaunchedEffect
+
+    val match = uiState.subtitles.firstOrNull { sub ->
+      matchesLanguageCode(preferredSub, sub.langCode, sub.displayLanguage.ifBlank { sub.label })
+    }
+    if (match != null) {
+      onlineSubAutoAppliedForUrl = urlKey
+      viewModel.selectSubtitle(match)
+    }
+  }
+
   // Attach ExoPlayer listener and ensure clean release + watch-progress persistence
   DisposableEffect(exoPlayer) {
     val listener = object : Player.Listener {
@@ -329,6 +366,19 @@ fun PlayerScreen(
 
       override fun onTracksChanged(tracks: Tracks) {
         audioTracks = extractAudioTracks(tracks)
+        val urlKey = loadedUrlKey
+        val preferredSub = playerSettings.subtitleCode
+        if (
+          urlKey != null &&
+          embeddedSubAutoAppliedForUrl != urlKey &&
+          uiState.selectedSubtitle == null &&
+          !preferredSub.isNullOrBlank() &&
+          preferredSub != PlayerPrefs.SUBTITLE_OFF_CODE
+        ) {
+          if (autoSelectEmbeddedSubtitle(exoPlayer, tracks, preferredSub)) {
+            embeddedSubAutoAppliedForUrl = urlKey
+          }
+        }
       }
 
       override fun onCues(cueGroup: CueGroup) {
@@ -492,7 +542,7 @@ fun PlayerScreen(
     (uiState.pendingEpisodeStreams.isNotEmpty() || uiState.pendingEpisodeDone)
 
   val anyModalOpen = showSubtitlePicker || showAudioPicker || showEpisodesDrawer ||
-    showSourcesDrawer || episodeStreamVisible || showCastDialog
+    showSourcesDrawer || episodeStreamVisible || showCastDialog || showXRay
 
   // Keep the PlayerView's fit mode in sync with the Screen chip.
   LaunchedEffect(screenMode) {
@@ -508,6 +558,7 @@ fun PlayerScreen(
       showAudioPicker = false
       showEpisodesDrawer = false
       showSourcesDrawer = false
+      showXRay = false
       viewModel.clearPendingEpisodeStreams()
       viewModel.cancelWatchSources()
     }
@@ -515,6 +566,10 @@ fun PlayerScreen(
 
   BackHandler {
     when {
+      showXRay -> {
+        showXRay = false
+        bumpControls()
+      }
       episodeStreamVisible -> {
         viewModel.clearPendingEpisodeStreams()
         showEpisodesDrawer = true
@@ -719,6 +774,22 @@ fun PlayerScreen(
         )
       }
 
+      // Subtle paused-state X-Ray snippet: tapping opens the full overlay.
+      val pausedTrivia = uiState.xrayTrivia.firstOrNull()
+      if (!isPlaying && !isBuffering && !anyModalOpen && !inPip && pausedTrivia != null) {
+        PlayerTriviaSnippetChip(
+          fact = pausedTrivia,
+          onClick = {
+            xrayInitialTab = PlayerXRayTab.TRIVIA
+            showXRay = true
+            bumpControls()
+          },
+          modifier = Modifier
+            .align(Alignment.TopStart)
+            .padding(start = 24.dp, top = 74.dp)
+        )
+      }
+
       val isSeries = uiState.request?.mediaType == MediaType.SERIES && uiState.seriesEpisodes.isNotEmpty()
 
       // 4. Player OSD: top (back / cast / PiP) and the bottom dock (transport + settings rail).
@@ -784,6 +855,12 @@ fun PlayerScreen(
             // recently, so the drawer can be populated before it slides in.
             viewModel.openWatchSources()
             showSourcesDrawer = true
+            bumpControls()
+          },
+          xrayActive = showXRay,
+          onOpenXRay = {
+            xrayInitialTab = PlayerXRayTab.CAST
+            showXRay = true
             bumpControls()
           }
         )
@@ -893,6 +970,23 @@ fun PlayerScreen(
           bumpControls()
         }
       )
+
+      if (!inPip) {
+        PlayerXRayOverlay(
+          visible = showXRay,
+          title = uiState.request?.title ?: "Now Playing",
+          cast = uiState.xrayCast,
+          castLoading = uiState.xrayCastLoading,
+          trivia = uiState.xrayTrivia,
+          triviaLoading = uiState.xrayTriviaLoading,
+          initialTab = xrayInitialTab,
+          onDismiss = {
+            showXRay = false
+            bumpControls()
+          },
+          modifier = Modifier.fillMaxSize()
+        )
+      }
 
       val castRequest = uiState.request
       if (showCastDialog && castRequest != null) {
@@ -1245,4 +1339,85 @@ private fun applyTrackPreferences(
     }
   }
   player.trackSelectionParameters = builder.build()
+}
+
+private fun hasSelectedTextTrack(tracks: Tracks): Boolean {
+  return tracks.groups.any { group ->
+    group.type == C.TRACK_TYPE_TEXT && group.isSelected
+  }
+}
+
+/**
+ * Forces an embedded subtitle track matching [preferredCode] (embedded-first),
+ * preferring full non-forced tracks when multiple tracks share the same language.
+ */
+private fun autoSelectEmbeddedSubtitle(
+  player: ExoPlayer,
+  tracks: Tracks,
+  preferredCode: String
+): Boolean {
+  var bestGroup: Tracks.Group? = null
+  var bestTrackIndex = -1
+  var bestScore = Int.MIN_VALUE
+
+  for (group in tracks.groups) {
+    if (group.type != C.TRACK_TYPE_TEXT) continue
+    for (i in 0 until group.length) {
+      if (!group.isTrackSupported(i)) continue
+      val format = group.getTrackFormat(i)
+      if (!matchesLanguageCode(preferredCode, format.language, format.label)) continue
+      val isForced = (format.selectionFlags and C.SELECTION_FLAG_FORCED) != 0 ||
+        format.label?.contains("forced", ignoreCase = true) == true
+      val isDefault = (format.selectionFlags and C.SELECTION_FLAG_DEFAULT) != 0
+      val score = (if (!isForced) 10 else 0) + (if (isDefault) 2 else 0)
+      if (score > bestScore) {
+        bestScore = score
+        bestGroup = group
+        bestTrackIndex = i
+      }
+    }
+  }
+
+  val targetGroup = bestGroup ?: return false
+  if (targetGroup.isTrackSelected(bestTrackIndex)) return true
+
+  val override = TrackSelectionOverride(targetGroup.mediaTrackGroup, listOf(bestTrackIndex))
+  player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+    .addOverride(override)
+    .build()
+  return true
+}
+
+private fun matchesLanguageCode(
+  preferredCode: String,
+  trackLanguage: String?,
+  trackLabel: String?
+): Boolean {
+  val pref = preferredCode.trim().lowercase()
+  if (pref.isBlank()) return false
+  val aliases = when (pref) {
+    "en" -> setOf("en", "eng", "english")
+    "id" -> setOf("id", "ind", "in", "indonesian", "bahasa")
+    "ja" -> setOf("ja", "jpn", "japanese")
+    "ko" -> setOf("ko", "kor", "korean")
+    "es" -> setOf("es", "spa", "spanish", "español")
+    "fr" -> setOf("fr", "fra", "fre", "french", "français")
+    "de" -> setOf("de", "deu", "ger", "german", "deutsch")
+    "zh" -> setOf("zh", "zho", "chi", "chinese")
+    "ar" -> setOf("ar", "ara", "arabic")
+    "hi" -> setOf("hi", "hin", "hindi")
+    else -> setOf(pref)
+  }
+  val lang = trackLanguage?.trim()?.lowercase().orEmpty()
+  if (lang.isNotEmpty()) {
+    val primary = lang.substringBefore('-').substringBefore('_')
+    if (primary in aliases || lang in aliases) return true
+  }
+  val label = trackLabel?.trim()?.lowercase().orEmpty()
+  if (label.isNotEmpty()) {
+    if (aliases.any { alias -> alias.length >= 3 && label.contains(alias) }) return true
+  }
+  return false
 }

@@ -56,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -384,10 +385,12 @@ private fun FeaturedHeroBanner(
   // (about 52% on TV/wide layouts) instead of a fixed dp height that would
   // swallow the whole screen and hide the first rail.
   val screenHeight = LocalConfiguration.current.screenHeightDp.dp
-  val bannerHeight = if (isWideLayout) {
-    (screenHeight * 0.52f).coerceIn(200.dp, 380.dp)
-  } else {
-    (screenHeight * 0.42f).coerceIn(220.dp, 320.dp)
+  val isShortViewport = screenHeight < 480.dp
+  val bannerHeight = when {
+    isWideLayout && isShortViewport -> (screenHeight * 0.54f).coerceIn(200.dp, 250.dp)
+    isWideLayout -> (screenHeight * 0.52f).coerceIn(200.dp, 380.dp)
+    isShortViewport -> (screenHeight * 0.56f).coerceIn(200.dp, 260.dp)
+    else -> (screenHeight * 0.42f).coerceIn(220.dp, 320.dp)
   }
   val horizontalPad = if (isWideLayout) 28.dp else 16.dp
 
@@ -396,6 +399,7 @@ private fun FeaturedHeroBanner(
       modifier = Modifier
         .fillMaxWidth()
         .height(bannerHeight)
+        .clipToBounds()
         .background(CinemaObsidian)
     )
     return
@@ -443,6 +447,7 @@ private fun FeaturedHeroBanner(
     modifier = Modifier
       .fillMaxWidth()
       .height(bannerHeight)
+      .clipToBounds()
       .background(CinemaObsidian)
       .onFocusChanged { heroFocused = it.hasFocus }
   ) {
@@ -511,19 +516,29 @@ private fun FeaturedHeroBanner(
       modifier = Modifier
         .align(Alignment.BottomStart)
         .widthIn(max = 620.dp)
-        .padding(start = horizontalPad, end = horizontalPad, bottom = 26.dp)
+        .padding(
+          start = horizontalPad,
+          // Keep clear of the carousel pills in the bottom-right corner on a
+          // short landscape hero where the synopsis and CTAs share the height.
+          end = if (isShortViewport) horizontalPad + 104.dp else horizontalPad,
+          bottom = if (isShortViewport) 14.dp else 26.dp
+        )
     ) {
       RevealPane(visible = revealStep >= 1) {
         Text(
           text = item.title,
-          style = if (isWideLayout) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineMedium,
+          style = when {
+            isShortViewport -> MaterialTheme.typography.titleLarge
+            isWideLayout -> MaterialTheme.typography.headlineLarge
+            else -> MaterialTheme.typography.headlineMedium
+          },
           color = MaterialTheme.colorScheme.onBackground,
-          maxLines = 2,
+          maxLines = if (isShortViewport) 1 else 2,
           overflow = TextOverflow.Ellipsis
         )
       }
 
-      Spacer(Modifier.height(6.dp))
+      Spacer(Modifier.height(if (isShortViewport) 4.dp else 6.dp))
 
       RevealPane(visible = revealStep >= 2) {
         Row(
@@ -563,11 +578,11 @@ private fun FeaturedHeroBanner(
       }
 
       if (item.description.isNotBlank()) {
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(if (isShortViewport) 4.dp else 6.dp))
         RevealPane(visible = revealStep >= 3) {
           Text(
             text = item.description,
-            style = MaterialTheme.typography.bodyMedium,
+            style = if (isShortViewport) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
@@ -575,7 +590,7 @@ private fun FeaturedHeroBanner(
         }
       }
 
-      Spacer(Modifier.height(12.dp))
+      Spacer(Modifier.height(if (isShortViewport) 8.dp else 12.dp))
 
       RevealPane(visible = revealStep >= 4) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -601,7 +616,7 @@ private fun FeaturedHeroBanner(
     Row(
       modifier = Modifier
         .align(Alignment.BottomEnd)
-        .padding(end = horizontalPad, bottom = 18.dp),
+        .padding(end = horizontalPad, bottom = if (isShortViewport) 10.dp else 18.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {

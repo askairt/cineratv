@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
@@ -1024,7 +1025,9 @@ fun PlayerOverlay(
   onCycleScreenMode: () -> Unit,
   onCycleSpeed: () -> Unit,
   onOpenEpisodes: () -> Unit,
-  onOpenSources: () -> Unit
+  onOpenSources: () -> Unit,
+  xrayActive: Boolean = false,
+  onOpenXRay: () -> Unit = {}
 ) {
   Box(
     modifier = Modifier
@@ -1085,6 +1088,15 @@ fun PlayerOverlay(
         Spacer(Modifier.width(10.dp))
       }
 
+      RailChip(
+        label = "X-Ray",
+        icon = Icons.Filled.Info,
+        onClick = onOpenXRay,
+        tag = "player_xray_button",
+        active = xrayActive,
+        dense = true
+      )
+      Spacer(Modifier.width(8.dp))
       RailChip(
         label = "Cast",
         icon = Icons.Filled.Tv,
@@ -1347,7 +1359,8 @@ fun RailChip(
   onClick: () -> Unit,
   tag: String,
   modifier: Modifier = Modifier,
-  active: Boolean = false
+  active: Boolean = false,
+  dense: Boolean = false
 ) {
   val interactionSource = remember { MutableInteractionSource() }
   val isFocused by interactionSource.collectIsFocusedAsState()
@@ -1362,11 +1375,11 @@ fun RailChip(
   Surface(
     modifier = modifier
       .testTag(tag)
-      .height(40.dp)
-      .clip(RoundedCornerShape(10.dp))
+      .height(if (dense) 36.dp else 40.dp)
+      .clip(RoundedCornerShape(if (dense) 9.dp else 10.dp))
       .focusable(interactionSource = interactionSource)
       .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
-    shape = RoundedCornerShape(10.dp),
+    shape = RoundedCornerShape(if (dense) 9.dp else 10.dp),
     color = container,
     border = BorderStroke(
       1.dp,
@@ -1374,19 +1387,19 @@ fun RailChip(
     )
   ) {
     Row(
-      modifier = Modifier.padding(horizontal = 12.dp),
+      modifier = Modifier.padding(horizontal = if (dense) 10.dp else 12.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(7.dp)
+      horizontalArrangement = Arrangement.spacedBy(if (dense) 5.dp else 7.dp)
     ) {
       Icon(
         imageVector = icon,
         contentDescription = null,
         tint = content,
-        modifier = Modifier.size(17.dp)
+        modifier = Modifier.size(if (dense) 15.dp else 17.dp)
       )
       Text(
         text = label,
-        style = MaterialTheme.typography.labelMedium,
+        style = if (dense) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
         color = content,
         maxLines = 1
       )
