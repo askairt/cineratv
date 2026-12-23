@@ -4,6 +4,27 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.1] - 2026-12-24
+
+### Added
+
+- **Software HEVC 10-bit fallback (`nextlib-media3ext`).** Bundled NextLib's
+  FFmpeg video/audio decoder for `arm64-v8a` only (+5.1 MB APK) with Media3
+  `1.7.1`, configured via `NextRenderersFactory` (`EXTENSION_RENDERER_MODE_ON`
+  + decoder fallback). Hardware `MediaCodec` stays primary; ExoPlayer falls
+  back to CPU decode only when hardware cannot handle a format (e.g., 10-bit
+  HEVC `NO_EXCEEDS_CAPABILITIES`).
+- **Active video decoder logging.** Logs NextLib FFmpeg availability and the
+  active video decoder name under the `CineraPlayer` logcat tag.
+
+### Changed
+
+- **Compact ExoPlayer overlay.** Moved the **P2P** toggle to the top bar with a
+  distinct `Hub` icon and shorter telemetry readout, switched top-bar Cast/PiP
+  to icon-only pills on compact viewports, tightened padding/transport/seek bar
+  dimensions, and switched all bottom-rail chips to compact `dense` style with
+  aligned subtitle and X-Ray snippet offsets.
+
 ## [1.9.0] - 2026-12-23
 
 ### Added

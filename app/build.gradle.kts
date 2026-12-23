@@ -17,8 +17,8 @@ android {
     targetSdk = 36
     // Bump on each release. CI overrides versionName from the git tag and
     // versionCode can be overridden with -PversionCode=N.
-    versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 16
-    versionName = (project.findProperty("versionName") as String?) ?: "1.9.0"
+    versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 17
+    versionName = (project.findProperty("versionName") as String?) ?: "1.9.1"
 
     // Optional build-time Simkl client_id. Empty by default: users can paste
     // their own free Simkl developer key in Settings > Sync & Accounts.
@@ -92,6 +92,27 @@ android {
   // The vendored extension API drags in JSON/HTML/JS/crypto jars with duplicate
   // META-INF entries. Only the first copy is needed at runtime.
   packaging {
+    jniLibs {
+      // Bundle NextLib's FFmpeg software video/audio decoder only on arm64-v8a
+      // (~5.3 MB uncompressed vs ~22 MB across all 4 ABIs). libtorrent4j keeps all ABIs.
+      excludes += setOf(
+        "lib/armeabi-v7a/libavcodec.so",
+        "lib/armeabi-v7a/libavutil.so",
+        "lib/armeabi-v7a/libmedia3ext.so",
+        "lib/armeabi-v7a/libswresample.so",
+        "lib/armeabi-v7a/libswscale.so",
+        "lib/x86/libavcodec.so",
+        "lib/x86/libavutil.so",
+        "lib/x86/libmedia3ext.so",
+        "lib/x86/libswresample.so",
+        "lib/x86/libswscale.so",
+        "lib/x86_64/libavcodec.so",
+        "lib/x86_64/libavutil.so",
+        "lib/x86_64/libmedia3ext.so",
+        "lib/x86_64/libswresample.so",
+        "lib/x86_64/libswscale.so"
+      )
+    }
     resources {
       excludes += setOf(
         "META-INF/DEPENDENCIES",
@@ -155,6 +176,7 @@ dependencies {
   implementation(libs.androidx.media3.exoplayer.dash)
   implementation(libs.androidx.media3.ui)
   implementation(libs.androidx.media3.common)
+  implementation(libs.nextlib.media3ext)
   implementation(libs.libtorrent4j)
   implementation(libs.libtorrent4j.android.arm64)
   implementation(libs.libtorrent4j.android.arm)

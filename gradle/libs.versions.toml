@@ -39,7 +39,8 @@ robolectric = "4.16.1"
 firebaseBom = "35.1.0"
 credentials = "1.5.0"
 googleid = "1.1.1"
-media3 = "1.5.1"
+media3 = "1.7.1"
+nextlibMedia3Ext = "1.7.1-0.9.0"
 libtorrent4j = "2.1.0-39"
 javaWebSocket = "1.5.7"
 slf4j = "1.7.36"
@@ -119,6 +120,7 @@ androidx-media3-exoplayer-hls = { group = "androidx.media3", name = "media3-exop
 androidx-media3-exoplayer-dash = { group = "androidx.media3", name = "media3-exoplayer-dash", version.ref = "media3" }
 androidx-media3-ui = { group = "androidx.media3", name = "media3-ui", version.ref = "media3" }
 androidx-media3-common = { group = "androidx.media3", name = "media3-common", version.ref = "media3" }
+nextlib-media3ext = { group = "io.github.anilbeesetti", name = "nextlib-media3ext", version.ref = "nextlibMedia3Ext" }
 libtorrent4j = { group = "org.libtorrent4j", name = "libtorrent4j", version.ref = "libtorrent4j" }
 libtorrent4j-android-arm64 = { group = "org.libtorrent4j", name = "libtorrent4j-android-arm64", version.ref = "libtorrent4j" }
 libtorrent4j-android-arm = { group = "org.libtorrent4j", name = "libtorrent4j-android-arm", version.ref = "libtorrent4j" }

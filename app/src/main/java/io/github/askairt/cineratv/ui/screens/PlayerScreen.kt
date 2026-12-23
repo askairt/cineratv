@@ -124,11 +124,15 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
 import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegLibrary
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import coil.compose.AsyncImage
 import io.github.askairt.cineratv.R
 import io.github.askairt.cineratv.model.EpisodeItem
@@ -279,7 +283,16 @@ fun PlayerScreen(
       .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
       .setSpatializationBehavior(C.SPATIALIZATION_BEHAVIOR_NEVER)
       .build()
-    ExoPlayer.Builder(context)
+    val renderersFactory = NextRenderersFactory(context)
+      // Prefer hardware MediaCodec; automatically fall back to bundled FFmpeg
+      // software decode (e.g., 10-bit HEVC) only when hardware cannot handle it.
+      .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+      .setEnableDecoderFallback(true)
+    android.util.Log.i(
+      "CineraPlayer",
+      "NextLib FFmpeg available=${FfmpegLibrary.isAvailable()} version=${FfmpegLibrary.getVersion()}"
+    )
+    ExoPlayer.Builder(context, renderersFactory)
       .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
       .setLoadControl(loadControl)
       .setMediaSourceFactory(
@@ -288,6 +301,19 @@ fun PlayerScreen(
       .build()
       .apply {
         playWhenReady = true
+        addAnalyticsListener(object : AnalyticsListener {
+          override fun onVideoDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+            initializedTimestampMs: Long,
+            initializationDurationMs: Long
+          ) {
+            android.util.Log.i(
+              "CineraPlayer",
+              "Video decoder initialized: $decoderName (${initializationDurationMs}ms)"
+            )
+          }
+        })
       }
   }
 
@@ -1002,7 +1028,7 @@ fun PlayerScreen(
         PlayerSubtitleOverlay(
           cues = subtitleCues,
           style = subtitleStyle,
-          bottomPadding = if (showControls) 150.dp else 26.dp,
+          bottomPadding = if (showControls) 118.dp else 24.dp,
           modifier = Modifier.align(Alignment.BottomCenter)
         )
       }
@@ -1131,8 +1157,8 @@ fun PlayerScreen(
         modifier = Modifier
           .align(Alignment.TopStart)
           .padding(
-            start = if (isCompactViewport) 24.dp else 82.dp,
-            top = if (isCompactViewport) 82.dp else 84.dp
+            start = if (isCompactViewport) 20.dp else 66.dp,
+            top = if (isCompactViewport) 62.dp else 66.dp
           )
       ) {
         Crossfade(

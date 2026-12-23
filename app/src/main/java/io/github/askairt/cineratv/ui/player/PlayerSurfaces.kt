@@ -40,11 +40,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
@@ -1057,32 +1060,35 @@ fun PlayerOverlay(
           )
         )
       )
-      .padding(horizontal = 28.dp, vertical = 20.dp)
+      .padding(horizontal = 20.dp, vertical = 14.dp)
   ) {
+    val isCompact = LocalUiMetrics.current.isCompact
+
     // ---- Top bar ----------------------------------------------------------
     Row(
       modifier = Modifier
         .align(Alignment.TopStart)
         .fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
       IconButton(
         onClick = onBack,
         modifier = Modifier
-          .size(44.dp)
+          .size(38.dp)
           .testTag("player_back_button")
       ) {
         Icon(
           imageVector = Icons.AutoMirrored.Filled.ArrowBack,
           contentDescription = "Back",
-          tint = MaterialTheme.colorScheme.onSurface
+          tint = MaterialTheme.colorScheme.onSurface,
+          modifier = Modifier.size(20.dp)
         )
       }
-      Spacer(Modifier.width(10.dp))
       Column(modifier = Modifier.weight(1f)) {
         Text(
           text = title,
-          style = MaterialTheme.typography.titleLarge,
+          style = MaterialTheme.typography.titleMedium,
           color = MaterialTheme.colorScheme.onSurface,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis
@@ -1090,7 +1096,7 @@ fun PlayerOverlay(
         if (subtitle.isNotBlank()) {
           Text(
             text = subtitle,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -1098,11 +1104,18 @@ fun PlayerOverlay(
         }
       }
 
-      if (telemetryEnabled && !LocalUiMetrics.current.isCompact) {
+      if (telemetryEnabled && !isCompact) {
         TelemetryPill(torrentState)
-        Spacer(Modifier.width(10.dp))
       }
 
+      RailChip(
+        label = "P2P",
+        icon = Icons.Filled.Hub,
+        onClick = onToggleTelemetry,
+        tag = "player_telemetry_button",
+        active = telemetryEnabled,
+        dense = true
+      )
       RailChip(
         label = "X-Ray",
         icon = Icons.Filled.Info,
@@ -1111,43 +1124,42 @@ fun PlayerOverlay(
         active = xrayActive,
         dense = true
       )
-      Spacer(Modifier.width(8.dp))
       RailChip(
-        label = "Cast",
-        icon = Icons.Filled.Tv,
+        label = if (isCompact) "" else "Cast",
+        icon = Icons.Filled.Cast,
         onClick = onCast,
-        tag = "player_cast_button"
+        tag = "player_cast_button",
+        dense = true,
+        contentDescription = "Cast"
       )
-      Spacer(Modifier.width(8.dp))
       RailChip(
-        label = "PiP",
+        label = if (isCompact) "" else "PiP",
         icon = Icons.Filled.PictureInPictureAlt,
         onClick = onPictureInPicture,
-        tag = "player_pip_button"
+        tag = "player_pip_button",
+        dense = true,
+        contentDescription = "Picture in picture"
       )
     }
 
     // ---- Bottom dock ------------------------------------------------------
-    // Anchored low instead of centred: the transport cluster used to sit in the
-    // middle of the frame and covered the film. Transport and seek share one
-    // compact row, with the settings rail underneath.
     Column(
       modifier = Modifier
         .align(Alignment.BottomCenter)
         .fillMaxWidth(),
-      verticalArrangement = Arrangement.spacedBy(10.dp)
+      verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
       ) {
         CircleTransportButton(
           icon = Icons.Filled.Replay10,
           description = "Back 10 seconds",
           onClick = { onSeekRelative(-10_000L) },
           tag = "player_rewind_button",
-          size = 42.dp
+          size = 36.dp
         )
 
         Box(contentAlignment = Alignment.Center) {
@@ -1156,14 +1168,14 @@ fun PlayerOverlay(
             description = if (isPlaying) "Pause" else "Play",
             onClick = onTogglePlay,
             tag = "player_play_pause_button",
-            size = 56.dp,
+            size = 46.dp,
             primary = true
           )
           if (isBuffering) {
             CircularProgressIndicator(
               color = ProjectorAmber,
               strokeWidth = 2.dp,
-              modifier = Modifier.size(68.dp)
+              modifier = Modifier.size(56.dp)
             )
           }
         }
@@ -1173,14 +1185,14 @@ fun PlayerOverlay(
           description = "Forward 10 seconds",
           onClick = { onSeekRelative(10_000L) },
           tag = "player_forward_button",
-          size = 42.dp
+          size = 36.dp
         )
 
         Spacer(Modifier.width(2.dp))
 
         Text(
           text = formatDurationMs(currentPositionMs),
-          style = MaterialTheme.typography.labelMedium,
+          style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurface
         )
 
@@ -1197,7 +1209,7 @@ fun PlayerOverlay(
           thumb = {
             Box(
               modifier = Modifier
-                .size(14.dp)
+                .size(12.dp)
                 .background(ProjectorAmber, CircleShape)
             )
           },
@@ -1205,7 +1217,7 @@ fun PlayerOverlay(
             Box(
               modifier = Modifier
                 .fillMaxWidth()
-                .height(4.dp)
+                .height(3.dp)
                 .background(CinemaOutline, RoundedCornerShape(2.dp))
             ) {
               Box(
@@ -1218,81 +1230,80 @@ fun PlayerOverlay(
           },
           modifier = Modifier
             .weight(1f)
-            .height(28.dp)
+            .height(24.dp)
             .testTag("player_seek_slider")
         )
 
         Text(
           text = if (durationMs > 0L) formatDurationMs(durationMs) else "--:--",
-          style = MaterialTheme.typography.labelMedium,
+          style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant
         )
       }
 
       // ---- Settings rail --------------------------------------------------
-      // FlowRow so the chips wrap to a second line on a narrow frame instead of
-      // running off the right edge; on TV they stay on one line.
       FlowRow(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
       ) {
-      RailChip(
-        label = if (audioTrackCount > 1) "Audio ($audioTrackCount)" else "Audio",
-        icon = Icons.Filled.Audiotrack,
-        onClick = onOpenAudio,
-        tag = "player_audio_button",
-        active = audioTrackCount > 1
-      )
-      RailChip(
-        label = "Sources",
-        icon = Icons.Filled.SwapHoriz,
-        onClick = onOpenSources,
-        tag = "player_sources_button"
-      )
-      RailChip(
-        label = subtitleLabel?.takeIf { it.isNotBlank() } ?: "Subtitles",
-        icon = Icons.Filled.Subtitles,
-        onClick = onOpenSubtitles,
-        tag = "player_subtitles_button",
-        active = subtitleLabel != null
-      )
-      RailChip(
-        label = if (telemetryEnabled) "P2P on" else "P2P off",
-        icon = Icons.Filled.Tv,
-        onClick = onToggleTelemetry,
-        tag = "player_telemetry_button",
-        active = telemetryEnabled
-      )
-      RailChip(
-        label = "Screen: ${screenMode.label}",
-        icon = Icons.Filled.Tv,
-        onClick = onCycleScreenMode,
-        tag = "player_screen_mode_button"
-      )
-      RailChip(
-        label = "${playbackSpeed}x",
-        icon = Icons.Filled.Speed,
-        onClick = onCycleSpeed,
-        tag = "player_speed_button",
-        active = playbackSpeed != 1.0f
-      )
-      if (isSeries) {
         RailChip(
-          label = "Episodes",
-          icon = Icons.Filled.QueuePlayNext,
-          onClick = onOpenEpisodes,
-          tag = "player_episodes_button"
+          label = if (audioTrackCount > 1) "Audio ($audioTrackCount)" else "Audio",
+          icon = Icons.Filled.Audiotrack,
+          onClick = onOpenAudio,
+          tag = "player_audio_button",
+          active = audioTrackCount > 1,
+          dense = true
         )
-      }
-      if (onOpenExternalPlayer != null) {
         RailChip(
-          label = "External",
-          icon = Icons.AutoMirrored.Filled.OpenInNew,
-          onClick = onOpenExternalPlayer,
-          tag = "player_external_button"
+          label = "Sources",
+          icon = Icons.Filled.SwapHoriz,
+          onClick = onOpenSources,
+          tag = "player_sources_button",
+          dense = true
         )
-      }
+        RailChip(
+          label = subtitleLabel?.takeIf { it.isNotBlank() } ?: "Subtitles",
+          icon = Icons.Filled.Subtitles,
+          onClick = onOpenSubtitles,
+          tag = "player_subtitles_button",
+          active = subtitleLabel != null,
+          dense = true
+        )
+        RailChip(
+          label = screenMode.label,
+          icon = Icons.Filled.AspectRatio,
+          onClick = onCycleScreenMode,
+          tag = "player_screen_mode_button",
+          dense = true,
+          contentDescription = "Screen: ${screenMode.label}"
+        )
+        RailChip(
+          label = "${playbackSpeed}x",
+          icon = Icons.Filled.Speed,
+          onClick = onCycleSpeed,
+          tag = "player_speed_button",
+          active = playbackSpeed != 1.0f,
+          dense = true
+        )
+        if (isSeries) {
+          RailChip(
+            label = "Episodes",
+            icon = Icons.Filled.QueuePlayNext,
+            onClick = onOpenEpisodes,
+            tag = "player_episodes_button",
+            dense = true
+          )
+        }
+        if (onOpenExternalPlayer != null) {
+          RailChip(
+            label = "External",
+            icon = Icons.AutoMirrored.Filled.OpenInNew,
+            onClick = onOpenExternalPlayer,
+            tag = "player_external_button",
+            dense = true
+          )
+        }
       }
     }
   }
@@ -1302,15 +1313,15 @@ fun PlayerOverlay(
 private fun TelemetryPill(torrentState: TorrentStreamState) {
   val (text, color) = when (torrentState) {
     is TorrentStreamState.Ready ->
-      "P2P • ${torrentState.peers} peers • ${formatBytes(torrentState.downloadRateBps)}/s" to StreamReadyEmerald
+      "${torrentState.peers}p • ${formatBytes(torrentState.downloadRateBps)}/s" to StreamReadyEmerald
     is TorrentStreamState.Buffering ->
-      "P2P • ${torrentState.peers} peers • ${torrentState.progressPercent}%" to ProjectorAmber
-    is TorrentStreamState.FetchingMetadata -> "P2P • metadata" to ProjectorAmber
-    is TorrentStreamState.Error -> "P2P • offline" to MaterialTheme.colorScheme.error
-    TorrentStreamState.Idle -> "P2P • idle" to MaterialTheme.colorScheme.onSurfaceVariant
+      "${torrentState.peers}p • ${torrentState.progressPercent}%" to ProjectorAmber
+    is TorrentStreamState.FetchingMetadata -> "metadata" to ProjectorAmber
+    is TorrentStreamState.Error -> "offline" to MaterialTheme.colorScheme.error
+    TorrentStreamState.Idle -> "idle" to MaterialTheme.colorScheme.onSurfaceVariant
   }
   Surface(
-    shape = RoundedCornerShape(9.dp),
+    shape = RoundedCornerShape(8.dp),
     color = CinemaObsidian.copy(alpha = 0.6f),
     border = BorderStroke(1.dp, color.copy(alpha = 0.5f))
   ) {
@@ -1318,7 +1329,7 @@ private fun TelemetryPill(torrentState: TorrentStreamState) {
       text = text,
       style = MaterialTheme.typography.labelSmall,
       color = color,
-      modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+      modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
     )
   }
 }
@@ -1383,10 +1394,12 @@ fun RailChip(
   tag: String,
   modifier: Modifier = Modifier,
   active: Boolean = false,
-  dense: Boolean = false
+  dense: Boolean = false,
+  contentDescription: String? = null
 ) {
   val interactionSource = remember { MutableInteractionSource() }
   val isFocused by interactionSource.collectIsFocusedAsState()
+  val hasLabel = label.isNotBlank()
 
   val container = when {
     isFocused -> CinemaSurfaceHigh
@@ -1398,11 +1411,11 @@ fun RailChip(
   Surface(
     modifier = modifier
       .testTag(tag)
-      .height(if (dense) 36.dp else 40.dp)
-      .clip(RoundedCornerShape(if (dense) 9.dp else 10.dp))
+      .height(if (dense) 30.dp else 36.dp)
+      .clip(RoundedCornerShape(if (dense) 8.dp else 9.dp))
       .focusable(interactionSource = interactionSource)
       .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
-    shape = RoundedCornerShape(if (dense) 9.dp else 10.dp),
+    shape = RoundedCornerShape(if (dense) 8.dp else 9.dp),
     color = container,
     border = BorderStroke(
       1.dp,
@@ -1410,22 +1423,30 @@ fun RailChip(
     )
   ) {
     Row(
-      modifier = Modifier.padding(horizontal = if (dense) 10.dp else 12.dp),
+      modifier = Modifier.padding(
+        horizontal = when {
+          !hasLabel -> 8.dp
+          dense -> 8.dp
+          else -> 11.dp
+        }
+      ),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(if (dense) 5.dp else 7.dp)
+      horizontalArrangement = Arrangement.spacedBy(if (dense) 4.dp else 6.dp)
     ) {
       Icon(
         imageVector = icon,
-        contentDescription = null,
+        contentDescription = contentDescription ?: label.takeIf { it.isNotBlank() },
         tint = content,
-        modifier = Modifier.size(if (dense) 15.dp else 17.dp)
+        modifier = Modifier.size(if (dense) 14.dp else 16.dp)
       )
-      Text(
-        text = label,
-        style = if (dense) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
-        color = content,
-        maxLines = 1
-      )
+      if (hasLabel) {
+        Text(
+          text = label,
+          style = if (dense) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
+          color = content,
+          maxLines = 1
+        )
+      }
     }
   }
 }
