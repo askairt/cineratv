@@ -66,6 +66,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import io.github.askairt.cineratv.data.local.RecentStreamEntity
 import io.github.askairt.cineratv.data.local.WatchHistoryEntity
+import io.github.askairt.cineratv.data.local.decodeHeadersJson
 import io.github.askairt.cineratv.model.MediaItem
 import io.github.askairt.cineratv.model.MediaType
 import io.github.askairt.cineratv.model.PlaybackRequest
@@ -100,7 +101,9 @@ fun DiscoverScreen(
   isWideLayout: Boolean,
   onOpenDetail: (MediaType, String) -> Unit,
   onOpenProviderDetail: (String, String) -> Unit,
-  modifier: Modifier = Modifier
+  modifier: Modifier = Modifier,
+  libraryIds: Set<String> = emptySet(),
+  onToggleLibrary: ((MediaItem) -> Unit)? = null
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val pad = if (isWideLayout) 28.dp else 16.dp
@@ -446,8 +449,11 @@ fun DiscoverScreen(
             MediaPosterCard(
               item = media,
               cardWidth = 128.dp,
+              isInLibrary = media.id in libraryIds,
               onClick = { openItem(media) },
-              onFocused = {}
+              onFocused = {},
+              onOpenDetails = { openItem(media) },
+              onToggleLibrary = onToggleLibrary?.let { toggle -> { toggle(media) } }
             )
           }
         }
@@ -752,7 +758,10 @@ fun LibraryScreen(
                   ContinueWatchingCard(
                     entry = entry,
                     onClick = { onResumePlayback(entry.toPlaybackRequest()) },
-                    onRemove = { homeViewModel.removeContinueWatching(entry.key) }
+                    onRemove = { homeViewModel.removeContinueWatching(entry.key) },
+                    onOpenDetails = { onOpenDetail(MediaType.fromApi(entry.mediaType), entry.mediaId) },
+                    onRemoveFromLibrary = { homeViewModel.removeFromLibrary(entry.mediaId) },
+                    onMarkWatched = { homeViewModel.markWatched(entry) }
                   )
                   if (manageMode) {
                     RemoveBadge(
@@ -802,6 +811,7 @@ fun LibraryScreen(
                   MediaPosterCard(
                     item = item,
                     cardWidth = 128.dp,
+                    isInLibrary = true,
                     onClick = {
                       if (manageMode) {
                         homeViewModel.toggleLibrary(item)
@@ -809,7 +819,9 @@ fun LibraryScreen(
                         onOpenDetail(item.type, item.id)
                       }
                     },
-                    onFocused = {}
+                    onFocused = {},
+                    onOpenDetails = { onOpenDetail(item.type, item.id) },
+                    onToggleLibrary = { homeViewModel.toggleLibrary(item) }
                   )
                   if (manageMode) {
                     RemoveBadge(
@@ -916,7 +928,8 @@ private fun WatchHistoryEntity.toPlaybackRequest(): PlaybackRequest = PlaybackRe
   streamUrl = streamUrl,
   magnetUri = magnetUri,
   fileIdx = fileIdx,
-  startPositionMs = positionMs
+  startPositionMs = positionMs,
+  headers = decodeHeadersJson(headersJson)
 )
 
 @Composable

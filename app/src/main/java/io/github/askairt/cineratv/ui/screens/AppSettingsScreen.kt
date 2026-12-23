@@ -37,12 +37,16 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -77,9 +81,11 @@ import io.github.askairt.cineratv.data.settings.HomeSettings
 import io.github.askairt.cineratv.data.settings.AudioLanguageOption
 import io.github.askairt.cineratv.data.settings.PlayerLanguageSettings
 import io.github.askairt.cineratv.data.settings.PlayerPrefs
+import io.github.askairt.cineratv.data.settings.SimklPrefs
 import io.github.askairt.cineratv.data.settings.SubtitleLanguageOption
 import io.github.askairt.cineratv.data.settings.ThemeMode
 import io.github.askairt.cineratv.data.settings.ThemePrefs
+import io.github.askairt.cineratv.data.settings.XRayDisplayMode
 import io.github.askairt.cineratv.ui.components.CinemaChip
 import io.github.askairt.cineratv.ui.components.TvActionButton
 import io.github.askairt.cineratv.ui.components.editorialDoubleRing
@@ -124,6 +130,7 @@ fun AppSettingsScreen(
   isWideLayout: Boolean,
   onOpenMagnetLauncher: () -> Unit,
   onOpenCastControls: () -> Unit,
+  onRunSetupWizard: (() -> Unit)? = null,
   modifier: Modifier = Modifier
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -166,6 +173,7 @@ fun AppSettingsScreen(
       onOpenMagnetLauncher = onOpenMagnetLauncher,
       onOpenCastControls = onOpenCastControls,
       onOpenCastDialog = { showCastDialog = true },
+      onRunSetupWizard = onRunSetupWizard,
       horizontalPadding = horizontalPad,
       modifier = paneModifier
     )
@@ -300,6 +308,7 @@ private fun SettingsContentPane(
   onOpenMagnetLauncher: () -> Unit,
   onOpenCastControls: () -> Unit,
   onOpenCastDialog: () -> Unit,
+  onRunSetupWizard: (() -> Unit)?,
   horizontalPadding: Dp,
   modifier: Modifier = Modifier
 ) {
@@ -623,6 +632,34 @@ private fun SettingsContentPane(
           }
         }
 
+        SettingsCard(title = "X-Ray", tag = "settings_xray_card") {
+          Text(
+            text = "Choose when the X-Ray trivia snippet appears during playback.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+          LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(
+              XRayDisplayMode.entries.toList(),
+              key = { "xray_mode_${it.name}" }
+            ) { mode ->
+              CinemaChip(
+                label = mode.label,
+                selected = playerSettings.xrayMode == mode,
+                onClick = { PlayerPrefs.setXRayDisplayMode(mode) },
+                tag = "settings_xray_mode_${mode.name.lowercase()}",
+                compact = true
+              )
+            }
+          }
+          Text(
+            text = "\"With Player UI\" shows the snippet whenever playback controls are visible " +
+              "(pause, seek, tap, or D-pad). \"When Paused\" shows it only while paused.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+        }
+
         SettingsCard(title = "Subtitle Appearance", tag = "settings_subtitle_preview_card") {
           Text(
             text = "Changes apply to the player immediately and are saved for every title.",
@@ -763,6 +800,53 @@ private fun SettingsContentPane(
       }
 
       SettingsCategory.STORAGE_UPDATES -> {
+        SimklSyncSettingsCard(
+          uiState = uiState,
+          onClientIdChange = viewModel::updateSimklClientId,
+          onStartPinLogin = viewModel::startSimklPinLogin,
+          onCancelPinLogin = viewModel::cancelSimklPinLogin,
+          onSyncNow = viewModel::syncSimklNow,
+          onAutoSyncChange = viewModel::setSimklAutoSync,
+          onDisconnect = viewModel::disconnectSimkl
+        )
+
+        if (onRunSetupWizard != null) {
+          SettingsCard(title = "Setup Wizard", tag = "settings_setup_wizard_card") {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Settings,
+                contentDescription = null,
+                tint = ProjectorAmber,
+                modifier = Modifier.size(26.dp)
+              )
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = "First-run setup",
+                  style = MaterialTheme.typography.titleMedium,
+                  color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                  text = "Walk through sources, stream quality, default languages, X-Ray and " +
+                    "theme again at any time.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+              }
+              TvActionButton(
+                label = "Run Setup Wizard",
+                icon = Icons.Filled.Settings,
+                onClick = onRunSetupWizard,
+                primary = false,
+                tag = "settings_run_setup_wizard"
+              )
+            }
+          }
+        }
+
         SettingsCard(title = "Resolved Link Cache", tag = "settings_link_cache_card") {
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1183,6 +1267,208 @@ private fun PaletteCard(
           }
         }
       }
+    }
+  }
+}
+
+@Composable
+private fun SimklSyncSettingsCard(
+  uiState: AddonsUiState,
+  onClientIdChange: (String) -> Unit,
+  onStartPinLogin: () -> Unit,
+  onCancelPinLogin: () -> Unit,
+  onSyncNow: () -> Unit,
+  onAutoSyncChange: (Boolean) -> Unit,
+  onDisconnect: () -> Unit
+) {
+  val simklSettings by SimklPrefs.settings.collectAsStateWithLifecycle()
+
+  SettingsCard(title = "Simkl Sync", tag = "settings_simkl_card") {
+    if (!simklSettings.isConnected) {
+      Text(
+        text = "Connect a free Simkl account using the Device / PIN flow (no password, no VIP needed, 500 req/day on Free tier). Get a client_id at simkl.com/settings/developer/.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+      )
+
+      OutlinedTextField(
+        value = uiState.simklClientIdInput,
+        onValueChange = onClientIdChange,
+        label = { Text("Simkl client_id") },
+        singleLine = true,
+        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+        colors = OutlinedTextFieldDefaults.colors(
+          focusedBorderColor = ProjectorAmber,
+          unfocusedBorderColor = CinemaOutline,
+          focusedLabelColor = ProjectorAmber,
+          cursorColor = ProjectorAmber
+        ),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("settings_simkl_client_id_input")
+      )
+
+      val pin = uiState.simklPin
+      if (pin != null) {
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = CinemaSurfaceHigh,
+          border = BorderStroke(1.dp, ProjectorAmber.copy(alpha = 0.55f)),
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Column(
+            modifier = Modifier.padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            Text(
+              text = "Open ${pin.verificationUrl} and enter:",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+              text = pin.userCode,
+              fontFamily = JetBrainsMonoFontFamily,
+              fontSize = 28.sp,
+              fontWeight = FontWeight.Bold,
+              letterSpacing = 4.sp,
+              color = ProjectorAmber,
+              modifier = Modifier.testTag("settings_simkl_pin_code")
+            )
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              if (uiState.simklPolling) {
+                CircularProgressIndicator(
+                  color = ProjectorAmber,
+                  strokeWidth = 2.dp,
+                  modifier = Modifier.size(16.dp)
+                )
+              }
+              Text(
+                text = "Waiting for approval…",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+          }
+        }
+      }
+
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (uiState.simklPolling) {
+          TvActionButton(
+            label = "Cancel",
+            onClick = onCancelPinLogin,
+            primary = false,
+            tag = "settings_simkl_cancel"
+          )
+        } else {
+          TvActionButton(
+            label = "Connect with Simkl",
+            icon = Icons.Filled.Link,
+            onClick = onStartPinLogin,
+            tag = "settings_simkl_connect"
+          )
+        }
+      }
+    } else {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        Icon(
+          imageVector = Icons.Filled.Check,
+          contentDescription = null,
+          tint = StreamReadyEmerald,
+          modifier = Modifier.size(20.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = "Connected as ${simklSettings.accountName.ifBlank { "Simkl account" }}",
+            style = MaterialTheme.typography.titleMedium,
+            color = StreamReadyEmerald
+          )
+          if (simklSettings.lastSyncSummary.isNotBlank()) {
+            Text(
+              text = simklSettings.lastSyncSummary,
+              style = MaterialTheme.typography.bodySmall,
+              fontFamily = JetBrainsMonoFontFamily,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+        }
+      }
+
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .clickable { onAutoSyncChange(!simklSettings.autoSyncEnabled) }
+          .testTag("settings_simkl_auto_sync_row"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = "Auto-sync watched titles",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface
+          )
+          Text(
+            text = "Push IMDb titles to Simkl history when you mark them watched.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+        }
+        Switch(
+          checked = simklSettings.autoSyncEnabled,
+          onCheckedChange = onAutoSyncChange,
+          colors = SwitchDefaults.colors(
+            checkedThumbColor = CinemaObsidian,
+            checkedTrackColor = ProjectorAmber,
+            uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            uncheckedTrackColor = CinemaSurfaceHigh
+          ),
+          modifier = Modifier.testTag("settings_simkl_auto_sync_toggle")
+        )
+      }
+
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        TvActionButton(
+          label = if (uiState.simklSyncing) "Syncing…" else "Sync Now",
+          icon = Icons.Filled.Refresh,
+          onClick = onSyncNow,
+          tag = "settings_simkl_sync_now"
+        )
+        TvActionButton(
+          label = "Disconnect",
+          onClick = onDisconnect,
+          primary = false,
+          tag = "settings_simkl_disconnect"
+        )
+      }
+      if (uiState.simklSyncing) {
+        LinearProgressIndicator(
+          color = ProjectorAmber,
+          trackColor = CinemaSurfaceHigh,
+          modifier = Modifier.fillMaxWidth()
+        )
+      }
+    }
+
+    if (!uiState.simklMessage.isNullOrBlank()) {
+      Text(
+        text = uiState.simklMessage,
+        style = MaterialTheme.typography.bodySmall,
+        color = if (uiState.simklError) {
+          MaterialTheme.colorScheme.error
+        } else {
+          MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        modifier = Modifier.testTag("settings_simkl_status")
+      )
     }
   }
 }

@@ -8,6 +8,9 @@ import io.github.askairt.cineratv.data.local.InstalledAddonEntity
 import io.github.askairt.cineratv.data.local.RecentStreamEntity
 import io.github.askairt.cineratv.data.local.WatchHistoryEntity
 import io.github.askairt.cineratv.data.network.CastPortraitResolver
+import io.github.askairt.cineratv.data.network.SimklClient
+import io.github.askairt.cineratv.data.network.SimklPinChallenge
+import io.github.askairt.cineratv.data.network.SimklPinPollResult
 import io.github.askairt.cineratv.data.network.TrailerStreamResolver
 import io.github.askairt.cineratv.data.network.TriviaFact
 import io.github.askairt.cineratv.data.network.TriviaResolver
@@ -24,7 +27,9 @@ import io.github.askairt.cineratv.data.provider.ProviderRepo
 import io.github.askairt.cineratv.data.repository.CineraRepository
 import io.github.askairt.cineratv.data.settings.HeroMode
 import io.github.askairt.cineratv.data.settings.HomePrefs
+import io.github.askairt.cineratv.data.settings.SimklPrefs
 import io.github.askairt.cineratv.data.stream.StreamLens
+import io.github.askairt.cineratv.data.sync.SimklSyncManager
 import io.github.askairt.cineratv.data.stream.StreamPrefs
 import io.github.askairt.cineratv.data.stream.StreamSortOrder
 import io.github.askairt.cineratv.data.update.AppUpdateManager
@@ -64,6 +69,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.random.Random
 
 data class HomeUiState(
@@ -78,7 +84,10 @@ data class HomeUiState(
   val errorMessage: String? = null
 )
 
-class HomeViewModel(private val repository: CineraRepository) : ViewModel() {
+class HomeViewModel(
+  private val repository: CineraRepository,
+  private val simklSyncManager: SimklSyncManager? = null
+) : ViewModel() {
   private val _uiState = MutableStateFlow(HomeUiState())
   val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
@@ -193,6 +202,27 @@ class HomeViewModel(private val repository: CineraRepository) : ViewModel() {
 
   fun removeContinueWatching(key: String) {
     viewModelScope.launch { repository.removeWatchHistoryItem(key) }
+  }
+
+  fun markWatched(entry: WatchHistoryEntity) {
+    viewModelScope.launch {
+      repository.markWatchHistoryWatched(entry)
+      val settings = SimklPrefs.settings.value
+      if (settings.isConnected && settings.autoSyncEnabled) {
+        val manager = simklSyncManager ?: return@launch
+        try {
+          manager.pushWatchedEntry(entry)
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Throwable) {
+          // Silent fire-and-forget: local watch state is already saved.
+        }
+      }
+    }
+  }
+
+  fun removeFromLibrary(mediaId: String) {
+    viewModelScope.launch { repository.removeFromLibrary(mediaId) }
   }
 
   fun deleteRecentStream(id: Long) {
@@ -730,13 +760,22 @@ data class AddonsUiState(
   /** True once an APK is downloaded and can be handed to the installer. */
   val updateReadyToInstall: Boolean = false,
   val updateMessage: String? = null,
-  val updateError: Boolean = false
+  val updateError: Boolean = false,
+  // Simkl account sync
+  val simklClientIdInput: String = "",
+  val simklPin: SimklPinChallenge? = null,
+  val simklPolling: Boolean = false,
+  val simklSyncing: Boolean = false,
+  val simklMessage: String? = null,
+  val simklError: Boolean = false
 )
 
 class AddonsAndMagnetViewModel(
   private val repository: CineraRepository,
   private val torrentEngine: TorrentStreamEngine,
-  private val appContext: android.content.Context
+  private val appContext: android.content.Context,
+  private val simklClient: SimklClient? = null,
+  private val simklSyncManager: SimklSyncManager? = null
 ) : ViewModel() {
 
   val installedAddons: StateFlow<List<InstalledAddonEntity>> = repository.installedAddons
@@ -745,18 +784,224 @@ class AddonsAndMagnetViewModel(
   val recentStreams: StateFlow<List<RecentStreamEntity>> = repository.recentStreams
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+  private var simklPollJob: Job? = null
+
   private val _uiState = MutableStateFlow(
     AddonsUiState(
       curatedDirectory = repository.getCuratedLegalAddonDirectory(),
       allowedQualities = StreamPrefs.allowedQualities() ?: emptySet(),
       maxPerQuality = StreamPrefs.maxPerQuality(),
-      streamSortOrder = StreamPrefs.sortOrder()
+      streamSortOrder = StreamPrefs.sortOrder(),
+      simklClientIdInput = SimklPrefs.settings.value.clientId
     )
   )
   val uiState: StateFlow<AddonsUiState> = _uiState.asStateFlow()
 
   init {
     refreshCacheSize()
+  }
+
+  // --- Simkl account sync ---
+
+  fun updateSimklClientId(value: String) {
+    SimklPrefs.setClientId(value)
+    _uiState.update {
+      it.copy(simklClientIdInput = value, simklMessage = null, simklError = false)
+    }
+  }
+
+  fun startSimklPinLogin() {
+    simklPollJob?.cancel()
+    val client = simklClient
+    val rawClientId = _uiState.value.simklClientIdInput
+      .ifBlank { SimklPrefs.settings.value.clientId }
+      .trim()
+    if (rawClientId.isBlank()) {
+      _uiState.update {
+        it.copy(
+          simklPolling = false,
+          simklPin = null,
+          simklMessage = "Enter your Simkl client_id first.",
+          simklError = true
+        )
+      }
+      return
+    }
+    if (client == null) {
+      _uiState.update {
+        it.copy(
+          simklPolling = false,
+          simklPin = null,
+          simklMessage = "Simkl is unavailable in this build.",
+          simklError = true
+        )
+      }
+      return
+    }
+    SimklPrefs.setClientId(rawClientId)
+    _uiState.update {
+      it.copy(
+        simklClientIdInput = rawClientId,
+        simklPolling = true,
+        simklPin = null,
+        simklMessage = "Requesting Simkl PIN…",
+        simklError = false
+      )
+    }
+
+    simklPollJob = viewModelScope.launch {
+      val challenge = withContext(Dispatchers.IO) { client.requestPin(rawClientId) }
+        .getOrElse { err ->
+          _uiState.update {
+            it.copy(
+              simklPolling = false,
+              simklPin = null,
+              simklMessage = err.message ?: "Could not request Simkl PIN",
+              simklError = true
+            )
+          }
+          return@launch
+        }
+      _uiState.update {
+        it.copy(
+          simklPin = challenge,
+          simklMessage = "Open ${challenge.verificationUrl} and enter the code above.",
+          simklError = false
+        )
+      }
+
+      val intervalMs = challenge.intervalSec.coerceAtLeast(1L) * 1000L
+      val deadlineMs = System.currentTimeMillis() +
+        challenge.expiresInSec.coerceAtLeast(30L) * 1000L
+      while (isActive && System.currentTimeMillis() < deadlineMs) {
+        delay(intervalMs)
+        val poll = withContext(Dispatchers.IO) {
+          client.pollPin(rawClientId, challenge.userCode)
+        }.getOrElse { err ->
+          _uiState.update {
+            it.copy(
+              simklPolling = false,
+              simklPin = null,
+              simklMessage = err.message ?: "Simkl polling failed",
+              simklError = true
+            )
+          }
+          return@launch
+        }
+        when (poll) {
+          is SimklPinPollResult.Pending -> Unit
+          is SimklPinPollResult.Approved -> {
+            val accountName = withContext(Dispatchers.IO) {
+              client.fetchUserSettings(rawClientId, poll.accessToken)
+                .getOrNull()
+                ?.accountName
+            }?.takeIf { it.isNotBlank() } ?: "Simkl account"
+            SimklPrefs.saveAuth(
+              accessToken = poll.accessToken,
+              refreshToken = "",
+              accountName = accountName
+            )
+            _uiState.update {
+              it.copy(
+                simklPolling = false,
+                simklPin = null,
+                simklMessage = "Connected to Simkl as $accountName",
+                simklError = false
+              )
+            }
+            return@launch
+          }
+          is SimklPinPollResult.Error -> {
+            _uiState.update {
+              it.copy(
+                simklPolling = false,
+                simklPin = null,
+                simklMessage = poll.message.ifBlank { "Simkl login failed" },
+                simklError = true
+              )
+            }
+            return@launch
+          }
+        }
+      }
+      _uiState.update {
+        it.copy(
+          simklPolling = false,
+          simklPin = null,
+          simklMessage = "Simkl login timed out. Try again.",
+          simklError = true
+        )
+      }
+    }
+  }
+
+  fun cancelSimklPinLogin() {
+    simklPollJob?.cancel()
+    simklPollJob = null
+    _uiState.update {
+      it.copy(
+        simklPolling = false,
+        simklPin = null,
+        simklMessage = "Simkl login cancelled.",
+        simklError = false
+      )
+    }
+  }
+
+  fun syncSimklNow() {
+    val manager = simklSyncManager
+    if (manager == null) {
+      _uiState.update {
+        it.copy(
+          simklSyncing = false,
+          simklMessage = "Simkl is unavailable in this build.",
+          simklError = true
+        )
+      }
+      return
+    }
+    if (!SimklPrefs.settings.value.isConnected) {
+      _uiState.update {
+        it.copy(simklMessage = "Connect Simkl first.", simklError = true)
+      }
+      return
+    }
+    if (_uiState.value.simklSyncing) return
+    viewModelScope.launch {
+      _uiState.update { it.copy(simklSyncing = true, simklMessage = null, simklError = false) }
+      val result = withContext(Dispatchers.IO) { manager.syncNow() }
+      result.onSuccess { summary ->
+        _uiState.update {
+          it.copy(simklSyncing = false, simklMessage = summary, simklError = false)
+        }
+      }.onFailure { err ->
+        _uiState.update {
+          it.copy(
+            simklSyncing = false,
+            simklMessage = err.message ?: "Simkl sync failed",
+            simklError = true
+          )
+        }
+      }
+    }
+  }
+
+  fun setSimklAutoSync(enabled: Boolean) {
+    SimklPrefs.setAutoSync(enabled)
+  }
+
+  fun disconnectSimkl() {
+    simklPollJob?.cancel()
+    simklPollJob = null
+    SimklPrefs.disconnect()
+    _uiState.update {
+      it.copy(
+        simklPolling = false,
+        simklPin = null,
+        simklMessage = "Disconnected from Simkl.",
+        simklError = false
+      )
+    }
   }
 
   fun updateManifestInput(value: String) {
@@ -1246,6 +1491,12 @@ class AddonsAndMagnetViewModel(
   fun toggleQuality(quality: String, enabled: Boolean) {
     val current = _uiState.value.allowedQualities.ifEmpty { StreamPrefs.ALL_QUALITIES.toSet() }
     val next = if (enabled) current + quality else current - quality
+    setAllowedQualities(next)
+  }
+
+  /** Replaces the whole quality allow-list (used by the Setup Wizard presets). */
+  fun setAllowedQualities(qualities: Set<String>) {
+    val next = qualities.intersect(StreamPrefs.ALL_QUALITIES.toSet())
     if (next.isEmpty()) {
       _uiState.update {
         it.copy(providerMessage = "Keep at least one quality enabled.", providerError = true)
@@ -1841,7 +2092,8 @@ class PlayerViewModel(
         magnetUri = req.magnetUri,
         fileIdx = req.fileIdx,
         positionMs = positionMs,
-        durationMs = durationMs
+        durationMs = durationMs,
+        headers = req.headers
       )
     }
   }
@@ -1871,16 +2123,25 @@ class CineraViewModelFactory(
   private val repository: CineraRepository,
   private val torrentEngine: TorrentStreamEngine,
   private val appContext: android.content.Context,
-  private val castController: io.github.askairt.cineratv.cast.CastController
+  private val castController: io.github.askairt.cineratv.cast.CastController,
+  private val simklClient: SimklClient? = null,
+  private val simklSyncManager: SimklSyncManager? = null
 ) : ViewModelProvider.Factory {
   @Suppress("UNCHECKED_CAST")
   override fun <T : ViewModel> create(modelClass: Class<T>): T = when {
-    modelClass.isAssignableFrom(HomeViewModel::class.java) -> HomeViewModel(repository) as T
+    modelClass.isAssignableFrom(HomeViewModel::class.java) ->
+      HomeViewModel(repository, simklSyncManager) as T
     modelClass.isAssignableFrom(DiscoverViewModel::class.java) ->
       DiscoverViewModel(repository, appContext) as T
     modelClass.isAssignableFrom(DetailViewModel::class.java) -> DetailViewModel(repository) as T
     modelClass.isAssignableFrom(AddonsAndMagnetViewModel::class.java) ->
-      AddonsAndMagnetViewModel(repository, torrentEngine, appContext) as T
+      AddonsAndMagnetViewModel(
+        repository = repository,
+        torrentEngine = torrentEngine,
+        appContext = appContext,
+        simklClient = simklClient,
+        simklSyncManager = simklSyncManager
+      ) as T
     modelClass.isAssignableFrom(PlayerViewModel::class.java) ->
       PlayerViewModel(repository, torrentEngine) as T
     modelClass.isAssignableFrom(CastViewModel::class.java) ->

@@ -13,6 +13,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -99,6 +100,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem as Media3Item
 import androidx.media3.common.MimeTypes
@@ -111,6 +113,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
@@ -123,6 +127,7 @@ import io.github.askairt.cineratv.model.StreamKind
 import io.github.askairt.cineratv.model.StreamSource
 import io.github.askairt.cineratv.model.SubtitleTrack
 import io.github.askairt.cineratv.data.settings.PlayerPrefs
+import io.github.askairt.cineratv.data.settings.XRayDisplayMode
 import io.github.askairt.cineratv.player.TorrentStreamState
 import io.github.askairt.cineratv.cast.SubtitleMime
 import io.github.askairt.cineratv.ui.components.PipMode
@@ -192,10 +197,15 @@ fun PlayerScreen(
   var durationMs by remember { mutableLongStateOf(0L) }
   var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
   var playerError by remember { mutableStateOf<String?>(null) }
+  var playerErrorHttpCode by remember { mutableStateOf<Int?>(null) }
   var lastInteractionTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
   var loadedUrlKey by remember { mutableStateOf<String?>(null) }
   var hasRenderedFirstFrame by remember(loadedUrlKey) { mutableStateOf(false) }
   var directBufferProgress by remember(loadedUrlKey) { mutableFloatStateOf(0f) }
+  var directBufferedAheadMs by remember(loadedUrlKey) { mutableLongStateOf(0L) }
+  var directBufferTargetMs by remember(loadedUrlKey) { mutableLongStateOf(DIRECT_BUFFER_FALLBACK_MS) }
+  var directBufferReady by remember(loadedUrlKey) { mutableStateOf(false) }
+  var directOverlayReleased by remember(loadedUrlKey) { mutableStateOf(false) }
   var embeddedSubAutoAppliedForUrl by remember { mutableStateOf<String?>(null) }
   var onlineSubAutoAppliedForUrl by remember { mutableStateOf<String?>(null) }
   // P2P telemetry/overlay is opt-in: keep peer-to-peer status hidden (off) by
@@ -237,7 +247,24 @@ fun PlayerScreen(
           )
           .createDataSource()
     }
+    val loadControl = DefaultLoadControl.Builder()
+      .setBufferDurationsMs(
+        /* minBufferMs = */ 30_000,
+        /* maxBufferMs = */ 90_000,
+        /* bufferForPlaybackMs = */ 3_000,
+        /* bufferForPlaybackAfterRebufferMs = */ 5_000
+      )
+      .setTargetBufferBytes(DIRECT_MAX_BUFFER_BYTES)
+      .setPrioritizeTimeOverSizeThresholds(false)
+      .build()
+    val audioAttributes = AudioAttributes.Builder()
+      .setUsage(C.USAGE_MEDIA)
+      .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+      .setSpatializationBehavior(C.SPATIALIZATION_BEHAVIOR_NEVER)
+      .build()
     ExoPlayer.Builder(context)
+      .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
+      .setLoadControl(loadControl)
       .setMediaSourceFactory(
         DefaultMediaSourceFactory(DefaultDataSource.Factory(context, httpFactory))
       )
@@ -268,6 +295,7 @@ fun PlayerScreen(
     val wasPlaying = if (isSameVideo) exoPlayer.playWhenReady else true
 
     playerError = null
+    playerErrorHttpCode = null
     isBuffering = true
 
     subtitleCues = emptyList()
@@ -300,7 +328,21 @@ fun PlayerScreen(
       exoPlayer.seekTo(preservePos)
     }
     exoPlayer.setPlaybackSpeed(playbackSpeed)
-    exoPlayer.playWhenReady = wasPlaying
+    // Direct / CloudStream streams hold playback until ~3% (clamped 10s–45s) is
+    // buffered so the Logo-Fill loader finishes cleanly before the film starts.
+    // Magnet streams already pre-buffer inside TorrentStreamEngine.
+    val waitForDirectBuffer = !uiState.isMagnetPlayback && !isSameVideo
+    exoPlayer.playWhenReady = if (waitForDirectBuffer) false else wasPlaying
+    if (!isSameVideo && uiState.isMagnetPlayback) {
+      directBufferReady = true
+      directOverlayReleased = true
+    } else if (!isSameVideo) {
+      directBufferReady = false
+      directOverlayReleased = false
+      directBufferProgress = 0f
+      directBufferedAheadMs = 0L
+      directBufferTargetMs = DIRECT_BUFFER_FALLBACK_MS
+    }
     loadedUrlKey = url
   }
 
@@ -397,7 +439,13 @@ fun PlayerScreen(
 
       override fun onPlayerError(error: PlaybackException) {
         isBuffering = false
-        playerError = error.localizedMessage ?: "Playback error (${error.errorCodeName})"
+        val httpError = error.cause as? HttpDataSource.InvalidResponseCodeException
+        playerErrorHttpCode = httpError?.responseCode
+        playerError = if (httpError != null) {
+          "Source error (HTTP ${httpError.responseCode})"
+        } else {
+          error.localizedMessage ?: "Playback error (${error.errorCodeName})"
+        }
       }
     }
     exoPlayer.addListener(listener)
@@ -412,15 +460,57 @@ fun PlayerScreen(
   }
 
   // Poll playback progress & periodically persist Continue Watching to Room
-  LaunchedEffect(exoPlayer) {
+  LaunchedEffect(exoPlayer, loadedUrlKey, uiState.isMagnetPlayback) {
     var ticks = 0
+    var readyWaitMs = 0L
+    var postBufferWaitMs = 0L
     while (true) {
       currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
       val dur = exoPlayer.duration
       if (dur > 0L) durationMs = dur
-      if (!hasRenderedFirstFrame) {
-        directBufferProgress = (exoPlayer.bufferedPercentage / 100f).coerceIn(0f, 1f)
+
+      val waitingDirect =
+        loadedUrlKey != null &&
+          !uiState.isMagnetPlayback &&
+          !directBufferReady &&
+          playerError == null
+
+      if (waitingDirect) {
+        val targetMs = computeDirectBufferTargetMs(durationMs)
+        directBufferTargetMs = targetMs
+        val bufferedAheadMs = (exoPlayer.bufferedPosition - currentPositionMs).coerceAtLeast(0L)
+        directBufferedAheadMs = bufferedAheadMs
+        directBufferProgress = (bufferedAheadMs.toFloat() / targetMs.toFloat()).coerceIn(0f, 1f)
+
+        val pbState = exoPlayer.playbackState
+        if (pbState == Player.STATE_READY) {
+          readyWaitMs += DIRECT_BUFFER_POLL_MS
+        }
+        val reachedTarget = bufferedAheadMs >= targetMs
+        val streamEnded = pbState == Player.STATE_ENDED
+        val timedOutAfterReady = readyWaitMs >= DIRECT_BUFFER_MAX_WAIT_MS
+        if (reachedTarget || streamEnded || timedOutAfterReady) {
+          directBufferProgress = 1f
+          directBufferReady = true
+          exoPlayer.playWhenReady = true
+        }
+        delay(DIRECT_BUFFER_POLL_MS)
+        continue
       }
+
+      if (loadedUrlKey != null && !uiState.isMagnetPlayback && directBufferReady && !directOverlayReleased) {
+        if (hasRenderedFirstFrame) {
+          directOverlayReleased = true
+        } else {
+          postBufferWaitMs += DIRECT_BUFFER_POLL_MS
+          if (postBufferWaitMs >= 2_000L) {
+            directOverlayReleased = true
+          }
+          delay(DIRECT_BUFFER_POLL_MS)
+          continue
+        }
+      }
+
       ticks++
       if (ticks % 10 == 0 && currentPositionMs > 3_000L) {
         viewModel.saveProgress(currentPositionMs, durationMs)
@@ -689,8 +779,7 @@ fun PlayerScreen(
     val directInitialBuffering =
       !uiState.isMagnetPlayback &&
         playerError == null &&
-        !hasRenderedFirstFrame &&
-        (uiState.resolvedStreamUrl == null || isBuffering)
+        (uiState.resolvedStreamUrl == null || !directBufferReady || (!hasRenderedFirstFrame && !directOverlayReleased))
     val showLogoBuffering = (magnetWaiting || directInitialBuffering) && !inPip
     if (showLogoBuffering) {
       LogoFillBufferingOverlay(
@@ -701,6 +790,8 @@ fun PlayerScreen(
         torrentState = torrentState,
         isMagnet = uiState.isMagnetPlayback,
         directBufferProgress = directBufferProgress,
+        directBufferedAheadMs = directBufferedAheadMs,
+        directBufferTargetMs = directBufferTargetMs,
         showBufferInfo = playerSettings.showBufferInfo,
         onCancel = onExit
       )
@@ -735,13 +826,35 @@ fun PlayerScreen(
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (playerErrorHttpCode in setOf(403, 404, 410)) {
+              Text(
+                text = "This stream link may have expired or requires refreshed headers. Pick another source to resume from your saved position.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+              )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+              TvActionButton(
+                label = "Pick Source",
+                onClick = {
+                  playerError = null
+                  playerErrorHttpCode = null
+                  viewModel.openWatchSources()
+                  showSourcesDrawer = true
+                  bumpControls()
+                },
+                tag = "player_error_pick_source"
+              )
               TvActionButton(
                 label = "Retry",
                 onClick = {
+                  playerError = null
+                  playerErrorHttpCode = null
                   loadedUrlKey = null
                   uiState.request?.let { viewModel.startPlayback(it) }
                 },
+                primary = false,
                 tag = "player_error_retry"
               )
               TvActionButton(
@@ -791,27 +904,6 @@ fun PlayerScreen(
           modifier = Modifier
             .align(Alignment.Center)
             .size(54.dp)
-        )
-      }
-
-      // Subtle paused-state X-Ray snippet aligned directly beneath the player
-      // Title & Subtitle in the left column; tapping opens the full overlay.
-      val pausedTrivia = uiState.xrayTrivia.firstOrNull()
-      val isCompactViewport = LocalUiMetrics.current.isCompact
-      if (!isPlaying && !isBuffering && !anyModalOpen && !inPip && pausedTrivia != null) {
-        PlayerTriviaSnippetChip(
-          fact = pausedTrivia,
-          onClick = {
-            xrayInitialTab = PlayerXRayTab.TRIVIA
-            showXRay = true
-            bumpControls()
-          },
-          modifier = Modifier
-            .align(Alignment.TopStart)
-            .padding(
-              start = if (isCompactViewport) 24.dp else 82.dp,
-              top = if (isCompactViewport) 82.dp else 84.dp
-            )
         )
       }
 
@@ -889,6 +981,64 @@ fun PlayerScreen(
             bumpControls()
           }
         )
+      }
+
+      // Inline X-Ray trivia snippet aligned beneath Title & Subtitle in the left
+      // column. Drawn *after* PlayerOverlay so clicks and D-pad focus are never
+      // intercepted when controls are showing. Controlled by PlayerPrefs.xrayMode.
+      // Every time the snippet re-opens (false -> true) the next trivia fact is
+      // shown, so repeated taps/pauses cycle through the whole list.
+      val xrayTriviaList = uiState.xrayTrivia
+      val xrayKey = uiState.request?.mediaId to uiState.request?.episodeId
+      var xrayFactIndex by remember(xrayKey) { mutableIntStateOf(0) }
+      var xrayHasShownOnce by remember(xrayKey) { mutableStateOf(false) }
+      var lastXRaySnippetVisible by remember(xrayKey) { mutableStateOf(false) }
+      val isCompactViewport = LocalUiMetrics.current.isCompact
+      val showXRaySnippet = when (playerSettings.xrayMode) {
+        XRayDisplayMode.WITH_CONTROLS -> showControls
+        XRayDisplayMode.ON_PAUSE -> !isPlaying
+      } && !isBuffering && !anyModalOpen && !inPip && xrayTriviaList.isNotEmpty()
+      LaunchedEffect(showXRaySnippet, xrayKey) {
+        if (showXRaySnippet && !lastXRaySnippetVisible) {
+          if (xrayHasShownOnce && xrayTriviaList.size > 1) {
+            xrayFactIndex = (xrayFactIndex + 1) % xrayTriviaList.size
+          }
+          xrayHasShownOnce = true
+        }
+        lastXRaySnippetVisible = showXRaySnippet
+      }
+      val xraySnippetFact = if (xrayTriviaList.isNotEmpty()) {
+        xrayTriviaList.getOrNull(xrayFactIndex % xrayTriviaList.size)
+      } else {
+        null
+      }
+      AnimatedVisibility(
+        visible = showXRaySnippet,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = Modifier
+          .align(Alignment.TopStart)
+          .padding(
+            start = if (isCompactViewport) 24.dp else 82.dp,
+            top = if (isCompactViewport) 82.dp else 84.dp
+          )
+      ) {
+        Crossfade(
+          targetState = xraySnippetFact,
+          animationSpec = tween(220),
+          label = "player_xray_snippet"
+        ) { fact ->
+          if (fact != null) {
+            PlayerTriviaSnippetChip(
+              fact = fact,
+              onClick = {
+                xrayInitialTab = PlayerXRayTab.TRIVIA
+                showXRay = true
+                bumpControls()
+              }
+            )
+          }
+        }
       }
 
       // 5. Translucent side drawers: episodes on the left, pickers on the right.
@@ -981,11 +1131,16 @@ fun PlayerScreen(
         finished = uiState.watchStreamsDone,
         activeStreamId = uiState.activeStreamId,
         onSelectStream = { stream ->
-          val position = exoPlayer.currentPosition.coerceAtLeast(0L)
+          val position = maxOf(
+            exoPlayer.currentPosition.coerceAtLeast(0L),
+            uiState.resumePositionMs
+          )
           viewModel.saveProgress(position, exoPlayer.duration.coerceAtLeast(0L))
           // The URL changes, so the media-item effect must not treat this as a
           // reload of the same video; playStream carries the position across.
           loadedUrlKey = null
+          playerError = null
+          playerErrorHttpCode = null
           viewModel.playStream(stream, startPositionMs = position)
           bumpControls()
         },
@@ -1053,6 +1208,23 @@ private fun readInitialBrightness(activity: android.app.Activity?, context: Cont
   return (systemBrightness / 255f).coerceIn(0.01f, 1f)
 }
 
+private const val DIRECT_BUFFER_TARGET_FRACTION = 0.03
+private const val DIRECT_BUFFER_MIN_MS = 10_000L
+private const val DIRECT_BUFFER_MAX_MS = 45_000L
+private const val DIRECT_BUFFER_FALLBACK_MS = 15_000L
+private const val DIRECT_BUFFER_POLL_MS = 250L
+private const val DIRECT_BUFFER_MAX_WAIT_MS = 20_000L
+private const val DIRECT_MAX_BUFFER_BYTES = 64 * 1024 * 1024
+
+internal fun computeDirectBufferTargetMs(durationMs: Long): Long =
+  if (durationMs > 0L) {
+    (durationMs * DIRECT_BUFFER_TARGET_FRACTION)
+      .toLong()
+      .coerceIn(DIRECT_BUFFER_MIN_MS, DIRECT_BUFFER_MAX_MS)
+  } else {
+    DIRECT_BUFFER_FALLBACK_MS
+  }
+
 /**
  * First-buffer torrent loading screen featuring the selected movie/series Logo Title
  * rendered semi-transparently while the live torrent buffer progress fills the logo to 100%.
@@ -1066,6 +1238,8 @@ private fun LogoFillBufferingOverlay(
   torrentState: TorrentStreamState,
   isMagnet: Boolean = true,
   directBufferProgress: Float = 0f,
+  directBufferedAheadMs: Long = 0L,
+  directBufferTargetMs: Long = DIRECT_BUFFER_FALLBACK_MS,
   showBufferInfo: Boolean = true,
   onCancel: () -> Unit
 ) {
@@ -1220,16 +1394,18 @@ private fun LogoFillBufferingOverlay(
         )
       } else if (showBufferInfo) {
         if (!isMagnet) {
-          val pct = (directBufferProgress * 100).toInt()
+          val pct = (directBufferProgress * 100).toInt().coerceIn(0, 100)
+          val bufferedSec = (directBufferedAheadMs / 1_000L).coerceAtLeast(0L)
+          val targetSec = (directBufferTargetMs / 1_000L).coerceAtLeast(1L)
           Text(
-            text = if (directBufferProgress < 0.05f) {
+            text = if (directBufferProgress < 0.02f) {
               "CONNECTING TO STREAM…"
             } else {
-              "BUFFERING STREAM $pct%"
+              "BUFFERING STREAM $pct%  •  ${bufferedSec}s / ${targetSec}s"
             },
             style = MaterialTheme.typography.labelMedium,
             fontFamily = JetBrainsMonoFontFamily,
-            color = if (directBufferProgress < 0.05f) MaterialTheme.colorScheme.onSurfaceVariant else ProjectorAmber,
+            color = if (directBufferProgress < 0.02f) MaterialTheme.colorScheme.onSurfaceVariant else ProjectorAmber,
             textAlign = TextAlign.Center
           )
         } else {

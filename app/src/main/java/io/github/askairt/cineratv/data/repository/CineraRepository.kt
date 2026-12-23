@@ -8,6 +8,7 @@ import io.github.askairt.cineratv.data.local.RecentStreamDao
 import io.github.askairt.cineratv.data.local.RecentStreamEntity
 import io.github.askairt.cineratv.data.local.WatchHistoryDao
 import io.github.askairt.cineratv.data.local.WatchHistoryEntity
+import io.github.askairt.cineratv.data.local.encodeHeadersJson
 import io.github.askairt.cineratv.data.network.OpenCinemaCatalog
 import io.github.askairt.cineratv.data.network.StremioProtocolClient
 import io.github.askairt.cineratv.data.provider.CloudStreamResolver
@@ -720,9 +721,9 @@ class CineraRepository(
    */
   fun getCuratedLegalAddonDirectory(): List<AddonDirectoryItem> = listOf(
     AddonDirectoryItem(
-      name = "Torrentio (ID/JP • 1080p)",
-      manifestUrl = "https://torrentio.strem.fun/language=indonesian,japanese|qualityfilter=1080p/manifest.json",
-      description = "Torrent streams configured for Indonesian & Japanese languages with 1080p quality filter.",
+      name = "Torrentio",
+      manifestUrl = "https://torrentio.strem.fun/manifest.json",
+      description = "Torrent streams matching Stremio's default Torrentio configuration. Tune qualities and caps in StreamLens (or paste a custom /configure URL).",
       category = "Streams",
       types = listOf("movie", "series", "anime")
     ),
@@ -823,6 +824,20 @@ class CineraRepository(
 
   suspend fun deleteRecentStream(id: Long) = recentStreamDao.deleteById(id)
 
+  suspend fun removeFromLibrary(mediaId: String) {
+    libraryDao.deleteById(mediaId)
+  }
+
+  // --- Full local snapshots used by account sync (Simkl) ---
+
+  suspend fun getAllLibraryItems(): List<LibraryItemEntity> = libraryDao.getAll()
+
+  suspend fun getAllWatchHistory(): List<WatchHistoryEntity> = historyDao.getAll()
+
+  suspend fun upsertLibraryItem(item: LibraryItemEntity) = libraryDao.upsert(item)
+
+  suspend fun upsertWatchHistoryEntry(entry: WatchHistoryEntity) = historyDao.upsert(entry)
+
   suspend fun saveWatchProgress(
     mediaId: String,
     mediaType: MediaType,
@@ -835,7 +850,8 @@ class CineraRepository(
     magnetUri: String?,
     fileIdx: Int?,
     positionMs: Long,
-    durationMs: Long
+    durationMs: Long,
+    headers: Map<String, String> = emptyMap()
   ) {
     if (positionMs < 3_000L && durationMs <= 0L) return
     val key = episodeId ?: mediaId.ifBlank { (magnetUri ?: streamUrl).hashCode().toString() }
@@ -854,6 +870,18 @@ class CineraRepository(
         fileIdx = fileIdx,
         positionMs = positionMs,
         durationMs = durationMs,
+        updatedAt = System.currentTimeMillis(),
+        headersJson = encodeHeadersJson(headers)
+      )
+    )
+  }
+
+  suspend fun markWatchHistoryWatched(entry: WatchHistoryEntity) {
+    val dur = entry.durationMs.takeIf { it > 0L } ?: 1L
+    historyDao.upsert(
+      entry.copy(
+        positionMs = dur,
+        durationMs = dur,
         updatedAt = System.currentTimeMillis()
       )
     )

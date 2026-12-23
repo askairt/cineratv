@@ -5,10 +5,12 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -32,9 +34,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.BookmarkRemove
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -44,7 +53,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +65,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -70,6 +84,7 @@ import io.github.askairt.cineratv.data.local.WatchHistoryEntity
 import io.github.askairt.cineratv.model.MediaItem
 import io.github.askairt.cineratv.ui.theme.CinemaObsidian
 import io.github.askairt.cineratv.ui.theme.CinemaOutline
+import io.github.askairt.cineratv.ui.theme.CinemaSurface
 import io.github.askairt.cineratv.ui.theme.CinemaSurfaceElevated
 import io.github.askairt.cineratv.ui.theme.CinemaSurfaceHigh
 import io.github.askairt.cineratv.ui.theme.LocalUiMetrics
@@ -83,10 +98,12 @@ import io.github.askairt.cineratv.ui.theme.StreamReadyEmerald
  * from the content by a 2dp canvas gap and a restrained 1.04f spring lift.
  * Unfocused cards keep a single 1dp hairline border.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TvFocusableSurface(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  onLongClick: (() -> Unit)? = null,
   onFocused: (() -> Unit)? = null,
   shape: Shape = RoundedCornerShape(10.dp),
   containerColor: Color = MaterialTheme.colorScheme.surface,
@@ -107,6 +124,28 @@ fun TvFocusableSurface(
     label = "tv_focus_bg"
   )
 
+  val clickModifier = if (onLongClick != null) {
+    Modifier
+      .onPreviewKeyEvent { keyEvent ->
+        if (keyEvent.type == KeyEventType.KeyDown &&
+          keyEvent.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_MENU
+        ) {
+          onLongClick()
+          true
+        } else {
+          false
+        }
+      }
+      .combinedClickable(
+        interactionSource = interactionSource,
+        indication = null,
+        onClick = onClick,
+        onLongClick = onLongClick
+      )
+  } else {
+    Modifier.clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+  }
+
   Box(
     modifier = modifier.editorialDoubleRing(
       focused = isFocused,
@@ -119,7 +158,7 @@ fun TvFocusableSurface(
         .fillMaxWidth()
         .clip(shape)
         .focusable(interactionSource = interactionSource)
-        .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
+        .then(clickModifier),
       shape = shape,
       color = bg
     ) {
@@ -271,19 +310,27 @@ fun MediaPosterCard(
   onClick: () -> Unit,
   onFocused: () -> Unit,
   modifier: Modifier = Modifier,
-  cardWidth: Dp = 128.dp
+  cardWidth: Dp = 128.dp,
+  isInLibrary: Boolean = false,
+  onOpenDetails: (() -> Unit)? = null,
+  onToggleLibrary: (() -> Unit)? = null
 ) {
   val compact = LocalUiMetrics.current.isCompact
   val resolvedWidth = if (compact) 108.dp else cardWidth
-  TvFocusableSurface(
-    onClick = onClick,
-    onFocused = onFocused,
-    modifier = modifier
-      .testTag("poster_card_${item.id}")
-      .width(resolvedWidth),
-    shape = RoundedCornerShape(10.dp),
-    focusedScale = 1.04f
-  ) { isFocused ->
+  var menuExpanded by remember { mutableStateOf(false) }
+  val hasContextMenu = onOpenDetails != null || onToggleLibrary != null
+
+  Box(modifier = modifier) {
+    TvFocusableSurface(
+      onClick = onClick,
+      onLongClick = if (hasContextMenu) { { menuExpanded = true } } else null,
+      onFocused = onFocused,
+      modifier = Modifier
+        .testTag("poster_card_${item.id}")
+        .width(resolvedWidth),
+      shape = RoundedCornerShape(10.dp),
+      focusedScale = 1.04f
+    ) { isFocused ->
     Column {
       Box(
         modifier = Modifier
@@ -407,6 +454,63 @@ fun MediaPosterCard(
       }
     }
   }
+
+  if (hasContextMenu) {
+    DropdownMenu(
+      expanded = menuExpanded,
+      onDismissRequest = { menuExpanded = false },
+      modifier = Modifier.background(CinemaSurface)
+    ) {
+      if (onOpenDetails != null) {
+        CardContextMenuItem(
+          label = "Details",
+          icon = Icons.Filled.Info,
+          onClick = {
+            menuExpanded = false
+            onOpenDetails()
+          }
+        )
+      }
+      if (onToggleLibrary != null) {
+        CardContextMenuItem(
+          label = if (isInLibrary) "Remove from Library" else "Add to Library",
+          icon = if (isInLibrary) Icons.Filled.BookmarkRemove else Icons.Filled.BookmarkAdd,
+          onClick = {
+            menuExpanded = false
+            onToggleLibrary()
+          }
+        )
+      }
+    }
+  }
+  }
+}
+
+@Composable
+private fun CardContextMenuItem(
+  label: String,
+  icon: ImageVector,
+  onClick: () -> Unit,
+  tint: Color = MaterialTheme.colorScheme.onSurface
+) {
+  DropdownMenuItem(
+    text = {
+      Text(
+        text = label,
+        style = MaterialTheme.typography.bodyMedium,
+        color = tint
+      )
+    },
+    leadingIcon = {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = tint.copy(alpha = 0.85f),
+        modifier = Modifier.size(18.dp)
+      )
+    },
+    onClick = onClick
+  )
 }
 
 @Composable
@@ -414,7 +518,10 @@ fun ContinueWatchingCard(
   entry: WatchHistoryEntity,
   onClick: () -> Unit,
   onRemove: () -> Unit,
-  modifier: Modifier = Modifier
+  modifier: Modifier = Modifier,
+  onOpenDetails: (() -> Unit)? = null,
+  onRemoveFromLibrary: (() -> Unit)? = null,
+  onMarkWatched: (() -> Unit)? = null
 ) {
   val progress = if (entry.durationMs > 0L) {
     (entry.positionMs.toFloat() / entry.durationMs.toFloat()).coerceIn(0f, 1f)
@@ -428,16 +535,19 @@ fun ContinueWatchingCard(
       "S%02d·E%02d".format(it.groupValues[1].toInt(), it.groupValues[2].toInt())
     }
   }
+  var menuExpanded by remember { mutableStateOf(false) }
 
-  TvFocusableSurface(
-    onClick = onClick,
-    modifier = modifier
-      .testTag("continue_card_${entry.key}")
-      .width(212.dp)
-      .height(119.dp),
-    shape = RoundedCornerShape(10.dp),
-    focusedScale = 1.04f
-  ) { isFocused ->
+  Box(modifier = modifier) {
+    TvFocusableSurface(
+      onClick = onClick,
+      onLongClick = { menuExpanded = true },
+      modifier = Modifier
+        .testTag("continue_card_${entry.key}")
+        .width(212.dp)
+        .height(119.dp),
+      shape = RoundedCornerShape(10.dp),
+      focusedScale = 1.04f
+    ) { isFocused ->
     Box(
       modifier = Modifier
         .fillMaxSize()
@@ -537,6 +647,53 @@ fun ContinueWatchingCard(
         )
       }
     }
+  }
+
+  DropdownMenu(
+    expanded = menuExpanded,
+    onDismissRequest = { menuExpanded = false },
+    modifier = Modifier.background(CinemaSurface)
+  ) {
+    if (onOpenDetails != null) {
+      CardContextMenuItem(
+        label = "Details",
+        icon = Icons.Filled.Info,
+        onClick = {
+          menuExpanded = false
+          onOpenDetails()
+        }
+      )
+    }
+    CardContextMenuItem(
+      label = "Clear Progress",
+      icon = Icons.Filled.DeleteOutline,
+      onClick = {
+        menuExpanded = false
+        onRemove()
+      }
+    )
+    if (onRemoveFromLibrary != null) {
+      CardContextMenuItem(
+        label = "Remove from Library",
+        icon = Icons.Filled.BookmarkRemove,
+        onClick = {
+          menuExpanded = false
+          onRemoveFromLibrary()
+        }
+      )
+    }
+    if (onMarkWatched != null) {
+      CardContextMenuItem(
+        label = "Mark as Watched",
+        icon = Icons.Filled.CheckCircle,
+        tint = ProjectorAmber,
+        onClick = {
+          menuExpanded = false
+          onMarkWatched()
+        }
+      )
+    }
+  }
   }
 }
 

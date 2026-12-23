@@ -1,8 +1,10 @@
 package io.github.askairt.cineratv.ui.components
 
 import android.graphics.Color as AndroidColor
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import androidx.annotation.OptIn
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -49,6 +51,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -107,6 +110,10 @@ fun TrailerHeroBackdrop(
           override fun onRenderedFirstFrame() {
             firstFrameReady = true
           }
+
+          override fun onPlayerError(error: PlaybackException) {
+            Log.w("TrailerHero", "Trailer preview error: ${error.errorCodeName}", error)
+          }
         })
       }
     }
@@ -153,11 +160,46 @@ fun TrailerHeroBackdrop(
   )
 
   Box(modifier = modifier.clipToBounds().background(Color.Black)) {
+    // Keep TextureView-backed PlayerView always VISIBLE at full alpha *behind*
+    // the backdrop. Setting PlayerView to View.INVISIBLE (or alpha 0) prevents
+    // Android from drawing the TextureView, deadlocking onRenderedFirstFrame().
+    if (exoPlayer != null) {
+      AndroidView(
+        factory = { ctx ->
+          (LayoutInflater.from(ctx).inflate(
+            R.layout.view_trailer_texture_player,
+            null,
+            false
+          ) as PlayerView).apply {
+            layoutParams = ViewGroup.LayoutParams(
+              ViewGroup.LayoutParams.MATCH_PARENT,
+              ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            player = exoPlayer
+            useController = false
+            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            setShutterBackgroundColor(AndroidColor.BLACK)
+            setBackgroundColor(AndroidColor.BLACK)
+            visibility = View.VISIBLE
+            alpha = 1f
+          }
+        },
+        update = { playerView ->
+          playerView.player = exoPlayer
+          playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+          playerView.visibility = View.VISIBLE
+          playerView.alpha = 1f
+        },
+        modifier = Modifier.fillMaxSize()
+      )
+    }
+
     val backdropAlpha = (1f - videoAlpha).coerceIn(0f, 1f)
     if (backdropAlpha > 0.01f) {
       Box(
         modifier = Modifier
           .fillMaxSize()
+          .background(Color.Black)
           .alpha(backdropAlpha)
       ) {
         Image(
@@ -181,31 +223,6 @@ fun TrailerHeroBackdrop(
           )
         }
       }
-    }
-
-    if (exoPlayer != null) {
-      AndroidView(
-        factory = { ctx ->
-          (LayoutInflater.from(ctx).inflate(
-            R.layout.view_trailer_texture_player,
-            null,
-            false
-          ) as PlayerView).apply {
-            player = exoPlayer
-            useController = false
-            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-            setShutterBackgroundColor(AndroidColor.BLACK)
-            setBackgroundColor(AndroidColor.BLACK)
-          }
-        },
-        update = { playerView ->
-          playerView.player = exoPlayer
-          playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-          playerView.alpha = videoAlpha
-          playerView.visibility = if (videoAlpha > 0.01f) View.VISIBLE else View.INVISIBLE
-        },
-        modifier = Modifier.fillMaxSize()
-      )
     }
 
     // Editorial dark-room scrims: vertical bottom melt + horizontal reading vignette

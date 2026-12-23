@@ -290,6 +290,7 @@ private fun emptyRepository(): CineraRepository = CineraRepository(
 private object EmptyLibraryDao : LibraryDao {
   override fun observeLibrary(): Flow<List<LibraryItemEntity>> = flowOf(emptyList())
   override fun observeIsInLibrary(id: String): Flow<Boolean> = flowOf(false)
+  override suspend fun getAll(): List<LibraryItemEntity> = emptyList()
   override suspend fun upsert(item: LibraryItemEntity) = Unit
   override suspend fun deleteById(id: String) = Unit
 }
@@ -297,6 +298,7 @@ private object EmptyLibraryDao : LibraryDao {
 private object EmptyWatchHistoryDao : WatchHistoryDao {
   override fun observeContinueWatching(): Flow<List<WatchHistoryEntity>> = flowOf(emptyList())
   override suspend fun getByKey(key: String): WatchHistoryEntity? = null
+  override suspend fun getAll(): List<WatchHistoryEntity> = emptyList()
   override suspend fun upsert(entry: WatchHistoryEntity) = Unit
   override suspend fun deleteByKey(key: String) = Unit
   override suspend fun clearAll() = Unit

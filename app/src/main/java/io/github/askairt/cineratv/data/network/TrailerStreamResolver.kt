@@ -1,5 +1,6 @@
 package io.github.askairt.cineratv.data.network
 
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -59,7 +60,7 @@ object TrailerStreamResolver {
 
     cache[cleanId]?.let { return it }
 
-    return withTimeoutOrNull(4500L) {
+    return withTimeoutOrNull(8_000L) {
       withContext(Dispatchers.IO) {
         runCatching {
           ensureInitialized()
@@ -87,6 +88,8 @@ object TrailerStreamResolver {
               ?.content
 
           resolved?.also { cache[cleanId] = it }
+        }.onFailure { err ->
+          Log.w("TrailerStreamResolver", "Failed to resolve YouTube trailer $cleanId", err)
         }.getOrNull()
       }
     }
@@ -98,11 +101,15 @@ object TrailerStreamResolver {
     override fun execute(request: Request): Response {
       val builder = okhttp3.Request.Builder()
         .url(request.url())
-        .header(
+
+      val hasUserAgent = request.headers().keys.any { it.equals("User-Agent", ignoreCase = true) }
+      if (!hasUserAgent) {
+        builder.header(
           "User-Agent",
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
         )
+      }
 
       request.headers().forEach { (key, values) ->
         values.forEach { value -> builder.addHeader(key, value) }

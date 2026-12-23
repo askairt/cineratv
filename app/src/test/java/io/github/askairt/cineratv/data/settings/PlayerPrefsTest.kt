@@ -35,6 +35,7 @@ class PlayerPrefsTest {
     assertEquals(AudioLanguageOption.AUTO.name, settings.audioLanguage)
     assertEquals(SubtitleLanguageOption.OFF.name, settings.subtitleLanguage)
     assertTrue(settings.showBufferInfo)
+    assertEquals(XRayDisplayMode.WITH_CONTROLS, settings.xrayMode)
     assertNull(settings.audioCode)
     assertEquals(PlayerPrefs.SUBTITLE_OFF_CODE, settings.subtitleCode)
   }
@@ -44,6 +45,7 @@ class PlayerPrefsTest {
     PlayerPrefs.setAudioLanguage(AudioLanguageOption.JAPANESE)
     PlayerPrefs.setSubtitleLanguage(SubtitleLanguageOption.INDONESIAN)
     PlayerPrefs.setShowBufferInfo(false)
+    PlayerPrefs.setXRayDisplayMode(XRayDisplayMode.ON_PAUSE)
 
     // Simulate a process restart: only disk survives.
     PlayerPrefs.attach(context)
@@ -52,6 +54,7 @@ class PlayerPrefsTest {
     assertEquals(AudioLanguageOption.JAPANESE.name, settings.audioLanguage)
     assertEquals(SubtitleLanguageOption.INDONESIAN.name, settings.subtitleLanguage)
     assertFalse(settings.showBufferInfo)
+    assertEquals(XRayDisplayMode.ON_PAUSE, settings.xrayMode)
     assertEquals("ja", settings.audioCode)
     assertEquals("id", settings.subtitleCode)
   }
@@ -68,6 +71,7 @@ class PlayerPrefsTest {
     prefs().edit()
       .putString("default_audio_language", "KLINGON")
       .putString("default_subtitle_language", "ELVISH")
+      .putString("xray_display_mode", "UNKNOWN")
       .commit()
 
     PlayerPrefs.attach(context)
@@ -76,5 +80,6 @@ class PlayerPrefsTest {
     assertEquals(AudioLanguageOption.AUTO.name, settings.audioLanguage)
     assertEquals(SubtitleLanguageOption.OFF.name, settings.subtitleLanguage)
     assertTrue(settings.showBufferInfo)
+    assertEquals(XRayDisplayMode.WITH_CONTROLS, settings.xrayMode)
   }
 }

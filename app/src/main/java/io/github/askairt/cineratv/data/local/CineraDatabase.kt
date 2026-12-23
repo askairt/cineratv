@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
   entities = [
@@ -12,7 +14,7 @@ import androidx.room.RoomDatabase
     InstalledAddonEntity::class,
     RecentStreamEntity::class
   ],
-  version = 1,
+  version = 2,
   exportSchema = false
 )
 abstract class CineraDatabase : RoomDatabase() {
@@ -22,6 +24,12 @@ abstract class CineraDatabase : RoomDatabase() {
   abstract fun recentStreamDao(): RecentStreamDao
 
   companion object {
+    val MIGRATION_1_2 = object : Migration(1, 2) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE watch_history ADD COLUMN headersJson TEXT")
+      }
+    }
+
     @Volatile
     private var INSTANCE: CineraDatabase? = null
 
@@ -31,7 +39,8 @@ abstract class CineraDatabase : RoomDatabase() {
           context.applicationContext,
           CineraDatabase::class.java,
           "cinera_tv.db"
-        ).fallbackToDestructiveMigration(dropAllTables = true)
+        ).addMigrations(MIGRATION_1_2)
+          .fallbackToDestructiveMigration(dropAllTables = true)
           .build()
           .also { INSTANCE = it }
       }

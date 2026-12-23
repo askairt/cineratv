@@ -32,8 +32,34 @@ data class WatchHistoryEntity(
   val fileIdx: Int?,
   val positionMs: Long,
   val durationMs: Long,
-  val updatedAt: Long = System.currentTimeMillis()
+  val updatedAt: Long = System.currentTimeMillis(),
+  /** Serialized HTTP headers (Referer/Origin/User-Agent/Cookie) needed to resume CloudStream/CDN URLs. */
+  val headersJson: String? = null
 )
+
+fun encodeHeadersJson(headers: Map<String, String>): String? {
+  if (headers.isEmpty()) return null
+  val obj = org.json.JSONObject()
+  headers.forEach { (k, v) ->
+    if (k.isNotBlank() && v.isNotBlank()) obj.put(k, v)
+  }
+  return if (obj.length() == 0) null else obj.toString()
+}
+
+fun decodeHeadersJson(json: String?): Map<String, String> {
+  if (json.isNullOrBlank()) return emptyMap()
+  return runCatching {
+    val obj = org.json.JSONObject(json)
+    val out = LinkedHashMap<String, String>()
+    val keys = obj.keys()
+    while (keys.hasNext()) {
+      val k = keys.next()
+      val v = obj.optString(k)
+      if (k.isNotBlank() && v.isNotBlank()) out[k] = v
+    }
+    out
+  }.getOrDefault(emptyMap())
+}
 
 @Entity(tableName = "installed_addons")
 data class InstalledAddonEntity(

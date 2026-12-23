@@ -70,6 +70,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import io.github.askairt.cineratv.R
 import io.github.askairt.cineratv.di.AppContainer
+import io.github.askairt.cineratv.data.settings.OnboardingPrefs
 import io.github.askairt.cineratv.model.MediaType
 import io.github.askairt.cineratv.model.PlaybackRequest
 import io.github.askairt.cineratv.ui.components.CineraDynamicLogoHeader
@@ -85,6 +86,7 @@ import io.github.askairt.cineratv.ui.screens.DiscoverScreen
 import io.github.askairt.cineratv.ui.screens.HomeScreen
 import io.github.askairt.cineratv.ui.screens.LibraryScreen
 import io.github.askairt.cineratv.ui.screens.MagnetLauncherScreen
+import io.github.askairt.cineratv.ui.screens.OnboardingWizardScreen
 import io.github.askairt.cineratv.ui.screens.PlayerScreen
 import io.github.askairt.cineratv.ui.theme.AlabasterText
 import io.github.askairt.cineratv.ui.theme.CinemaObsidian
@@ -100,6 +102,7 @@ import io.github.askairt.cineratv.ui.viewmodel.DetailViewModel
 import io.github.askairt.cineratv.ui.viewmodel.DiscoverViewModel
 import io.github.askairt.cineratv.ui.viewmodel.HomeViewModel
 import io.github.askairt.cineratv.ui.viewmodel.PlayerViewModel
+import kotlinx.coroutines.flow.first
 
 const val ROUTE_HOME = "home"
 const val ROUTE_DISCOVER = "discover"
@@ -116,6 +119,7 @@ const val ROUTE_DETAIL = "detail/{type}/{id}"
 const val ROUTE_PROVIDER_DETAIL = "provider/{provider}/{url}"
 const val ROUTE_PLAYER = "player"
 const val ROUTE_CAST = "cast"
+const val ROUTE_ONBOARDING = "onboarding"
 
 private data class NavDestinationItem(
   val route: String,
@@ -143,7 +147,9 @@ fun CineraApp(
       container.repository,
       container.torrentEngine,
       container.appContext,
-      container.castController
+      container.castController,
+      container.simklClient,
+      container.simklSyncManager
     )
   }
   val homeViewModel: HomeViewModel = viewModel(factory = factory)
@@ -199,13 +205,48 @@ fun CineraApp(
     }
   }
 
-  val isFullscreenRoute = currentRoute == ROUTE_PLAYER || currentRoute == ROUTE_CAST
+  val isPlayerRoute = currentRoute == ROUTE_PLAYER || currentRoute == ROUTE_CAST
+  // Onboarding also hides the bottom bar and left rail, but unlike the player it
+  // keeps system bars and portrait orientation.
+  val isFullscreenRoute = isPlayerRoute || currentRoute == ROUTE_ONBOARDING
 
   // Player owns the whole panel: status/navigation bars would otherwise eat a
   // fifth of a phone screen and are pointless on TV.
-  ImmersiveSystemBars(enabled = isFullscreenRoute)
+  ImmersiveSystemBars(enabled = isPlayerRoute)
   // The player is a wide layout; never render it in phone portrait.
-  LockLandscape(enabled = isFullscreenRoute)
+  LockLandscape(enabled = isPlayerRoute)
+
+  // First-run gate: wait for Room's first addon emission before choosing a
+  // start destination, so upgrading users with existing addons never see a
+  // flash of Home or the wizard.
+  var startDestination by remember { mutableStateOf<String?>(null) }
+  LaunchedEffect(Unit) {
+    if (startDestination != null) return@LaunchedEffect
+    val existingAddons = runCatching {
+      container.repository.installedAddons.first()
+    }.getOrDefault(emptyList())
+    val resolved = if (!OnboardingPrefs.isCompleted.value) {
+      if (existingAddons.isNotEmpty()) {
+        OnboardingPrefs.markCompleted()
+        ROUTE_HOME
+      } else {
+        ROUTE_ONBOARDING
+      }
+    } else {
+      ROUTE_HOME
+    }
+    startDestination = resolved
+  }
+
+  val resolvedStart = startDestination
+  if (resolvedStart == null) {
+    Box(
+      modifier = Modifier
+        .fillMaxSize()
+        .background(CinemaObsidian)
+    )
+    return
+  }
 
   BoxWithConstraints(
     modifier = Modifier
@@ -256,6 +297,7 @@ fun CineraApp(
         Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
           CineraNavHost(
             navController = navController,
+            startDestination = resolvedStart,
             isWideLayout = isWideLayout,
             homeViewModel = homeViewModel,
             discoverViewModel = discoverViewModel,
@@ -266,7 +308,14 @@ fun CineraApp(
             onOpenDetail = ::openDetail,
             onOpenProviderDetail = ::openProviderDetail,
             onStartPlayback = ::openPlayer,
-            onNavigateTopLevel = ::navigateTopLevel
+            onNavigateTopLevel = ::navigateTopLevel,
+            onOnboardingComplete = {
+              OnboardingPrefs.markCompleted()
+              navController.navigate(ROUTE_HOME) {
+                popUpTo(navController.graph.findStartDestination().id) { inclusive = true }
+                launchSingleTop = true
+              }
+            }
           )
         }
       }
@@ -277,6 +326,7 @@ fun CineraApp(
 @Composable
 private fun CineraNavHost(
   navController: androidx.navigation.NavHostController,
+  startDestination: String,
   isWideLayout: Boolean,
   homeViewModel: HomeViewModel,
   discoverViewModel: DiscoverViewModel,
@@ -287,13 +337,21 @@ private fun CineraNavHost(
   onOpenDetail: (MediaType, String) -> Unit,
   onOpenProviderDetail: (String, String) -> Unit,
   onStartPlayback: (PlaybackRequest) -> Unit,
-  onNavigateTopLevel: (String) -> Unit
+  onNavigateTopLevel: (String) -> Unit,
+  onOnboardingComplete: () -> Unit
 ) {
   NavHost(
     navController = navController,
-    startDestination = ROUTE_HOME,
+    startDestination = startDestination,
     modifier = Modifier.fillMaxSize()
   ) {
+    composable(ROUTE_ONBOARDING) {
+      OnboardingWizardScreen(
+        viewModel = addonsViewModel,
+        isWideLayout = isWideLayout,
+        onComplete = onOnboardingComplete
+      )
+    }
     composable(ROUTE_HOME) {
       HomeScreen(
         viewModel = homeViewModel,
@@ -303,11 +361,15 @@ private fun CineraNavHost(
       )
     }
     composable(ROUTE_DISCOVER) {
+      val libraryItems by homeViewModel.libraryItems.collectAsStateWithLifecycle()
+      val libraryIds = remember(libraryItems) { libraryItems.map { it.id }.toSet() }
       DiscoverScreen(
         viewModel = discoverViewModel,
         isWideLayout = isWideLayout,
         onOpenDetail = onOpenDetail,
-        onOpenProviderDetail = onOpenProviderDetail
+        onOpenProviderDetail = onOpenProviderDetail,
+        libraryIds = libraryIds,
+        onToggleLibrary = { homeViewModel.toggleLibrary(it) }
       )
     }
     composable(ROUTE_LIBRARY) {
@@ -338,7 +400,8 @@ private fun CineraNavHost(
         castViewModel = castViewModel,
         isWideLayout = isWideLayout,
         onOpenMagnetLauncher = { navController.navigate(ROUTE_MAGNET) },
-        onOpenCastControls = { navController.navigate(ROUTE_CAST) }
+        onOpenCastControls = { navController.navigate(ROUTE_CAST) },
+        onRunSetupWizard = { navController.navigate(ROUTE_ONBOARDING) }
       )
     }
     composable(

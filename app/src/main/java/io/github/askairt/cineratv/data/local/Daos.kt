@@ -17,6 +17,9 @@ interface LibraryDao {
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun upsert(item: LibraryItemEntity)
 
+  @Query("SELECT * FROM library_items")
+  suspend fun getAll(): List<LibraryItemEntity>
+
   @Query("DELETE FROM library_items WHERE id = :id")
   suspend fun deleteById(id: String)
 }
@@ -34,6 +37,9 @@ interface WatchHistoryDao {
 
   @Query("DELETE FROM watch_history WHERE `key` = :key")
   suspend fun deleteByKey(key: String)
+
+  @Query("SELECT * FROM watch_history")
+  suspend fun getAll(): List<WatchHistoryEntity>
 
   @Query("DELETE FROM watch_history")
   suspend fun clearAll()

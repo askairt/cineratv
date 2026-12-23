@@ -20,6 +20,13 @@ android {
     versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 15
     versionName = (project.findProperty("versionName") as String?) ?: "1.8.1"
 
+    // Optional build-time Simkl client_id. Empty by default: users can paste
+    // their own free Simkl developer key in Settings > Sync & Accounts.
+    val simklClientId = (project.findProperty("SIMKL_CLIENT_ID") as String?)
+      ?: System.getenv("SIMKL_CLIENT_ID")
+      ?: ""
+    buildConfigField("String", "SIMKL_CLIENT_ID", "\"${simklClientId.replace("\"", "\\\"")}\"")
+
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
   }

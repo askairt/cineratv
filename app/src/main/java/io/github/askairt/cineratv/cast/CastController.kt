@@ -905,7 +905,8 @@ class CastController(
         magnetUri = request.magnetUri,
         fileIdx = request.fileIdx,
         positionMs = session.positionMs,
-        durationMs = session.durationMs
+        durationMs = session.durationMs,
+        headers = request.headers
       )
     }
   }

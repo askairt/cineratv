@@ -73,6 +73,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import io.github.askairt.cineratv.R
 import io.github.askairt.cineratv.data.local.WatchHistoryEntity
+import io.github.askairt.cineratv.data.local.decodeHeadersJson
 import io.github.askairt.cineratv.model.HomeUpNextItem
 import io.github.askairt.cineratv.model.MediaItem
 import io.github.askairt.cineratv.model.MediaType
@@ -207,11 +208,15 @@ fun HomeScreen(
                       streamUrl = entry.streamUrl,
                       magnetUri = entry.magnetUri,
                       fileIdx = entry.fileIdx,
-                      startPositionMs = entry.positionMs
+                      startPositionMs = entry.positionMs,
+                      headers = decodeHeadersJson(entry.headersJson)
                     )
                   )
                 },
-                onRemove = { viewModel.removeContinueWatching(entry.key) }
+                onRemove = { viewModel.removeContinueWatching(entry.key) },
+                onOpenDetails = { onOpenDetail(MediaType.fromApi(entry.mediaType), entry.mediaId) },
+                onRemoveFromLibrary = { viewModel.removeFromLibrary(entry.mediaId) },
+                onMarkWatched = { viewModel.markWatched(entry) }
               )
             }
           }
@@ -257,8 +262,11 @@ fun HomeScreen(
               MediaPosterCard(
                 item = media,
                 cardWidth = cardWidth,
+                isInLibrary = media.id in libraryIds,
                 onClick = { onOpenDetail(media.type, media.id) },
-                onFocused = { viewModel.onItemFocused(media) }
+                onFocused = { viewModel.onItemFocused(media) },
+                onOpenDetails = { onOpenDetail(media.type, media.id) },
+                onToggleLibrary = { viewModel.toggleLibrary(media) }
               )
             }
           }
@@ -281,8 +289,11 @@ fun HomeScreen(
             MediaPosterCard(
               item = media,
               cardWidth = cardWidth,
+              isInLibrary = media.id in libraryIds,
               onClick = { onOpenDetail(media.type, media.id) },
-              onFocused = { viewModel.onItemFocused(media) }
+              onFocused = { viewModel.onItemFocused(media) },
+              onOpenDetails = { onOpenDetail(media.type, media.id) },
+              onToggleLibrary = { viewModel.toggleLibrary(media) }
             )
           }
         }

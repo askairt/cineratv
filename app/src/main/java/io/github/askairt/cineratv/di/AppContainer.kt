@@ -2,14 +2,18 @@ package io.github.askairt.cineratv.di
 
 import android.content.Context
 import io.github.askairt.cineratv.data.local.CineraDatabase
+import io.github.askairt.cineratv.data.network.SimklClient
 import io.github.askairt.cineratv.data.network.StremioProtocolClient
 import io.github.askairt.cineratv.data.provider.CloudStreamHost
 import io.github.askairt.cineratv.data.provider.ProviderPrefs
 import io.github.askairt.cineratv.data.repository.CineraRepository
 import io.github.askairt.cineratv.data.settings.ThemePrefs
 import io.github.askairt.cineratv.data.settings.HomePrefs
+import io.github.askairt.cineratv.data.settings.OnboardingPrefs
 import io.github.askairt.cineratv.data.settings.PlayerPrefs
+import io.github.askairt.cineratv.data.settings.SimklPrefs
 import io.github.askairt.cineratv.data.stream.StreamPrefs
+import io.github.askairt.cineratv.data.sync.SimklSyncManager
 import io.github.askairt.cineratv.player.TorrentStreamEngine
 import io.github.askairt.cineratv.cast.CastController
 
@@ -27,6 +31,8 @@ class AppContainer(context: Context) {
     ThemePrefs.attach(appContext)
     HomePrefs.attach(appContext)
     PlayerPrefs.attach(appContext)
+    OnboardingPrefs.attach(appContext)
+    SimklPrefs.attach(appContext)
   }
 
   val database: CineraDatabase by lazy { CineraDatabase.getInstance(appContext) }
@@ -48,5 +54,11 @@ class AppContainer(context: Context) {
 
   val castController: CastController by lazy {
     CastController(appContext, repository)
+  }
+
+  val simklClient: SimklClient by lazy { SimklClient() }
+
+  val simklSyncManager: SimklSyncManager by lazy {
+    SimklSyncManager(repository, simklClient)
   }
 }
