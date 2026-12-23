@@ -37,12 +37,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
@@ -111,12 +111,6 @@ import io.github.askairt.cineratv.ui.theme.TerracottaAccent
 import io.github.askairt.cineratv.ui.viewmodel.CastViewModel
 import io.github.askairt.cineratv.ui.viewmodel.DetailViewModel
 import kotlinx.coroutines.delay
-
-private enum class DetailTab(val label: String, val tag: String) {
-  EPISODES("Episodes", "detail_tab_episodes"),
-  CAST("Cast & Crew", "detail_tab_cast"),
-  DETAILS("Details", "detail_tab_details")
-}
 
 /**
  * Hands an external "watch on X" link to the provider's own app, preferring the
@@ -287,9 +281,6 @@ fun DetailScreen(
           }
         }
 
-        var selectedTab by remember(detail.id) {
-          mutableStateOf(if (hasEpisodes) DetailTab.EPISODES else DetailTab.DETAILS)
-        }
         var isTrailerMuted by remember(detail.id) { mutableStateOf(true) }
         var isTrailerPlaying by remember(detail.id) { mutableStateOf(false) }
         // Bumped whenever the hero is tapped; TrailerPreviewPillHost watches it
@@ -391,103 +382,60 @@ fun DetailScreen(
             }
           }
 
-          // Segmented tabs: Episodes / Cast & Crew / Details
-          item(key = "detail_tabs") {
-            LazyRow(
-              modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = pad),
-              horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-              if (hasEpisodes) {
-                item(key = "tab_episodes") {
+          // Always show Cast & Crew (Director/Producer names + full cast portrait row)
+          item(key = "detail_cast") {
+            CastAndCrewSection(
+              directors = detail.directors,
+              producers = detail.producers,
+              cast = detail.castMembers.ifEmpty { detail.cast.map { CastMember(it) } },
+              horizontalPad = pad
+            )
+          }
+
+          // Episodes section for series (shown directly beneath Cast & Crew)
+          if (hasEpisodes) {
+            item(key = "detail_episodes_header") {
+              Text(
+                text = "Episodes",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.padding(horizontal = pad)
+              )
+            }
+            item(key = "detail_seasons") {
+              LazyRow(
+                contentPadding = PaddingValues(horizontal = pad),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                items(seasons, key = { it }) { seasonNum ->
                   CinemaChip(
-                    label = "Episodes",
-                    selected = selectedTab == DetailTab.EPISODES,
-                    onClick = { selectedTab = DetailTab.EPISODES },
-                    tag = DetailTab.EPISODES.tag,
+                    label = if (seasonNum == 0) "Specials" else "Season $seasonNum",
+                    selected = uiState.selectedSeason == seasonNum,
+                    onClick = { viewModel.selectSeason(seasonNum) },
+                    tag = "season_chip_$seasonNum",
                     compact = true
                   )
                 }
               }
-              item(key = "tab_cast") {
-                CinemaChip(
-                  label = "Cast & Crew",
-                  selected = selectedTab == DetailTab.CAST,
-                  onClick = { selectedTab = DetailTab.CAST },
-                  tag = DetailTab.CAST.tag,
-                  compact = true
+            }
+            if (seasonEpisodes.isEmpty()) {
+              item(key = "episodes_empty") {
+                Text(
+                  text = "No episodes listed for this season.",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.padding(horizontal = pad)
                 )
               }
-              item(key = "tab_details") {
-                CinemaChip(
-                  label = "Details",
-                  selected = selectedTab == DetailTab.DETAILS,
-                  onClick = { selectedTab = DetailTab.DETAILS },
-                  tag = DetailTab.DETAILS.tag,
-                  compact = true
-                )
-              }
-            }
-          }
-
-          when (selectedTab) {
-            DetailTab.EPISODES -> {
-              if (hasEpisodes) {
-                item(key = "detail_seasons") {
-                  LazyRow(
-                    contentPadding = PaddingValues(horizontal = pad),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                  ) {
-                    items(seasons, key = { it }) { seasonNum ->
-                      CinemaChip(
-                        label = if (seasonNum == 0) "Specials" else "Season $seasonNum",
-                        selected = uiState.selectedSeason == seasonNum,
-                        onClick = { viewModel.selectSeason(seasonNum) },
-                        tag = "season_chip_$seasonNum",
-                        compact = true
-                      )
-                    }
-                  }
-                }
-                if (seasonEpisodes.isEmpty()) {
-                  item(key = "episodes_empty") {
-                    Text(
-                      text = "No episodes listed for this season.",
-                      style = MaterialTheme.typography.bodyMedium,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                      modifier = Modifier.padding(horizontal = pad)
-                    )
-                  }
-                } else {
-                  items(seasonEpisodes, key = { it.id }) { ep ->
-                    EpisodeCardRow(
-                      episode = ep,
-                      isWatched = ep.id in watchedEpisodeIds,
-                      onClick = { viewModel.openStreamPickerForEpisode(ep) },
-                      onMarkWatched = { viewModel.markEpisodeWatched(ep) },
-                      onUnsetWatched = { viewModel.unmarkEpisodeWatched(ep.id) },
-                      modifier = Modifier.padding(horizontal = pad)
-                    )
-                  }
-                }
-              }
-            }
-            DetailTab.CAST -> {
-              item(key = "detail_cast") {
-                CastAndCrewSection(
-                  directors = detail.directors,
-                  cast = detail.castMembers.ifEmpty { detail.cast.map { CastMember(it) } },
-                  horizontalPad = pad
-                )
-              }
-            }
-            DetailTab.DETAILS -> {
-              item(key = "detail_details") {
-                DetailsSection(
-                  detail = detail,
-                  providerName = providerName,
-                  horizontalPad = pad
+            } else {
+              items(seasonEpisodes, key = { it.id }) { ep ->
+                EpisodeCardRow(
+                  episode = ep,
+                  isWatched = ep.id in watchedEpisodeIds,
+                  onClick = { viewModel.openStreamPickerForEpisode(ep) },
+                  onMarkWatched = { viewModel.markEpisodeWatched(ep) },
+                  onUnsetWatched = { viewModel.unmarkEpisodeWatched(ep.id) },
+                  modifier = Modifier.padding(horizontal = pad)
                 )
               }
             }
@@ -675,7 +623,7 @@ private fun WatchLinksSection(
         items(links, key = { "watch_${it.id}" }) { link ->
           TvActionButton(
             label = link.externalService?.takeIf { it.isNotBlank() } ?: link.addonName,
-            icon = Icons.Filled.OpenInNew,
+            icon = Icons.AutoMirrored.Filled.OpenInNew,
             onClick = { onOpen(link) },
             primary = false,
             tag = "detail_watch_link_${link.id}"
@@ -895,42 +843,98 @@ private fun DetailHeaderSection(
 @Composable
 private fun CastAndCrewSection(
   directors: List<String>,
+  producers: List<String>,
   cast: List<CastMember>,
   horizontalPad: Dp
 ) {
   Column(
     modifier = Modifier
-      .widthIn(max = 1180.dp)
       .fillMaxWidth()
-      .padding(horizontal = horizontalPad),
+      .testTag("detail_cast_section"),
     verticalArrangement = Arrangement.spacedBy(10.dp)
   ) {
-    if (directors.isEmpty() && cast.isEmpty()) {
+    Text(
+      text = "Cast & Crew",
+      style = MaterialTheme.typography.titleLarge,
+      color = MaterialTheme.colorScheme.onBackground,
+      modifier = Modifier.padding(horizontal = horizontalPad)
+    )
+    if (directors.isEmpty() && producers.isEmpty() && cast.isEmpty()) {
       Text(
         text = "No cast or crew information is available for this title.",
         style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = horizontalPad)
       )
       return@Column
     }
-    if (directors.isNotEmpty()) {
-      Text(
-        text = "Directed by ${directors.joinToString(", ")}",
-        style = MaterialTheme.typography.titleSmall,
-        color = ProjectorAmber
-      )
+    if (directors.isNotEmpty() || producers.isNotEmpty()) {
+      Column(
+        modifier = Modifier
+          .widthIn(max = 1180.dp)
+          .fillMaxWidth()
+          .padding(horizontal = horizontalPad),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+      ) {
+        if (directors.isNotEmpty()) {
+          CrewNamesRow(
+            label = if (directors.size > 1) "DIRECTORS" else "DIRECTOR",
+            names = directors.joinToString(", "),
+            tag = "detail_directors_row"
+          )
+        }
+        if (producers.isNotEmpty()) {
+          CrewNamesRow(
+            label = if (producers.size > 1) "PRODUCERS" else "PRODUCER",
+            names = producers.joinToString(", "),
+            tag = "detail_producers_row"
+          )
+        }
+      }
     }
     if (cast.isNotEmpty()) {
       LazyRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(vertical = 4.dp),
-        modifier = Modifier.testTag("detail_cast_row")
+        contentPadding = PaddingValues(horizontal = horizontalPad, vertical = 4.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("detail_cast_row")
       ) {
         itemsIndexed(cast, key = { index, member -> "cast_${index}_${member.name}" }) { _, member ->
           CastPortraitCard(member)
         }
       }
     }
+  }
+}
+
+@Composable
+private fun CrewNamesRow(
+  label: String,
+  names: String,
+  tag: String
+) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag(tag),
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
+    verticalAlignment = Alignment.Top
+  ) {
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelSmall,
+      color = ProjectorAmber,
+      modifier = Modifier
+        .width(84.dp)
+        .padding(top = 2.dp)
+    )
+    Text(
+      text = names,
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurface,
+      modifier = Modifier.weight(1f)
+    )
   }
 }
 
@@ -1037,66 +1041,6 @@ private fun initialsOf(name: String): String {
     parts.isEmpty() -> "?"
     parts.size == 1 -> parts[0].take(2).uppercase()
     else -> "${parts[0].first()}${parts[1].first()}".uppercase()
-  }
-}
-
-@Composable
-private fun DetailsSection(
-  detail: MediaDetail,
-  providerName: String?,
-  horizontalPad: Dp
-) {
-  Surface(
-    modifier = Modifier
-      .widthIn(max = 760.dp)
-      .fillMaxWidth()
-      .padding(horizontal = horizontalPad),
-    shape = RoundedCornerShape(12.dp),
-    color = CinemaSurface,
-    border = BorderStroke(1.dp, CinemaOutline)
-  ) {
-    Column(
-      modifier = Modifier.padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-      DetailInfoRow("Type", detail.type.label)
-      if (detail.releaseInfo.isNotBlank()) DetailInfoRow("Released", detail.releaseInfo)
-      if (detail.runtime.isNotBlank()) DetailInfoRow("Runtime", detail.runtime)
-      if (detail.imdbRating.isNotBlank()) DetailInfoRow("IMDb", detail.imdbRating)
-      if (detail.genres.isNotEmpty()) DetailInfoRow("Genres", detail.genres.joinToString(" · "))
-      if (detail.directors.isNotEmpty()) {
-        DetailInfoRow("Director", detail.directors.joinToString(", "))
-      }
-      if (!providerName.isNullOrBlank()) DetailInfoRow("Provider", providerName)
-      val episodeCount = detail.episodes.size
-      if (episodeCount > 0) {
-        val seasonCount = detail.episodes.map { it.season }.distinct().size
-        DetailInfoRow("Episodes", "$episodeCount across $seasonCount season(s)")
-      }
-      DetailInfoRow("ID", detail.id)
-    }
-  }
-}
-
-@Composable
-private fun DetailInfoRow(label: String, value: String) {
-  Row(
-    modifier = Modifier.fillMaxWidth(),
-    horizontalArrangement = Arrangement.spacedBy(14.dp),
-    verticalAlignment = Alignment.Top
-  ) {
-    Text(
-      text = label.uppercase(),
-      style = MaterialTheme.typography.labelSmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.width(92.dp)
-    )
-    Text(
-      text = value,
-      style = MaterialTheme.typography.bodyMedium,
-      color = MaterialTheme.colorScheme.onSurface,
-      modifier = Modifier.weight(1f)
-    )
   }
 }
 

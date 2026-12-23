@@ -71,7 +71,9 @@ data class MediaDetail(
   /** Provider payload for a movie's `loadLinks`, when this detail came from a plugin. */
   val providerDataUrl: String? = null,
   /** Cinemeta YouTube trailer id used by the silent Detail hero preview. */
-  val trailerYoutubeId: String? = null
+  val trailerYoutubeId: String? = null,
+  /** Producer / creator credits parsed from metadata addons or enriched credits. */
+  val producers: List<String> = emptyList()
 )
 
 enum class StreamKind {

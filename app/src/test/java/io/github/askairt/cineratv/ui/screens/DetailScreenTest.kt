@@ -275,6 +275,64 @@ class DetailScreenTest {
     composeRule.onNodeWithTag("episode_watched_icon_${ep.id}", useUnmergedTree = true).assertDoesNotExist()
   }
 
+  @Test
+  @Config(qualifiers = "w960dp-h540dp")
+  fun `detail screen hides Details tab and always shows full cast with director and producer names`() {
+    val cast = (1..5).map { idx ->
+      CastMember(name = "Actor $idx", character = "Role $idx")
+    }
+    val movieState = DetailUiState(
+      isLoading = false,
+      detail = MediaDetail(
+        id = "tt1160419",
+        type = MediaType.MOVIE,
+        title = "Dune",
+        description = "Feature adaptation.",
+        directors = listOf("Denis Villeneuve"),
+        producers = listOf("Mary Parent", "Thomas Tull"),
+        cast = cast.map { it.name },
+        castMembers = cast
+      )
+    )
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    TlsSupport.init(context)
+    val repository = emptyRepository()
+    val viewModel = FakeDetailViewModel(movieState)
+    val castViewModel = CastViewModel(repository, CastController(context, repository))
+
+    composeRule.setContent {
+      CineraTheme(darkTheme = true) {
+        DetailScreen(
+          mediaType = MediaType.MOVIE,
+          mediaId = "tt1160419",
+          viewModel = viewModel,
+          isWideLayout = true,
+          castViewModel = castViewModel,
+          onBack = {},
+          onStartPlayback = {},
+          onCastStarted = {},
+          onOpenMagnetLauncher = {},
+          onOpenAddons = {}
+        )
+      }
+    }
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithTag("detail_tab_details").assertDoesNotExist()
+    composeRule.onNode(
+      hasScrollToKeyAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+    ).performScrollToKey("detail_cast")
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithTag("detail_directors_row").assertExists()
+    composeRule.onNodeWithText("Denis Villeneuve").assertExists()
+    composeRule.onNodeWithTag("detail_producers_row").assertExists()
+    composeRule.onNodeWithText("Mary Parent, Thomas Tull").assertExists()
+    composeRule.onNodeWithTag("detail_cast_row").assertExists()
+    composeRule.onNodeWithTag("cast_card_Actor 1").assertExists()
+    composeRule.onNodeWithTag("cast_card_Actor 4").assertExists()
+  }
+
   // ---- Helpers -------------------------------------------------------------
 
   private fun setPillHost(isPlaying: Boolean) {

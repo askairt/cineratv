@@ -4,6 +4,55 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.0] - 2026-12-23
+
+### Added
+
+- **First-run Setup Wizard.** Guided 5-step onboarding for fresh installs
+  covering stream/add-on setup (including inline `.cs3` repositories), quality
+  limits, default audio & subtitle languages, and Material You theming.
+- **Simkl Device/PIN OAuth & two-way IMDb sync.** Connect a free Simkl account
+  from Settings → Storage & Updates with automatic watched-state push support.
+- **Open in External Player with progress sync.** Launch VLC, mpv-android, MX
+  Player, Just Player, or Nova Video Player from the player overlay or error
+  card with full title/episode metadata, headers, resume position, and subtitle
+  URLs, syncing completion or playback position back into Cinera TV on return.
+- **ExoPlayer codec-unsupported hints.** Detects `MediaCodec` decode failures
+  (e.g. 10-bit HEVC / HDR) and guides users to open an external player or pick
+  an x264 / 8-bit source.
+- **Series episode watched indicator & long-press menu.** Displays a check icon
+  on watched episodes (on both Detail and Player episode lists) with a
+  long-press / `MENU` dropdown to **Set as Watched** or **Unset Watched**.
+- **Long-press card menus.** Added context menus for Continue Watching cards
+  (Details, Clear Progress, Remove from Library, Mark as Watched) and poster
+  cards (Details, Add/Remove from Library).
+- **Full cast & crew enrichment.** Added `CreditsEnricher` using TVMaze (series)
+  and Wikidata (movies/fallback) to load full cast lists with portraits and roles
+  beyond Cinemeta's 3-actor cap, plus director and producer names.
+- **X-Ray display mode & cycling.** Choose whether X-Ray trivia snippets appear
+  with player controls or on pause, cycling facts on every re-open.
+- **Direct HTTP / CloudStream pre-buffer.** Buffers ~3% of duration (clamped
+  10s–45s) behind the logo-fill overlay before playback starts.
+
+### Changed
+
+- **Cleaner Detail screen.** Removed the redundant Details tab and always show
+  the Cast & Crew section (director/producer names only + full horizontal cast
+  portrait row) above Episodes for series.
+- **Torrentio default directory URL.** Updated the curated Torrentio URL to
+  `https://torrentio.strem.fun/manifest.json` so 1080p SDR streams are no longer
+  filtered out by default.
+- **CI memory headroom.** Raised Gradle daemon heap limit to `4096m` to avoid
+  `ApkFlinger` OOM errors on GitHub Actions.
+
+### Fixed
+
+- Fixed Detail trailer `TextureView` deadlock preventing previews from showing.
+- Fixed CloudStream resume HTTP `403` errors by persisting request headers in
+  Room (`v2` migration) and keeping resume position on **Pick Source** recovery.
+- Fixed Android 16 spatializer 5.1 AAC `AudioTrack` buffering loops by opting
+  out of spatialization and adding a 2s post-buffer overlay safety release.
+
 ## [1.8.1] - 2026-12-23
 
 ### Added

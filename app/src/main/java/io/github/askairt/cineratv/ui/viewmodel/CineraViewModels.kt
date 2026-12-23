@@ -8,6 +8,7 @@ import io.github.askairt.cineratv.data.local.InstalledAddonEntity
 import io.github.askairt.cineratv.data.local.RecentStreamEntity
 import io.github.askairt.cineratv.data.local.WatchHistoryEntity
 import io.github.askairt.cineratv.data.network.CastPortraitResolver
+import io.github.askairt.cineratv.data.network.CreditsEnricher
 import io.github.askairt.cineratv.data.network.SimklClient
 import io.github.askairt.cineratv.data.network.SimklPinChallenge
 import io.github.askairt.cineratv.data.network.SimklPinPollResult
@@ -584,13 +585,74 @@ open class DetailViewModel(
     val baseMembers = detail.castMembers.ifEmpty {
       detail.cast.map { io.github.askairt.cineratv.model.CastMember(name = it) }
     }
-    if (baseMembers.none { it.photoUrl.isNullOrBlank() }) return
+    val canEnrichCredits = detail.id.startsWith("tt")
+    if (!canEnrichCredits && baseMembers.none { it.photoUrl.isNullOrBlank() }) return
 
     castPortraitsJob = viewModelScope.launch {
-      val enriched = coroutineScope {
-        baseMembers.mapIndexed { index, member ->
+      val enrichedCredits = if (canEnrichCredits) {
+        try {
+          CreditsEnricher.fetchCredits(detail.id, detail.type)
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Throwable) {
+          null
+        }
+      } else {
+        null
+      }
+
+      // Preserve Cinemeta's top-billed ordering, filling roles/photos from
+      // enriched credits and then appending the rest of the full cast list.
+      val mergedMap = LinkedHashMap<String, CastMember>()
+      baseMembers.forEach { member ->
+        mergedMap.putIfAbsent(member.name.lowercase(), member)
+      }
+      enrichedCredits?.castMembers?.forEach { extra ->
+        val key = extra.name.lowercase()
+        val existing = mergedMap[key]
+        if (existing == null) {
+          mergedMap[key] = extra
+        } else {
+          mergedMap[key] = existing.copy(
+            character = existing.character ?: extra.character,
+            photoUrl = existing.photoUrl ?: extra.photoUrl
+          )
+        }
+      }
+      val mergedMembers = mergedMap.values.toList()
+      val mergedDirectors = (detail.directors + enrichedCredits?.directors.orEmpty())
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .distinctBy { it.lowercase() }
+      val mergedProducers = (detail.producers + enrichedCredits?.producers.orEmpty())
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .distinctBy { it.lowercase() }
+
+      // Publish enriched cast + director/producer names immediately before
+      // running Wikipedia portrait fallbacks for any remaining missing photos.
+      _uiState.update { state ->
+        val current = state.detail
+        if (current != null && current.id == detail.id) {
+          state.copy(
+            detail = current.copy(
+              cast = mergedMembers.map { it.name },
+              castMembers = mergedMembers,
+              directors = mergedDirectors,
+              producers = mergedProducers
+            )
+          )
+        } else {
+          state
+        }
+      }
+
+      if (mergedMembers.none { it.photoUrl.isNullOrBlank() }) return@launch
+
+      val withPortraits = coroutineScope {
+        mergedMembers.mapIndexed { index, member ->
           async {
-            if (!member.photoUrl.isNullOrBlank() || index >= 12) {
+            if (!member.photoUrl.isNullOrBlank() || index >= 30) {
               member
             } else {
               val url = try {
@@ -608,7 +670,7 @@ open class DetailViewModel(
       _uiState.update { state ->
         val current = state.detail
         if (current != null && current.id == detail.id) {
-          state.copy(detail = current.copy(castMembers = enriched))
+          state.copy(detail = current.copy(castMembers = withPortraits))
         } else {
           state
         }

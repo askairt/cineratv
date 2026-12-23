@@ -137,6 +137,8 @@ class StremioProtocolClient(
         runtime = meta.optString("runtime", ""),
         genres = parseStringList(meta.optJSONArray("genres")),
         directors = parseFlexibleStringList(meta, "director"),
+        producers = (parseFlexibleStringList(meta, "producer") + parseFlexibleStringList(meta, "producers"))
+          .distinctBy { it.lowercase() },
         cast = castMembers.map { it.name }.ifEmpty { parseFlexibleStringList(meta, "cast") },
         castMembers = castMembers,
         episodes = episodes,
