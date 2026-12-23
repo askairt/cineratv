@@ -1,5 +1,7 @@
 package io.github.askairt.cineratv.ui.components
 
+import android.graphics.Color as AndroidColor
+import android.view.View
 import android.view.ViewGroup
 import androidx.annotation.OptIn
 import androidx.compose.animation.core.LinearEasing
@@ -76,10 +78,11 @@ fun TrailerHeroBackdrop(
   backdropUrl: String?,
   trailerStreamUrl: String?,
   shouldPlay: Boolean,
+  isMuted: Boolean,
+  onTrailerPlayingChanged: (Boolean) -> Unit = {},
   modifier: Modifier = Modifier
 ) {
   val context = LocalContext.current
-  var isMuted by remember { mutableStateOf(true) }
   var dwellElapsed by remember(trailerStreamUrl) { mutableStateOf(false) }
   var firstFrameReady by remember(trailerStreamUrl) { mutableStateOf(false) }
 
@@ -98,7 +101,7 @@ fun TrailerHeroBackdrop(
     } else {
       ExoPlayer.Builder(context).build().apply {
         repeatMode = Player.REPEAT_MODE_ONE
-        volume = 0f
+        volume = if (isMuted) 0f else 1f
         setMediaItem(MediaItem.fromUri(trailerStreamUrl))
         prepare()
         addListener(object : Player.Listener {
@@ -128,8 +131,13 @@ fun TrailerHeroBackdrop(
     onDispose { exoPlayer?.release() }
   }
 
+  val isTrailerVisible = dwellElapsed && shouldPlay && firstFrameReady
+  LaunchedEffect(isTrailerVisible) {
+    onTrailerPlayingChanged(isTrailerVisible)
+  }
+
   val videoAlpha by animateFloatAsState(
-    targetValue = if (dwellElapsed && shouldPlay && firstFrameReady) 1f else 0f,
+    targetValue = if (isTrailerVisible) 1f else 0f,
     animationSpec = tween(durationMillis = 450),
     label = "trailer_crossfade_alpha"
   )
@@ -145,26 +153,36 @@ fun TrailerHeroBackdrop(
     label = "detail_kb_scale"
   )
 
-  Box(modifier = modifier.background(CinemaObsidian)) {
-    Image(
-      painter = painterResource(id = R.drawable.img_hero_fallback),
-      contentDescription = null,
-      contentScale = ContentScale.Crop,
-      modifier = Modifier.fillMaxSize()
-    )
-
-    if (!backdropUrl.isNullOrBlank()) {
-      AsyncImage(
-        model = backdropUrl,
-        contentDescription = null,
-        contentScale = ContentScale.Crop,
+  Box(modifier = modifier.background(Color.Black)) {
+    // Backdrop fades out to pure black once the trailer starts playing
+    val backdropAlpha = (1f - videoAlpha).coerceIn(0f, 1f)
+    if (backdropAlpha > 0.01f) {
+      Box(
         modifier = Modifier
           .fillMaxSize()
-          .graphicsLayer {
-            scaleX = kbScale
-            scaleY = kbScale
-          }
-      )
+          .alpha(backdropAlpha)
+      ) {
+        Image(
+          painter = painterResource(id = R.drawable.img_hero_fallback),
+          contentDescription = null,
+          contentScale = ContentScale.Crop,
+          modifier = Modifier.fillMaxSize()
+        )
+
+        if (!backdropUrl.isNullOrBlank()) {
+          AsyncImage(
+            model = backdropUrl,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+              .fillMaxSize()
+              .graphicsLayer {
+                scaleX = kbScale
+                scaleY = kbScale
+              }
+          )
+        }
+      }
     }
 
     if (exoPlayer != null) {
@@ -174,11 +192,18 @@ fun TrailerHeroBackdrop(
             player = exoPlayer
             useController = false
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            setShutterBackgroundColor(AndroidColor.BLACK)
+            setBackgroundColor(AndroidColor.BLACK)
             layoutParams = ViewGroup.LayoutParams(
               ViewGroup.LayoutParams.MATCH_PARENT,
               ViewGroup.LayoutParams.MATCH_PARENT
             )
           }
+        },
+        update = { playerView ->
+          playerView.player = exoPlayer
+          playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+          playerView.visibility = if (videoAlpha > 0.01f) View.VISIBLE else View.INVISIBLE
         },
         modifier = Modifier
           .fillMaxSize()
@@ -209,39 +234,48 @@ fun TrailerHeroBackdrop(
           )
         )
     )
+  }
+}
 
-    if (videoAlpha > 0.1f) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier
-          .align(Alignment.BottomEnd)
-          .padding(end = 20.dp, bottom = 18.dp)
-          .clip(RoundedCornerShape(999.dp))
-          .background(CinemaSurface.copy(alpha = 0.82f))
-          .border(1.dp, AlabasterText.copy(alpha = 0.10f), RoundedCornerShape(999.dp))
-          .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
-      ) {
-        Text(
-          text = "PREVIEW",
-          fontFamily = JetBrainsMonoFontFamily,
-          fontSize = 10.sp,
-          letterSpacing = 1.sp,
-          color = ProjectorAmber
-        )
-        IconButton(
-          onClick = { isMuted = !isMuted },
-          modifier = Modifier.size(30.dp)
-        ) {
-          Icon(
-            imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff
-            else Icons.AutoMirrored.Rounded.VolumeUp,
-            contentDescription = if (isMuted) "Unmute trailer" else "Mute trailer",
-            tint = AlabasterText,
-            modifier = Modifier.size(16.dp)
-          )
-        }
-      }
+/**
+ * Interactive glass pill for toggling trailer preview audio.
+ * Rendered in the foreground layer of DetailScreen (above LazyColumn) so touch
+ * and TV D-pad focus are never intercepted by the scrolling container.
+ */
+@Composable
+fun TrailerPreviewAudioPill(
+  isMuted: Boolean,
+  onToggleMute: () -> Unit,
+  modifier: Modifier = Modifier
+) {
+  TvFocusableSurface(
+    onClick = onToggleMute,
+    shape = RoundedCornerShape(999.dp),
+    containerColor = CinemaSurface.copy(alpha = 0.86f),
+    focusedScale = 1.05f,
+    modifier = modifier
+  ) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      modifier = Modifier
+        .border(1.dp, AlabasterText.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
+        .padding(horizontal = 12.dp, vertical = 7.dp)
+    ) {
+      Text(
+        text = if (isMuted) "PREVIEW · MUTED" else "PREVIEW · SOUND",
+        fontFamily = JetBrainsMonoFontFamily,
+        fontSize = 10.sp,
+        letterSpacing = 1.sp,
+        color = ProjectorAmber
+      )
+      Icon(
+        imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff
+        else Icons.AutoMirrored.Rounded.VolumeUp,
+        contentDescription = if (isMuted) "Unmute trailer" else "Mute trailer",
+        tint = AlabasterText,
+        modifier = Modifier.size(16.dp)
+      )
     }
   }
 }

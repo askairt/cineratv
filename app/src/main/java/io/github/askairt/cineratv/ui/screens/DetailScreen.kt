@@ -74,6 +74,7 @@ import io.github.askairt.cineratv.model.StreamKind
 import io.github.askairt.cineratv.model.StreamSource
 import io.github.askairt.cineratv.ui.components.CinemaChip
 import io.github.askairt.cineratv.ui.components.TrailerHeroBackdrop
+import io.github.askairt.cineratv.ui.components.TrailerPreviewAudioPill
 import io.github.askairt.cineratv.ui.components.TvActionButton
 import io.github.askairt.cineratv.ui.components.TvFocusableSurface
 import io.github.askairt.cineratv.ui.theme.CinemaObsidian
@@ -249,14 +250,18 @@ fun DetailScreen(
         var selectedTab by remember(detail.id) {
           mutableStateOf(if (hasEpisodes) DetailTab.EPISODES else DetailTab.DETAILS)
         }
+        var isTrailerMuted by remember(detail.id) { mutableStateOf(true) }
+        var isTrailerPlaying by remember(detail.id) { mutableStateOf(false) }
 
         // Immersive trailer hero: renders the backdrop immediately, promotes to
-        // a muted looping preview after 1.5s dwell, and pauses itself when the
-        // list scrolls past 35% of the hero or the stream sheet opens.
+        // a muted looping preview after 1.5s dwell, fades backdrop to pure black
+        // while playing, and pauses itself when scrolled past 35% or sheet opens.
         TrailerHeroBackdrop(
           backdropUrl = detail.backdropUrl ?: detail.posterUrl,
           trailerStreamUrl = uiState.trailerStreamUrl,
           shouldPlay = isHeroVisible && !uiState.showStreamSheet,
+          isMuted = isTrailerMuted,
+          onTrailerPlayingChanged = { isTrailerPlaying = it },
           modifier = Modifier
             .fillMaxWidth()
             .height(heroHeight)
@@ -268,13 +273,14 @@ fun DetailScreen(
           contentPadding = PaddingValues(bottom = 48.dp),
           verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-          // Top Back bar (overlays the hero)
+          // Top Back bar + interactive trailer audio toggle (overlays the hero)
           item(key = "detail_top_bar") {
             Row(
               modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = pad, vertical = 12.dp),
-              verticalAlignment = Alignment.CenterVertically
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween
             ) {
               TvActionButton(
                 label = "Back",
@@ -283,6 +289,12 @@ fun DetailScreen(
                 primary = false,
                 tag = "detail_back_button"
               )
+              if (isTrailerPlaying) {
+                TrailerPreviewAudioPill(
+                  isMuted = isTrailerMuted,
+                  onToggleMute = { isTrailerMuted = !isTrailerMuted }
+                )
+              }
             }
           }
 
