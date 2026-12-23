@@ -39,6 +39,7 @@ class HomePrefsTest {
     assertTrue(settings.showOpenCinema)
     assertTrue(settings.showPersonalized)
     assertTrue(settings.hideWatched)
+    assertTrue(settings.autoPlayTrailers)
   }
 
   @Test
@@ -52,6 +53,7 @@ class HomePrefsTest {
     HomePrefs.setShowOpenCinema(false)
     HomePrefs.setShowPersonalized(false)
     HomePrefs.setHideWatched(false)
+    HomePrefs.setAutoPlayTrailers(false)
 
     // Simulate a process restart: only disk survives.
     HomePrefs.attach(context)
@@ -66,6 +68,18 @@ class HomePrefsTest {
     assertFalse(settings.showOpenCinema)
     assertFalse(settings.showPersonalized)
     assertFalse(settings.hideWatched)
+    assertFalse(settings.autoPlayTrailers)
+  }
+
+  @Test
+  fun `auto-play trailers round-trips through shared preferences`() {
+    HomePrefs.setAutoPlayTrailers(false)
+    HomePrefs.attach(context)
+    assertFalse(HomePrefs.settings.value.autoPlayTrailers)
+
+    HomePrefs.setAutoPlayTrailers(true)
+    HomePrefs.attach(context)
+    assertTrue(HomePrefs.settings.value.autoPlayTrailers)
   }
 
   @Test

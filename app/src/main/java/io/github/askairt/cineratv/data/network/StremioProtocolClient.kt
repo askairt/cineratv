@@ -119,6 +119,7 @@ class StremioProtocolClient(
         ?: throw IOException("Metadata payload missing for $id")
 
       val episodes = parseEpisodes(meta.optJSONArray("videos"))
+      val trailerYoutubeId = parseTrailerYoutubeId(meta)
 
       MediaDetail(
         id = meta.optString("id", id),
@@ -135,7 +136,8 @@ class StremioProtocolClient(
         genres = parseStringList(meta.optJSONArray("genres")),
         directors = parseFlexibleStringList(meta, "director"),
         cast = parseFlexibleStringList(meta, "cast"),
-        episodes = episodes
+        episodes = episodes,
+        trailerYoutubeId = trailerYoutubeId
       )
     }
   }
@@ -427,6 +429,29 @@ class StremioProtocolClient(
     } else {
       trimmed.trimEnd('/') + "/manifest.json"
     }
+  }
+
+  /**
+   * Cinemeta exposes trailers as `trailers: [{ source, type }]` (preferring
+   * `type == "Trailer"`), with `trailerStreams: [{ ytId }]` as an older fallback.
+   */
+  internal fun parseTrailerYoutubeId(meta: JSONObject): String? {
+    val trailers = meta.optJSONArray("trailers")
+    if (trailers != null) {
+      val candidates = (0 until trailers.length()).mapNotNull { trailers.optJSONObject(it) }
+      val preferred = candidates.firstOrNull {
+        it.optString("type").equals("Trailer", ignoreCase = true)
+      } ?: candidates.firstOrNull()
+      preferred?.optString("source")?.trim()?.takeIf { it.isNotBlank() }?.let { return it }
+    }
+    val trailerStreams = meta.optJSONArray("trailerStreams")
+    if (trailerStreams != null) {
+      for (i in 0 until trailerStreams.length()) {
+        val stream = trailerStreams.optJSONObject(i) ?: continue
+        stream.optString("ytId").trim().takeIf { it.isNotBlank() }?.let { return it }
+      }
+    }
+    return null
   }
 
   private fun parseStringList(array: JSONArray?): List<String> {

@@ -7,6 +7,7 @@ import io.github.askairt.cineratv.BuildConfig
 import io.github.askairt.cineratv.data.local.InstalledAddonEntity
 import io.github.askairt.cineratv.data.local.RecentStreamEntity
 import io.github.askairt.cineratv.data.local.WatchHistoryEntity
+import io.github.askairt.cineratv.data.network.TrailerStreamResolver
 import io.github.askairt.cineratv.data.provider.CloudStreamHost
 import io.github.askairt.cineratv.data.provider.CloudStreamResolver
 import io.github.askairt.cineratv.data.provider.LinkCache
@@ -61,6 +62,8 @@ import kotlin.random.Random
 data class HomeUiState(
   val isLoading: Boolean = true,
   val shelves: List<CatalogShelf> = emptyList(),
+  /** Up to five top picks the hero carousel cycles through. */
+  val heroItems: List<MediaItem> = emptyList(),
   val featuredItem: MediaItem? = null,
   val becauseYouWatched: CatalogShelf? = null,
   val upNext: List<HomeUpNextItem> = emptyList(),
@@ -80,19 +83,24 @@ class HomeViewModel(private val repository: CineraRepository) : ViewModel() {
   val libraryItems: StateFlow<List<MediaItem>> = repository.libraryItems
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+  /** Full local watch history (including finished titles) for the Library tabs. */
+  val watchHistory: StateFlow<List<WatchHistoryEntity>> = repository.continueWatching
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  /** Recent direct/magnet streams stored by the launcher and player. */
+  val recentStreams: StateFlow<List<RecentStreamEntity>> = repository.recentStreams
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
   private var trendingCandidates: List<MediaItem> = emptyList()
   private var allCandidates: List<MediaItem> = emptyList()
-  private var heroIndex = 0
   private var refreshJob: Job? = null
   private var personalizedJob: Job? = null
-  @Volatile private var heroPinnedAtMs = 0L
 
   init {
     refresh()
     viewModelScope.launch {
       HomePrefs.settings.drop(1).collect { refresh() }
     }
-    startHeroRotation()
   }
 
   fun refresh() {
@@ -110,7 +118,8 @@ class HomeViewModel(private val repository: CineraRepository) : ViewModel() {
           .filter { it.id != "open_cinema" }
           .flatMap { it.items }
           .distinctBy { it.id }
-        val initialFeatured = pickHero(settings.heroMode)
+        val heroes = buildHeroItems(settings.heroMode)
+        val initialFeatured = heroes.firstOrNull() ?: pickHero(settings.heroMode)
         val anyShelfEnabled = settings.showTrending || settings.showTopRated ||
           settings.showNewReleases || settings.showGenreShelves ||
           settings.showKids || settings.showOpenCinema
@@ -118,6 +127,7 @@ class HomeViewModel(private val repository: CineraRepository) : ViewModel() {
           it.copy(
             isLoading = false,
             shelves = shelves,
+            heroItems = heroes,
             featuredItem = initialFeatured ?: it.featuredItem,
             errorMessage = if (shelves.isEmpty() && anyShelfEnabled) {
               "Unable to load catalogs. Check your internet connection."
@@ -136,8 +146,23 @@ class HomeViewModel(private val repository: CineraRepository) : ViewModel() {
   }
 
   fun onItemFocused(item: MediaItem) {
-    heroPinnedAtMs = System.currentTimeMillis()
     _uiState.update { it.copy(featuredItem = item) }
+  }
+
+  /**
+   * The hero carousel shows up to five titles. Trending honours the shelf order
+   * so the first pill is the leading pick; Random shuffles the pool each refresh.
+   */
+  private fun buildHeroItems(mode: HeroMode): List<MediaItem> {
+    val pool = when (mode) {
+      HeroMode.RANDOM -> allCandidates
+      HeroMode.TRENDING -> trendingCandidates.ifEmpty { allCandidates }
+    }
+    if (pool.isEmpty()) return emptyList()
+    return when (mode) {
+      HeroMode.TRENDING -> pool.take(HERO_SIZE)
+      HeroMode.RANDOM -> pool.shuffled(Random).take(HERO_SIZE)
+    }
   }
 
   private fun pickHero(mode: HeroMode): MediaItem? {
@@ -152,40 +177,6 @@ class HomeViewModel(private val repository: CineraRepository) : ViewModel() {
     }
   }
 
-  private fun startHeroRotation() {
-    viewModelScope.launch {
-      while (isActive) {
-        delay(HERO_ROTATE_MS)
-        if (System.currentTimeMillis() - heroPinnedAtMs < HERO_PIN_MS) continue
-        if (_uiState.value.isLoading) continue
-        val mode = HomePrefs.settings.value.heroMode
-        val pool = when (mode) {
-          HeroMode.RANDOM -> allCandidates
-          HeroMode.TRENDING -> trendingCandidates.ifEmpty { allCandidates }
-        }
-        if (pool.isEmpty()) continue
-        val current = _uiState.value.featuredItem
-        val next = if (mode == HeroMode.RANDOM) {
-          if (pool.size == 1) {
-            pool[0]
-          } else {
-            var candidate = pool[Random.nextInt(pool.size)]
-            while (candidate.id == current?.id) {
-              candidate = pool[Random.nextInt(pool.size)]
-            }
-            candidate
-          }
-        } else {
-          heroIndex = (heroIndex + 1) % pool.size
-          pool[heroIndex]
-        }
-        if (next.id != current?.id) {
-          _uiState.update { it.copy(featuredItem = next) }
-        }
-      }
-    }
-  }
-
   fun toggleLibrary(item: MediaItem) {
     viewModelScope.launch {
       val currentlySaved = libraryItems.value.any { it.id == item.id }
@@ -195,6 +186,10 @@ class HomeViewModel(private val repository: CineraRepository) : ViewModel() {
 
   fun removeContinueWatching(key: String) {
     viewModelScope.launch { repository.removeWatchHistoryItem(key) }
+  }
+
+  fun deleteRecentStream(id: Long) {
+    viewModelScope.launch { repository.deleteRecentStream(id) }
   }
 
   private fun loadPersonalized() {
@@ -270,8 +265,7 @@ class HomeViewModel(private val repository: CineraRepository) : ViewModel() {
     durationMs > 0L && positionMs >= (durationMs * FINISHED_FRACTION).toLong()
 
   private companion object {
-    const val HERO_ROTATE_MS = 10_000L
-    const val HERO_PIN_MS = 25_000L
+    const val HERO_SIZE = 5
     const val FINISHED_FRACTION = 0.9
   }
 }
@@ -386,7 +380,9 @@ data class DetailUiState(
   val streamQuery: StreamQueryState = StreamQueryState(),
   /** Guide links ("watch on Netflix") shown on the detail page, not the picker. */
   val watchLinks: List<StreamSource> = emptyList(),
-  val isLoadingWatchLinks: Boolean = false
+  val isLoadingWatchLinks: Boolean = false,
+  /** Direct progressive trailer URL resolved from [MediaDetail.trailerYoutubeId]. */
+  val trailerStreamUrl: String? = null
 ) {
   val isLoadingStreams: Boolean get() = streamQuery.isSearching && streamQuery.streams.isEmpty()
 }
@@ -400,6 +396,7 @@ class DetailViewModel(private val repository: CineraRepository) : ViewModel() {
 
   private var libraryCollectJob: Job? = null
   private var watchLinksJob: Job? = null
+  private var trailerJob: Job? = null
   private var providerName: String? = null
 
   fun load(type: MediaType, id: String) {
@@ -422,6 +419,7 @@ class DetailViewModel(private val repository: CineraRepository) : ViewModel() {
             it.copy(isLoading = false, detail = detail, selectedSeason = defaultSeason)
           }
           loadWatchLinks(detail)
+          loadTrailer(detail)
         }
         .onFailure { err ->
           _uiState.update {
@@ -446,6 +444,7 @@ class DetailViewModel(private val repository: CineraRepository) : ViewModel() {
           _uiState.update {
             it.copy(isLoading = false, detail = detail, selectedSeason = defaultSeason)
           }
+          loadTrailer(detail)
         }
         .onFailure { err ->
           _uiState.update {
@@ -482,9 +481,34 @@ class DetailViewModel(private val repository: CineraRepository) : ViewModel() {
     }
   }
 
+  /**
+   * Resolves the Cinemeta YouTube trailer into a direct progressive stream in
+   * the background. Failures are silent: the detail hero simply keeps the Ken
+   * Burns backdrop. Nothing is resolved when the user turned auto-play off.
+   */
+  private fun loadTrailer(detail: MediaDetail) {
+    trailerJob?.cancel()
+    val youtubeId = detail.trailerYoutubeId
+    if (!HomePrefs.settings.value.autoPlayTrailers || youtubeId.isNullOrBlank()) {
+      _uiState.update { it.copy(trailerStreamUrl = null) }
+      return
+    }
+    trailerJob = viewModelScope.launch {
+      val url = try {
+        TrailerStreamResolver.resolveYoutubeTrailer(youtubeId)
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Throwable) {
+        null
+      }
+      _uiState.update { it.copy(trailerStreamUrl = url) }
+    }
+  }
+
   override fun onCleared() {
     super.onCleared()
     watchLinksJob?.cancel()
+    trailerJob?.cancel()
   }
 
   fun selectSeason(season: Int) {

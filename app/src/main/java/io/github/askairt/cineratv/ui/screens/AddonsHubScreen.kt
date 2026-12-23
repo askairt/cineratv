@@ -3,7 +3,9 @@
 package io.github.askairt.cineratv.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -30,8 +32,10 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,6 +64,8 @@ import io.github.askairt.cineratv.data.local.InstalledAddonEntity
 import io.github.askairt.cineratv.ui.components.CinemaChip
 import io.github.askairt.cineratv.ui.components.TvActionButton
 import io.github.askairt.cineratv.ui.components.formatBytes
+import io.github.askairt.cineratv.ui.theme.AlabasterText
+import io.github.askairt.cineratv.ui.theme.AlertCrimson
 import io.github.askairt.cineratv.ui.theme.CinemaObsidian
 import io.github.askairt.cineratv.ui.theme.CinemaOutline
 import io.github.askairt.cineratv.ui.theme.CinemaSurface
@@ -93,6 +100,7 @@ fun AddonsSettingsScreen(
   val installedUrls = installedAddons.map { it.manifestUrl.trimEnd('/').lowercase() }.toSet()
   var selectedTabName by rememberSaveable { mutableStateOf(AddonsTab.SOURCES.name) }
   val selectedTab = AddonsTab.entries.firstOrNull { it.name == selectedTabName } ?: AddonsTab.SOURCES
+  var showQuickInstall by remember { mutableStateOf(false) }
 
   LaunchedEffect(Unit) {
     viewModel.refreshCacheSize()
@@ -129,6 +137,14 @@ fun AddonsSettingsScreen(
       }
     }
 
+    item(key = "addons_telemetry") {
+      AddonsTelemetryStrip(
+        installedAddons = installedAddons,
+        activeProviderCount = uiState.activeProviderCount,
+        onInstall = { showQuickInstall = true }
+      )
+    }
+
     item(key = "addons_tabs") {
       LazyRow(
         modifier = Modifier.fillMaxWidth(),
@@ -140,7 +156,8 @@ fun AddonsSettingsScreen(
             label = tab.label,
             selected = selectedTab == tab,
             onClick = { selectedTabName = tab.name },
-            tag = tab.tag
+            tag = tab.tag,
+            compact = true
           )
         }
       }
@@ -153,6 +170,233 @@ fun AddonsSettingsScreen(
       AddonsTab.ADVANCED -> advancedTab(uiState, viewModel)
     }
   }
+
+  if (showQuickInstall) {
+    QuickInstallDialog(
+      viewModel = viewModel,
+      uiState = uiState,
+      onDismiss = { showQuickInstall = false }
+    )
+  }
+}
+
+@Composable
+private fun AddonsTelemetryStrip(
+  installedAddons: List<InstalledAddonEntity>,
+  activeProviderCount: Int,
+  onInstall: () -> Unit
+) {
+  val enabledAddons = installedAddons.count { it.enabled }
+  Surface(
+    modifier = Modifier
+      .fillMaxWidth()
+      .widthIn(max = 900.dp)
+      .testTag("addons_telemetry"),
+    shape = RoundedCornerShape(12.dp),
+    color = CinemaSurfaceHigh,
+    border = BorderStroke(1.dp, CinemaOutline)
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 14.dp, vertical = 9.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+      TelemetryStat(
+        value = "$enabledAddons/${installedAddons.size}",
+        label = "STREMIO",
+        ok = enabledAddons > 0,
+        tag = "addons_telemetry_stremio"
+      )
+      TelemetryStat(
+        value = "$activeProviderCount",
+        label = "CS3 PLUGINS",
+        ok = activeProviderCount > 0,
+        tag = "addons_telemetry_cs3"
+      )
+      Spacer(Modifier.weight(1f))
+      TvActionButton(
+        label = "+ Install",
+        icon = Icons.Filled.Add,
+        onClick = onInstall,
+        tag = "addons_quick_install"
+      )
+    }
+  }
+}
+
+@Composable
+private fun TelemetryStat(
+  value: String,
+  label: String,
+  ok: Boolean,
+  tag: String
+) {
+  Row(
+    modifier = Modifier.testTag(tag),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(7.dp)
+  ) {
+    Box(
+      modifier = Modifier
+        .size(7.dp)
+        .background(if (ok) StreamReadyEmerald else AlertCrimson, RoundedCornerShape(999.dp))
+    )
+    Text(
+      text = value,
+      style = MaterialTheme.typography.labelMedium,
+      color = MaterialTheme.colorScheme.onSurface
+    )
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelSmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+  }
+}
+
+private enum class QuickInstallMode(val label: String) {
+  STREMIO("Stremio"),
+  CS3("CS3 Repo"),
+  MAGNET("Magnet")
+}
+
+@Composable
+private fun QuickInstallDialog(
+  viewModel: AddonsAndMagnetViewModel,
+  uiState: AddonsUiState,
+  onDismiss: () -> Unit
+) {
+  var modeName by rememberSaveable { mutableStateOf(QuickInstallMode.STREMIO.name) }
+  val mode = QuickInstallMode.entries.firstOrNull { it.name == modeName } ?: QuickInstallMode.STREMIO
+  var magnetInput by remember { mutableStateOf("") }
+  val busy = uiState.isInstalling || uiState.isLoadingProviders
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    containerColor = CinemaSurface,
+    title = {
+      Text(
+        text = "Install",
+        style = MaterialTheme.typography.titleLarge,
+        color = MaterialTheme.colorScheme.onBackground
+      )
+    },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          QuickInstallMode.entries.forEach { item ->
+            CinemaChip(
+              label = item.label,
+              selected = mode == item,
+              onClick = { modeName = item.name },
+              tag = "quick_install_mode_${item.name.lowercase()}",
+              compact = true,
+              dense = true
+            )
+          }
+        }
+        Text(
+          text = when (mode) {
+            QuickInstallMode.STREMIO -> "Paste a Stremio-compatible add-on manifest URL."
+            QuickInstallMode.CS3 -> "Add a CloudStream extension repository URL."
+            QuickInstallMode.MAGNET -> "Save a magnet link for one-tap playback from Library."
+          },
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        when (mode) {
+          QuickInstallMode.STREMIO -> OutlinedTextField(
+            value = uiState.manifestInput,
+            onValueChange = viewModel::updateManifestInput,
+            placeholder = { Text("https://addon.example/manifest.json") },
+            singleLine = true,
+            shape = RoundedCornerShape(10.dp),
+            colors = addonFieldColors(),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("quick_install_input")
+          )
+          QuickInstallMode.CS3 -> OutlinedTextField(
+            value = uiState.repoInput,
+            onValueChange = viewModel::updateRepoInput,
+            placeholder = { Text("https://repo.example/provider.json") },
+            singleLine = true,
+            shape = RoundedCornerShape(10.dp),
+            colors = addonFieldColors(),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("quick_install_input")
+          )
+          QuickInstallMode.MAGNET -> OutlinedTextField(
+            value = magnetInput,
+            onValueChange = { magnetInput = it },
+            placeholder = { Text("magnet:?xt=urn:btih:…") },
+            singleLine = true,
+            shape = RoundedCornerShape(10.dp),
+            colors = addonFieldColors(),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("quick_install_input")
+          )
+        }
+        if (busy) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            CircularProgressIndicator(
+              color = ProjectorAmber,
+              modifier = Modifier.size(16.dp),
+              strokeWidth = 2.dp
+            )
+            Text(
+              text = "Working…",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+        }
+        StatusLine(
+          uiState.statusMessage ?: uiState.providerMessage,
+          uiState.isError || uiState.providerError
+        )
+      }
+    },
+    confirmButton = {
+      TvActionButton(
+        label = when (mode) {
+          QuickInstallMode.STREMIO -> "Install Add-on"
+          QuickInstallMode.CS3 -> "Add Repository"
+          QuickInstallMode.MAGNET -> "Save Magnet"
+        },
+        icon = Icons.Filled.Add,
+        onClick = {
+          when (mode) {
+            QuickInstallMode.STREMIO -> viewModel.installAddon()
+            QuickInstallMode.CS3 -> viewModel.addRepository()
+            QuickInstallMode.MAGNET -> {
+              val uri = magnetInput.trim()
+              if (uri.startsWith("magnet:", ignoreCase = true)) {
+                viewModel.recordDirectStream("Magnet Link", uri)
+                onDismiss()
+              }
+            }
+          }
+        },
+        tag = "quick_install_confirm"
+      )
+    },
+    dismissButton = {
+      TvActionButton(
+        label = "Cancel",
+        onClick = onDismiss,
+        primary = false,
+        tag = "quick_install_cancel"
+      )
+    }
+  )
 }
 
 private fun androidx.compose.foundation.lazy.LazyListScope.sourcesTab(
@@ -624,51 +868,54 @@ private fun InstalledAddonRow(
       .fillMaxWidth()
       .widthIn(max = 900.dp)
       .testTag("addon_row_${addon.id}"),
-    shape = RoundedCornerShape(14.dp),
+    shape = RoundedCornerShape(12.dp),
     color = CinemaSurface,
     border = BorderStroke(1.dp, CinemaOutline)
   ) {
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(16.dp),
+        .padding(horizontal = 12.dp, vertical = 9.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(14.dp)
+      horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+      Box(
+        modifier = Modifier
+          .size(8.dp)
+          .background(
+            if (addon.enabled) StreamReadyEmerald else AlertCrimson,
+            RoundedCornerShape(999.dp)
+          )
+      )
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
           Text(
             text = addon.name,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
           )
-          Text(
-            text = "v${addon.version}",
-            style = MaterialTheme.typography.labelSmall,
-            color = ProjectorAmber
-          )
-        }
-        if (addon.description.isNotBlank()) {
-          Text(
-            text = addon.description,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-          )
         }
         Text(
-          text = addon.manifestUrl,
+          text = "v${addon.version} · ${addon.manifestUrl}",
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis
         )
+        if (addon.description.isNotBlank()) {
+          Text(
+            text = addon.description,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
+        }
       }
       Switch(
         checked = addon.enabled,
@@ -679,13 +926,25 @@ private fun InstalledAddonRow(
         )
       )
       IconButton(
+        onClick = { viewModel.installAddon(addon.manifestUrl) },
+        modifier = Modifier.size(40.dp)
+      ) {
+        Icon(
+          imageVector = Icons.Filled.Refresh,
+          contentDescription = "Refresh ${addon.name}",
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(18.dp)
+        )
+      }
+      IconButton(
         onClick = { viewModel.removeAddon(addon.id) },
-        modifier = Modifier.size(48.dp)
+        modifier = Modifier.size(40.dp)
       ) {
         Icon(
           imageVector = Icons.Filled.Delete,
           contentDescription = "Remove ${addon.name}",
-          tint = MaterialTheme.colorScheme.error
+          tint = MaterialTheme.colorScheme.error,
+          modifier = Modifier.size(18.dp)
         )
       }
     }

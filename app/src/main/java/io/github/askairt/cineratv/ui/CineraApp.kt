@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -43,15 +45,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -67,6 +73,7 @@ import io.github.askairt.cineratv.di.AppContainer
 import io.github.askairt.cineratv.model.MediaType
 import io.github.askairt.cineratv.model.PlaybackRequest
 import io.github.askairt.cineratv.ui.components.ImmersiveSystemBars
+import io.github.askairt.cineratv.ui.components.editorialDoubleRing
 import io.github.askairt.cineratv.ui.components.LockLandscape
 import io.github.askairt.cineratv.ui.screens.AddonsSettingsScreen
 import io.github.askairt.cineratv.ui.screens.AppSettingsScreen
@@ -78,6 +85,7 @@ import io.github.askairt.cineratv.ui.screens.HomeScreen
 import io.github.askairt.cineratv.ui.screens.LibraryScreen
 import io.github.askairt.cineratv.ui.screens.MagnetLauncherScreen
 import io.github.askairt.cineratv.ui.screens.PlayerScreen
+import io.github.askairt.cineratv.ui.theme.AlabasterText
 import io.github.askairt.cineratv.ui.theme.CinemaObsidian
 import io.github.askairt.cineratv.ui.theme.CinemaOutline
 import io.github.askairt.cineratv.ui.theme.CinemaSurface
@@ -225,28 +233,10 @@ fun CineraApp(
             )
           }
           if (showBottomBar) {
-            NavigationBar(
-              containerColor = CinemaSurface,
-              windowInsets = WindowInsets.navigationBars
-            ) {
-              TopDestinations.forEach { dest ->
-                val selected = currentRoute == dest.route
-                NavigationBarItem(
-                  selected = selected,
-                  onClick = { navigateTopLevel(dest.route) },
-                  icon = { Icon(dest.icon, contentDescription = dest.label) },
-                  label = { Text(dest.label, maxLines = 1) },
-                  colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = CinemaObsidian,
-                    selectedTextColor = ProjectorAmber,
-                    indicatorColor = ProjectorAmber,
-                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                  ),
-                  modifier = Modifier.testTag(dest.tag)
-                )
-              }
-            }
+            CineraBottomBar(
+              currentRoute = currentRoute,
+              onSelectRoute = ::navigateTopLevel
+            )
           }
         }
       }
@@ -418,93 +408,209 @@ private fun CineraNavHost(
 }
 
 @Composable
-private fun TvCinemaNavRail(
+private fun CineraBottomBar(
   currentRoute: String,
   onSelectRoute: (String) -> Unit
 ) {
   Column(
     modifier = Modifier
-      .width(104.dp)
-      .fillMaxHeight()
+      .fillMaxWidth()
       .background(CinemaSurface)
-      .padding(vertical = 20.dp, horizontal = 10.dp),
-    horizontalAlignment = Alignment.CenterHorizontally,
-    verticalArrangement = Arrangement.spacedBy(10.dp)
   ) {
-    // Brand Emblem
-    Surface(
-      modifier = Modifier.size(50.dp),
-      shape = RoundedCornerShape(14.dp),
-      border = BorderStroke(1.5.dp, ProjectorAmber.copy(alpha = 0.6f))
-    ) {
-      Image(
-        painter = painterResource(id = R.drawable.ic_cinera),
-        contentDescription = "Cinera TV Logo",
-        contentScale = ContentScale.Crop,
-        modifier = Modifier.fillMaxSize()
-      )
-    }
-    Text(
-      text = "CINERA",
-      style = MaterialTheme.typography.labelSmall,
-      color = ProjectorAmber
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(1.dp)
+        .background(AlabasterText.copy(alpha = 0.07f))
     )
-
-    Spacer(Modifier.height(10.dp))
-
-    TopDestinations.forEach { dest ->
-      val selected = currentRoute == dest.route
-      val interactionSource = remember { MutableInteractionSource() }
-      val isFocused by interactionSource.collectIsFocusedAsState()
-
-      val bg = when {
-        selected -> ProjectorAmber
-        isFocused -> CinemaSurfaceElevated
-        else -> Color.Transparent
-      }
-      val contentColor = when {
-        selected -> CinemaObsidian
-        isFocused -> ProjectorAmber
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-      }
-      val border = when {
-        isFocused -> BorderStroke(2.dp, if (selected) MaterialTheme.colorScheme.onSurface else ProjectorAmber)
-        selected -> BorderStroke(1.dp, ProjectorAmber)
-        else -> BorderStroke(0.dp, Color.Transparent)
-      }
-
-      Surface(
-        modifier = Modifier
-          .fillMaxWidth()
-          .testTag(dest.tag)
-          .clip(RoundedCornerShape(14.dp))
-          .focusable(interactionSource = interactionSource)
-          .clickable(interactionSource = interactionSource, indication = null) {
-            onSelectRoute(dest.route)
-          },
-        shape = RoundedCornerShape(14.dp),
-        color = bg,
-        border = border
-      ) {
-        Column(
-          modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
-          horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(4.dp)
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .windowInsetsPadding(WindowInsets.navigationBars)
+        .height(58.dp)
+        .padding(horizontal = 8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+      TopDestinations.forEach { dest ->
+        val selected = currentRoute == dest.route
+        val itemShape = RoundedCornerShape(14.dp)
+        val interactionSource = remember { MutableInteractionSource() }
+        val isFocused by interactionSource.collectIsFocusedAsState()
+        Box(
+          modifier = Modifier
+            .weight(1f)
+            .testTag(dest.tag)
+            .editorialDoubleRing(
+              focused = isFocused,
+              shape = itemShape,
+              scaleOnFocus = 1.02f
+            )
         ) {
-          Icon(
-            imageVector = dest.icon,
-            contentDescription = dest.label,
-            tint = contentColor,
-            modifier = Modifier.size(22.dp)
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clip(itemShape)
+              .focusable(interactionSource = interactionSource)
+              .clickable(interactionSource = interactionSource, indication = null) {
+                onSelectRoute(dest.route)
+              }
+              .padding(vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+          ) {
+            Box(
+              modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(
+                  if (selected) ProjectorAmber.copy(alpha = 0.16f) else Color.Transparent
+                )
+                .padding(horizontal = 12.dp, vertical = 3.dp)
+            ) {
+              Icon(
+                imageVector = dest.icon,
+                contentDescription = dest.label,
+                tint = if (selected) ProjectorAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+              )
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+              text = dest.label,
+              style = MaterialTheme.typography.labelSmall,
+              color = if (selected) ProjectorAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun TvCinemaNavRail(
+  currentRoute: String,
+  onSelectRoute: (String) -> Unit
+) {
+  var expanded by remember { mutableStateOf(false) }
+  val railWidth by animateDpAsState(
+    targetValue = if (expanded) 208.dp else 64.dp,
+    animationSpec = tween(durationMillis = 220),
+    label = "tv_nav_rail_width"
+  )
+
+  Row(
+    modifier = Modifier
+      .fillMaxHeight()
+  ) {
+    Column(
+      modifier = Modifier
+        .width(railWidth)
+        .fillMaxHeight()
+        .background(CinemaSurface)
+        .onFocusChanged { if (!it.hasFocus) expanded = false }
+        .padding(vertical = 16.dp, horizontal = 8.dp),
+      horizontalAlignment = if (expanded) Alignment.Start else Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+      Row(
+        modifier = Modifier.padding(horizontal = if (expanded) 4.dp else 0.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        Surface(
+          modifier = Modifier.size(36.dp),
+          shape = RoundedCornerShape(10.dp),
+          border = BorderStroke(1.dp, AlabasterText.copy(alpha = 0.10f))
+        ) {
+          Image(
+            painter = painterResource(id = R.drawable.ic_cinera),
+            contentDescription = "Cinera TV Logo",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
           )
+        }
+        if (expanded) {
           Text(
-            text = dest.label,
-            style = MaterialTheme.typography.labelSmall,
-            color = contentColor,
+            text = "CINERA",
+            style = MaterialTheme.typography.labelMedium,
+            color = AlabasterText,
             maxLines = 1
           )
         }
       }
+
+      Spacer(Modifier.height(8.dp))
+
+      TopDestinations.forEach { dest ->
+        val selected = currentRoute == dest.route
+        val interactionSource = remember { MutableInteractionSource() }
+        val isFocused by interactionSource.collectIsFocusedAsState()
+        LaunchedEffect(isFocused) {
+          if (isFocused) expanded = true
+        }
+
+        val contentColor = when {
+          selected -> ProjectorAmber
+          isFocused -> AlabasterText
+          else -> MaterialTheme.colorScheme.onSurfaceVariant
+        }
+        val itemShape = RoundedCornerShape(10.dp)
+
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag(dest.tag)
+            .editorialDoubleRing(
+              focused = isFocused,
+              shape = itemShape,
+              scaleOnFocus = 1.02f
+            )
+        ) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clip(itemShape)
+              .background(
+                if (selected) ProjectorAmber.copy(alpha = 0.14f) else Color.Transparent
+              )
+              .focusable(interactionSource = interactionSource)
+              .clickable(interactionSource = interactionSource, indication = null) {
+                onSelectRoute(dest.route)
+              }
+              .padding(
+                horizontal = if (expanded) 12.dp else 0.dp,
+                vertical = 12.dp
+              ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (expanded) Arrangement.Start else Arrangement.Center
+          ) {
+            Icon(
+              imageVector = dest.icon,
+              contentDescription = dest.label,
+              tint = contentColor,
+              modifier = Modifier.size(20.dp)
+            )
+            if (expanded) {
+              Spacer(Modifier.width(12.dp))
+              Text(
+                text = dest.label,
+                style = MaterialTheme.typography.labelLarge,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+              )
+            }
+          }
+        }
+      }
     }
+    Box(
+      modifier = Modifier
+        .width(1.dp)
+        .fillMaxHeight()
+        .background(AlabasterText.copy(alpha = 0.07f))
+    )
   }
 }

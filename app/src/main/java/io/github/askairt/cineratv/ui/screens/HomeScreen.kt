@@ -1,9 +1,22 @@
 package io.github.askairt.cineratv.ui.screens
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,7 +38,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
@@ -35,16 +47,25 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
@@ -58,11 +79,14 @@ import io.github.askairt.cineratv.ui.components.ContinueWatchingCard
 import io.github.askairt.cineratv.ui.components.MediaPosterCard
 import io.github.askairt.cineratv.ui.components.TvActionButton
 import io.github.askairt.cineratv.ui.components.TvFocusableSurface
+import io.github.askairt.cineratv.ui.components.editorialDoubleRing
+import io.github.askairt.cineratv.ui.theme.AlabasterText
 import io.github.askairt.cineratv.ui.theme.CinemaObsidian
 import io.github.askairt.cineratv.ui.theme.CinemaOutline
 import io.github.askairt.cineratv.ui.theme.CinemaSurfaceHigh
 import io.github.askairt.cineratv.ui.theme.ProjectorAmber
 import io.github.askairt.cineratv.ui.viewmodel.HomeViewModel
+import kotlinx.coroutines.delay
 
 @Composable
 fun HomeScreen(
@@ -77,6 +101,7 @@ fun HomeScreen(
   val libraryItems by viewModel.libraryItems.collectAsStateWithLifecycle()
 
   val horizontalPadding = if (isWideLayout) 28.dp else 16.dp
+  val cardWidth = if (isWideLayout) 128.dp else 108.dp
 
   if (uiState.isLoading && uiState.shelves.isEmpty()) {
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -93,23 +118,24 @@ fun HomeScreen(
     return
   }
 
+  val heroItems = uiState.heroItems.ifEmpty { listOfNotNull(uiState.featuredItem) }
+  val libraryIds = remember(libraryItems) { libraryItems.map { it.id }.toSet() }
+
   LazyColumn(
     modifier = modifier
       .fillMaxSize()
       .testTag("home_screen_list"),
-    contentPadding = PaddingValues(bottom = 48.dp),
-    verticalArrangement = Arrangement.spacedBy(26.dp)
+    contentPadding = PaddingValues(bottom = 40.dp),
+    verticalArrangement = Arrangement.spacedBy(20.dp)
   ) {
-    // 1. Crossfading Featured Hero Banner synced to D-pad focus
+    // 1. Compact animated hero carousel (top 5 titles, 7s cycle, paused on focus)
     item(key = "hero_banner") {
-      val featured = uiState.featuredItem
-      val inLibrary = featured != null && libraryItems.any { it.id == featured.id }
       FeaturedHeroBanner(
-        item = featured,
-        inLibrary = inLibrary,
+        items = heroItems,
+        libraryIds = libraryIds,
         isWideLayout = isWideLayout,
-        onOpenDetail = { if (featured != null) onOpenDetail(featured.type, featured.id) },
-        onToggleLibrary = { if (featured != null) viewModel.toggleLibrary(featured) }
+        onOpenDetail = { media -> onOpenDetail(media.type, media.id) },
+        onToggleLibrary = { media -> viewModel.toggleLibrary(media) }
       )
     }
 
@@ -120,11 +146,11 @@ fun HomeScreen(
           modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = horizontalPadding),
-          shape = RoundedCornerShape(14.dp),
+          shape = RoundedCornerShape(12.dp),
           color = CinemaSurfaceHigh
         ) {
           Row(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
           ) {
@@ -146,18 +172,17 @@ fun HomeScreen(
       }
     }
 
-    // 2. Continue Watching Shelf
+    // 2. Continue Watching Shelf — 212 x 119 cards, 3dp progress bar
     if (continueWatching.isNotEmpty()) {
       item(key = "continue_watching_shelf") {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           ShelfHeader(
             title = "Continue Watching",
-            subtitle = "Pick up right where you left off",
             horizontalPadding = horizontalPadding
           )
           LazyRow(
-            contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
           ) {
             items(continueWatching, key = { it.key }) { entry: WatchHistoryEntity ->
               ContinueWatchingCard(
@@ -194,15 +219,14 @@ fun HomeScreen(
 
     if (uiState.upNext.isNotEmpty()) {
       item(key = "up_next_shelf") {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           ShelfHeader(
             title = "Up Next",
-            subtitle = "The next episode from series you are watching",
             horizontalPadding = horizontalPadding
           )
           LazyRow(
-            contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
           ) {
             items(uiState.upNext, key = { "up_next_${it.mediaId}_${it.season}_${it.episode}" }) { next ->
               UpNextCard(
@@ -218,20 +242,19 @@ fun HomeScreen(
     if (uiState.becauseYouWatched != null) {
       val shelf = uiState.becauseYouWatched!!
       item(key = "because_you_watched_shelf") {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           ShelfHeader(
             title = shelf.title,
-            subtitle = shelf.subtitle,
             horizontalPadding = horizontalPadding
           )
           LazyRow(
-            contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
           ) {
             items(shelf.items, key = { "because_${it.id}" }) { media ->
               MediaPosterCard(
                 item = media,
-                cardWidth = if (isWideLayout) 156.dp else 136.dp,
+                cardWidth = cardWidth,
                 onClick = { onOpenDetail(media.type, media.id) },
                 onFocused = { viewModel.onItemFocused(media) }
               )
@@ -243,20 +266,19 @@ fun HomeScreen(
 
     // 3. Catalog Shelves (Popular Movies, Popular TV, Open Cinema, Top Rated)
     items(uiState.shelves, key = { it.id }) { shelf ->
-      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ShelfHeader(
           title = shelf.title,
-          subtitle = shelf.subtitle,
           horizontalPadding = horizontalPadding
         )
         LazyRow(
-          contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 8.dp),
-          horizontalArrangement = Arrangement.spacedBy(16.dp)
+          contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 4.dp),
+          horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
           items(shelf.items, key = { "${shelf.id}_${it.id}" }) { media ->
             MediaPosterCard(
               item = media,
-              cardWidth = if (isWideLayout) 156.dp else 136.dp,
+              cardWidth = cardWidth,
               onClick = { onOpenDetail(media.type, media.id) },
               onFocused = { viewModel.onItemFocused(media) }
             )
@@ -270,24 +292,14 @@ fun HomeScreen(
 @Composable
 private fun ShelfHeader(
   title: String,
-  subtitle: String,
-  horizontalPadding: androidx.compose.ui.unit.Dp
+  horizontalPadding: Dp
 ) {
-  Column(modifier = Modifier.padding(horizontal = horizontalPadding)) {
-    Text(
-      text = title,
-      style = MaterialTheme.typography.headlineMedium,
-      color = MaterialTheme.colorScheme.onBackground
-    )
-    if (subtitle.isNotBlank()) {
-      Spacer(Modifier.height(2.dp))
-      Text(
-        text = subtitle,
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-      )
-    }
-  }
+  Text(
+    text = title,
+    style = MaterialTheme.typography.headlineMedium,
+    color = MaterialTheme.colorScheme.onBackground,
+    modifier = Modifier.padding(horizontal = horizontalPadding)
+  )
 }
 
 @Composable
@@ -298,26 +310,25 @@ private fun UpNextCard(
   TvFocusableSurface(
     onClick = onClick,
     modifier = Modifier
-      .width(250.dp)
+      .width(222.dp)
       .testTag("up_next_card_${item.mediaId}_${item.season}_${item.episode}"),
-    shape = RoundedCornerShape(16.dp),
+    shape = RoundedCornerShape(10.dp),
     focusedScale = 1.04f
   ) { isFocused ->
     Surface(
       color = CinemaSurfaceHigh,
-      border = BorderStroke(1.dp, if (isFocused) ProjectorAmber else CinemaOutline),
-      shape = RoundedCornerShape(16.dp)
+      shape = RoundedCornerShape(10.dp)
     ) {
       Row(
-        modifier = Modifier.padding(10.dp),
+        modifier = Modifier.padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
       ) {
         Box(
           modifier = Modifier
-            .width(72.dp)
+            .width(54.dp)
             .aspectRatio(2f / 3f)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(CinemaObsidian)
         ) {
           if (!item.posterUrl.isNullOrBlank()) {
@@ -336,12 +347,12 @@ private fun UpNextCard(
           Text(
             text = item.seriesTitle,
             style = MaterialTheme.typography.titleSmall,
-            color = if (isFocused) ProjectorAmber else MaterialTheme.colorScheme.onSurface,
-            maxLines = 2,
+            color = if (isFocused) AlabasterText else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis
           )
           Text(
-            text = "S${item.season}E${item.episode}",
+            text = "S%02d·E%02d".format(item.season, item.episode),
             style = MaterialTheme.typography.labelSmall,
             color = ProjectorAmber
           )
@@ -349,7 +360,7 @@ private fun UpNextCard(
             text = item.episodeTitle,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 2,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis
           )
         }
@@ -358,25 +369,77 @@ private fun UpNextCard(
   }
 }
 
+private const val HERO_AUTO_ADVANCE_MS = 7_000L
+
 @Composable
 private fun FeaturedHeroBanner(
-  item: MediaItem?,
-  inLibrary: Boolean,
+  items: List<MediaItem>,
+  libraryIds: Set<String>,
   isWideLayout: Boolean,
-  onOpenDetail: () -> Unit,
-  onToggleLibrary: () -> Unit
+  onOpenDetail: (MediaItem) -> Unit,
+  onToggleLibrary: (MediaItem) -> Unit
 ) {
-  val bannerHeight = if (isWideLayout) 360.dp else 310.dp
+  if (items.isEmpty()) {
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(if (isWideLayout) 330.dp else 275.dp)
+        .background(CinemaObsidian)
+    )
+    return
+  }
+
+  val bannerHeight = if (isWideLayout) 330.dp else 275.dp
   val horizontalPad = if (isWideLayout) 28.dp else 16.dp
+
+  var index by remember(items) { mutableIntStateOf(0) }
+  val safeIndex = index.coerceIn(0, items.lastIndex)
+  val item = items[safeIndex]
+
+  var heroFocused by remember { mutableStateOf(false) }
+  var revealStep by remember { mutableIntStateOf(0) }
+
+  // Auto-advance every 7s unless any hero control currently holds D-pad focus.
+  LaunchedEffect(items.size, safeIndex, heroFocused) {
+    if (items.size > 1 && !heroFocused) {
+      delay(HERO_AUTO_ADVANCE_MS)
+      index = (safeIndex + 1) % items.size
+    }
+  }
+
+  // Staggered editorial reveal: title, mono metadata, description, CTA pair.
+  LaunchedEffect(safeIndex) {
+    revealStep = 0
+    repeat(4) {
+      delay(250L)
+      revealStep += 1
+    }
+  }
+
+  // Ken Burns drift on the backdrop (1.00f -> 1.07f over 12s, reverse repeat).
+  val kenBurns = rememberInfiniteTransition(label = "hero_ken_burns")
+  val kbScale by kenBurns.animateFloat(
+    initialValue = 1.00f,
+    targetValue = 1.07f,
+    animationSpec = infiniteRepeatable(
+      animation = tween(durationMillis = 12_000, easing = LinearEasing),
+      repeatMode = RepeatMode.Reverse
+    ),
+    label = "hero_kb_scale"
+  )
+
+  val backdropUrl = item.backdropUrl ?: item.posterUrl
 
   Box(
     modifier = Modifier
       .fillMaxWidth()
       .height(bannerHeight)
       .background(CinemaObsidian)
+      .onFocusChanged { heroFocused = it.hasFocus }
   ) {
     Crossfade(
-      targetState = item?.backdropUrl ?: item?.posterUrl,
+      targetState = backdropUrl,
+      animationSpec = tween(durationMillis = 600),
       label = "hero_backdrop_crossfade"
     ) { imageUrl ->
       Box(modifier = Modifier.fillMaxSize()) {
@@ -384,20 +447,30 @@ private fun FeaturedHeroBanner(
           painter = painterResource(id = R.drawable.img_hero_fallback),
           contentDescription = null,
           contentScale = ContentScale.Crop,
-          modifier = Modifier.fillMaxSize()
+          modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+              scaleX = kbScale
+              scaleY = kbScale
+            }
         )
         if (!imageUrl.isNullOrBlank()) {
           AsyncImage(
             model = imageUrl,
-            contentDescription = item?.title,
+            contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+              .fillMaxSize()
+              .graphicsLayer {
+                scaleX = kbScale
+                scaleY = kbScale
+              }
           )
         }
       }
     }
 
-    // Left-to-right theatrical vignette + bottom fade into CinemaObsidian canvas
+    // Dual directional scrims melt the artwork into the CinemaObsidian canvas
     Box(
       modifier = Modifier
         .fillMaxSize()
@@ -405,7 +478,7 @@ private fun FeaturedHeroBanner(
           Brush.horizontalGradient(
             colors = listOf(
               CinemaObsidian.copy(alpha = 0.94f),
-              CinemaObsidian.copy(alpha = 0.68f),
+              CinemaObsidian.copy(alpha = 0.62f),
               Color.Transparent
             )
           )
@@ -428,31 +501,37 @@ private fun FeaturedHeroBanner(
     Column(
       modifier = Modifier
         .align(Alignment.BottomStart)
-        .widthIn(max = 640.dp)
-        .padding(horizontal = horizontalPad, vertical = 22.dp)
+        .widthIn(max = 620.dp)
+        .padding(start = horizontalPad, end = horizontalPad, bottom = 26.dp)
     ) {
-      if (item != null) {
+      RevealPane(visible = revealStep >= 1) {
+        Text(
+          text = item.title,
+          style = if (isWideLayout) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineMedium,
+          color = MaterialTheme.colorScheme.onBackground,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis
+        )
+      }
+
+      Spacer(Modifier.height(6.dp))
+
+      RevealPane(visible = revealStep >= 2) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-          Box(
-            modifier = Modifier
-              .clip(RoundedCornerShape(6.dp))
-              .background(ProjectorAmber.copy(alpha = 0.2f))
-              .padding(horizontal = 8.dp, vertical = 4.dp)
-          ) {
-            Text(
-              text = item.type.label.uppercase(),
-              style = MaterialTheme.typography.labelSmall,
-              color = ProjectorAmber
-            )
-          }
+          Text(
+            text = item.type.label.uppercase(),
+            style = MaterialTheme.typography.labelSmall,
+            color = ProjectorAmber
+          )
           if (item.releaseInfo.isNotBlank()) {
             Text(
               text = item.releaseInfo,
-              style = MaterialTheme.typography.labelMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1
             )
           }
           if (item.imdbRating.isNotBlank()) {
@@ -461,58 +540,127 @@ private fun FeaturedHeroBanner(
                 imageVector = Icons.Filled.Star,
                 contentDescription = null,
                 tint = ProjectorAmber,
-                modifier = Modifier.size(15.dp)
+                modifier = Modifier.size(12.dp)
               )
-              Spacer(Modifier.width(4.dp))
+              Spacer(Modifier.width(3.dp))
               Text(
                 text = item.imdbRating,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurface
               )
             }
           }
         }
+      }
 
-        Spacer(Modifier.height(10.dp))
-
-        Text(
-          text = item.title,
-          style = if (isWideLayout) MaterialTheme.typography.displayMedium else MaterialTheme.typography.headlineLarge,
-          color = MaterialTheme.colorScheme.onBackground,
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis
-        )
-
-        if (item.description.isNotBlank()) {
-          Spacer(Modifier.height(8.dp))
+      if (item.description.isNotBlank()) {
+        Spacer(Modifier.height(6.dp))
+        RevealPane(visible = revealStep >= 3) {
           Text(
             text = item.description,
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 3,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
           )
         }
+      }
 
-        Spacer(Modifier.height(16.dp))
+      Spacer(Modifier.height(12.dp))
 
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+      RevealPane(visible = revealStep >= 4) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
           TvActionButton(
-            label = if (item.isOpenCinema) "Watch Free HD" else "Details & Streams",
-            icon = if (item.isOpenCinema) Icons.Filled.PlayArrow else Icons.Filled.Info,
-            onClick = onOpenDetail,
+            label = "Watch Now",
+            icon = Icons.Filled.PlayArrow,
+            onClick = { onOpenDetail(item) },
             primary = true,
             tag = "hero_primary_cta"
           )
           TvActionButton(
-            label = if (inLibrary) "In Library" else "Add to Library",
-            icon = if (inLibrary) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-            onClick = onToggleLibrary,
+            label = if (item.id in libraryIds) "In Library" else "+ Library",
+            icon = if (item.id in libraryIds) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+            onClick = { onToggleLibrary(item) },
             primary = false,
             tag = "hero_library_cta"
           )
         }
       }
     }
+
+    // Animated progress pills: clickable and D-pad focusable
+    Row(
+      modifier = Modifier
+        .align(Alignment.BottomEnd)
+        .padding(end = horizontalPad, bottom = 18.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+      items.forEachIndexed { i, _ ->
+        HeroProgressPill(
+          selected = i == safeIndex,
+          index = i,
+          tag = "hero_pill_$i",
+          onClick = { index = i }
+        )
+      }
+    }
   }
+}
+
+@Composable
+private fun RevealPane(
+  visible: Boolean,
+  content: @Composable () -> Unit
+) {
+  val density = LocalDensity.current
+  val alpha by animateFloatAsState(
+    targetValue = if (visible) 1f else 0f,
+    animationSpec = tween(250),
+    label = "hero_reveal_alpha"
+  )
+  val offset by animateDpAsState(
+    targetValue = if (visible) 0.dp else 14.dp,
+    animationSpec = tween(250),
+    label = "hero_reveal_offset"
+  )
+  Box(
+    modifier = Modifier.graphicsLayer {
+      this.alpha = alpha
+      translationY = with(density) { offset.toPx() }
+    }
+  ) {
+    content()
+  }
+}
+
+@Composable
+private fun HeroProgressPill(
+  selected: Boolean,
+  index: Int,
+  tag: String,
+  onClick: () -> Unit
+) {
+  val interactionSource = remember { MutableInteractionSource() }
+  val isFocused by interactionSource.collectIsFocusedAsState()
+  val width by animateDpAsState(
+    targetValue = if (selected) 24.dp else 8.dp,
+    animationSpec = tween(220),
+    label = "hero_pill_width"
+  )
+  val pillShape = RoundedCornerShape(999.dp)
+  Box(
+    modifier = Modifier
+      .testTag(tag)
+      .editorialDoubleRing(focused = isFocused, shape = pillShape, scaleOnFocus = 1.15f)
+      .clip(pillShape)
+      .focusable(interactionSource = interactionSource)
+      .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+      .padding(vertical = 6.dp)
+      .width(width)
+      .height(4.dp)
+      .background(
+        if (selected) ProjectorAmber else AlabasterText.copy(alpha = 0.35f)
+      )
+  )
 }

@@ -7,32 +7,28 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
 
 /**
- * Curated colour palettes, each with a complete Dark and Light variant.
+ * Curated non-neon architectural cinema palettes, each with a complete Dark
+ * and Light variant.
  *
- * The app was written against a set of named colours (`ProjectorAmber`,
- * `CinemaObsidian`, ...). Those names still exist (see `Color.kt`) but now read
- * from [CineraActiveTokens], the palette for the mode currently on screen, so a
- * palette change repaints every screen without editing every call site.
- *
- * A variant pins **every** Material 3 role: unset roles fall back to Material's
- * baseline (purple) palette, which would leak a foreign tint into cards, menus
- * and text fields.
+ * Enum identifiers are intentionally preserved (`MIDNIGHT`, `CRIMSON`, ...) so
+ * persisted user selections in [io.github.askairt.cineratv.data.settings.ThemePrefs]
+ * migrate cleanly without resetting preferences.
  */
 enum class CineraPaletteId(val label: String, val description: String) {
-  MIDNIGHT("Midnight", "Obsidian & projector amber, the original Cinera look"),
-  CRIMSON("Crimson", "Deep rose black with a crimson accent"),
-  OCEAN("Ocean", "Harbour blue with a bright cyan accent"),
-  EMERALD("Emerald", "Forest black with a fresh green accent"),
-  AMBER("Amber", "Warm gold light, easy on the eyes at night"),
-  VIOLET("Violet", "Plum black with a soft violet accent");
+  MIDNIGHT("Criterion Brass", "Warm obsidian & muted champagne, built for dark rooms"),
+  CRIMSON("Velvet Matinee", "Boutique arthouse plum charcoal & muted rosewood"),
+  OCEAN("Nordic Hi-Fi", "Brushed slate charcoal & desaturated steel fog"),
+  EMERALD("Botanical Slate", "Matte ceramic charcoal & calm desaturated sage"),
+  AMBER("Swiss Terracotta", "Editorial warm ink & tactile matte clay"),
+  VIOLET("Leica Monochrome", "Pure OLED black & warm alabaster minimalism");
 
   fun tokens(dark: Boolean): CineraTokens = when (this) {
-    MIDNIGHT -> if (dark) MidnightDark else MidnightLight
-    CRIMSON -> if (dark) CrimsonDark else CrimsonLight
-    OCEAN -> if (dark) OceanDark else OceanLight
-    EMERALD -> if (dark) EmeraldDark else EmeraldLight
-    AMBER -> if (dark) AmberDark else AmberLight
-    VIOLET -> if (dark) VioletDark else VioletLight
+    MIDNIGHT -> if (dark) CriterionBrassDark else CriterionBrassLight
+    CRIMSON -> if (dark) VelvetMatineeDark else VelvetMatineeLight
+    OCEAN -> if (dark) NordicHiFiDark else NordicHiFiLight
+    EMERALD -> if (dark) BotanicalSlateDark else BotanicalSlateLight
+    AMBER -> if (dark) SwissTerracottaDark else SwissTerracottaLight
+    VIOLET -> if (dark) LeicaMonoDark else LeicaMonoLight
   }
 
   /** Swatches for the settings picker: accent, secondary, success, then the base. */
@@ -41,13 +37,6 @@ enum class CineraPaletteId(val label: String, val description: String) {
   }
 }
 
-/**
- * The subset of roles the app names directly, plus the mode it was built for.
- *
- * Keeping this separate from [ColorScheme] lets the legacy named colours stay
- * plain `Color` getters: no composable-only API, so they still work inside
- * `remember` blocks, default arguments and draw lambdas.
- */
 data class CineraTokens(
   val dark: Boolean,
   val background: Color,
@@ -66,8 +55,6 @@ data class CineraTokens(
   val error: Color
 ) {
   fun toColorScheme(): ColorScheme {
-    // Dark palettes pair a bright accent with dark ink; light palettes pair a
-    // deep accent with white, because a pastel accent on white is unreadable.
     val onAccent = if (dark) background else Color.White
     val container = error.copy(alpha = if (dark) 0.22f else 0.14f)
 
@@ -153,37 +140,21 @@ data class CineraTokens(
   }
 }
 
-/**
- * The palette the current composition was built with.
- *
- * Readers go through [Color.kt]'s named colours. [prepare] runs inside
- * [CineraTheme]'s body, before any child composes, so the very first frame of a
- * theme switch already draws with the new palette. [publish] then bumps an
- * observable revision from a side effect, which invalidates the composables that
- * read a named colour but were skipped by normal recomposition (a palette change
- * does not change their parameters, only the global tokens).
- *
- * Keeping the two steps apart avoids writing snapshot state during composition
- * while still getting a correct first frame.
- */
 internal object CineraActiveTokens {
-  @Volatile private var latest: CineraTokens = MidnightDark
-  private var published: CineraTokens = MidnightDark
+  @Volatile private var latest: CineraTokens = CriterionBrassDark
+  private var published: CineraTokens = CriterionBrassDark
   private val revision = mutableStateOf(0)
 
   val current: CineraTokens
     get() {
-      // Reading the revision subscribes this composition to palette changes.
       revision.value
       return latest
     }
 
-  /** Sets the tokens for the frame being composed. Does not notify. */
   fun prepare(tokens: CineraTokens) {
     latest = tokens
   }
 
-  /** Notifies previous readers when the palette actually changed. */
   fun publish(tokens: CineraTokens) {
     if (published == tokens) return
     published = tokens
@@ -226,230 +197,230 @@ private fun tokens(
   error = Color(error)
 )
 
-// --- Midnight (the original dark look) ---
+// --- Criterion Brass (MIDNIGHT) ---
 
-internal val MidnightDark = tokens(
+internal val CriterionBrassDark = tokens(
   dark = true,
-  background = 0xFF0D0E12,
-  surface = 0xFF161820,
-  surfaceHigh = 0xFF1E212B,
-  surfaceElevated = 0xFF262A36,
-  outline = 0xFF323747,
-  primary = 0xFFF5A623,
-  primaryBright = 0xFFFFC14D,
-  primaryContainer = 0xFF3A2910,
-  secondary = 0xFFE07A38,
-  onBackground = 0xFFF5F3EE,
-  onSurfaceVariant = 0xFF9CA0AD,
-  muted = 0xFF6B7080,
-  success = 0xFF34D399,
-  error = 0xFFEF4444
+  background = 0xFF0F0E0D,
+  surface = 0xFF1B1917,
+  surfaceHigh = 0xFF24211E,
+  surfaceElevated = 0xFF2E2A26,
+  outline = 0xFF3A3530,
+  primary = 0xFFC9A46B,
+  primaryBright = 0xFFDFC08E,
+  primaryContainer = 0xFF2E261A,
+  secondary = 0xFFA68B6B,
+  onBackground = 0xFFEFECE6,
+  onSurfaceVariant = 0xFFA39D93,
+  muted = 0xFF736E66,
+  success = 0xFF7FA382,
+  error = 0xFFC46D6A
 )
 
-internal val MidnightLight = tokens(
+internal val CriterionBrassLight = tokens(
   dark = false,
-  background = 0xFFF7F5F0,
+  background = 0xFFF6F3EE,
   surface = 0xFFFFFFFF,
-  surfaceHigh = 0xFFF0EDE6,
-  surfaceElevated = 0xFFE4E0D7,
-  outline = 0xFFC9C3B8,
-  primary = 0xFFB26A00,
-  primaryBright = 0xFFD98A12,
-  primaryContainer = 0xFFFFE7BF,
-  secondary = 0xFFC05621,
-  onBackground = 0xFF1A1B20,
-  onSurfaceVariant = 0xFF5B5F6B,
-  muted = 0xFF8A8E99,
-  success = 0xFF0F9D63,
-  error = 0xFFC62828
+  surfaceHigh = 0xFFECE7DF,
+  surfaceElevated = 0xFFE0D9CE,
+  outline = 0xFFC7BFB3,
+  primary = 0xFF8A6832,
+  primaryBright = 0xFFA88246,
+  primaryContainer = 0xFFF3E6CE,
+  secondary = 0xFF7A6147,
+  onBackground = 0xFF191715,
+  onSurfaceVariant = 0xFF5B554D,
+  muted = 0xFF8A837A,
+  success = 0xFF3B6E47,
+  error = 0xFF9E3F3C
 )
 
-// --- Crimson ---
+// --- Velvet Matinee (CRIMSON) ---
 
-private val CrimsonDark = tokens(
+internal val VelvetMatineeDark = tokens(
   dark = true,
-  background = 0xFF120D0F,
-  surface = 0xFF1B1215,
-  surfaceHigh = 0xFF241619,
-  surfaceElevated = 0xFF2E1C21,
-  outline = 0xFF3D262C,
-  primary = 0xFFF0526A,
-  primaryBright = 0xFFFF8A9B,
-  primaryContainer = 0xFF3F131C,
-  secondary = 0xFFE05A7A,
-  onBackground = 0xFFF6EFEF,
-  onSurfaceVariant = 0xFFB09AA0,
-  muted = 0xFF7B6369,
-  success = 0xFF34D399,
-  error = 0xFFFF6B6B
+  background = 0xFF120D0E,
+  surface = 0xFF201618,
+  surfaceHigh = 0xFF2A1D20,
+  surfaceElevated = 0xFF352629,
+  outline = 0xFF453337,
+  primary = 0xFFC9737E,
+  primaryBright = 0xFFDF939D,
+  primaryContainer = 0xFF361D21,
+  secondary = 0xFFB08479,
+  onBackground = 0xFFF2EBE5,
+  onSurfaceVariant = 0xFFA8989B,
+  muted = 0xFF78696C,
+  success = 0xFF7FA38A,
+  error = 0xFFD16D6D
 )
 
-private val CrimsonLight = tokens(
+internal val VelvetMatineeLight = tokens(
   dark = false,
-  background = 0xFFFBF5F5,
+  background = 0xFFF7F2F2,
   surface = 0xFFFFFFFF,
-  surfaceHigh = 0xFFF5E8E9,
-  surfaceElevated = 0xFFECD9DB,
-  outline = 0xFFD6BEC1,
-  primary = 0xFFC2185B,
-  primaryBright = 0xFFE91E63,
-  primaryContainer = 0xFFFFD9E1,
-  secondary = 0xFFA31545,
-  onBackground = 0xFF1F1114,
-  onSurfaceVariant = 0xFF6E5257,
-  muted = 0xFF96777C,
-  success = 0xFF12805C,
-  error = 0xFFB3261E
+  surfaceHigh = 0xFFEDE4E5,
+  surfaceElevated = 0xFFE2D5D7,
+  outline = 0xFFCBB9BC,
+  primary = 0xFF8F3E49,
+  primaryBright = 0xFFAD525E,
+  primaryContainer = 0xFFF4DCE0,
+  secondary = 0xFF7D5850,
+  onBackground = 0xFF1C1315,
+  onSurfaceVariant = 0xFF615255,
+  muted = 0xFF8F7F82,
+  success = 0xFF3A6B4A,
+  error = 0xFFA63A3A
 )
 
-// --- Ocean ---
+// --- Nordic Hi-Fi (OCEAN) ---
 
-private val OceanDark = tokens(
+internal val NordicHiFiDark = tokens(
   dark = true,
-  background = 0xFF071016,
-  surface = 0xFF0E1B24,
-  surfaceHigh = 0xFF142532,
-  surfaceElevated = 0xFF1B3141,
-  outline = 0xFF274457,
-  primary = 0xFF38BDF8,
-  primaryBright = 0xFF7DD3FC,
-  primaryContainer = 0xFF0C3348,
-  secondary = 0xFF22D3EE,
-  onBackground = 0xFFEAF4FA,
-  onSurfaceVariant = 0xFF93A9B8,
-  muted = 0xFF647C8C,
-  success = 0xFF34D399,
-  error = 0xFFF87171
+  background = 0xFF101316,
+  surface = 0xFF1A1F24,
+  surfaceHigh = 0xFF222930,
+  surfaceElevated = 0xFF2B343D,
+  outline = 0xFF38434E,
+  primary = 0xFF7FA1B8,
+  primaryBright = 0xFFA0BED1,
+  primaryContainer = 0xFF1E2D38,
+  secondary = 0xFF8C9AA6,
+  onBackground = 0xFFE6EBF0,
+  onSurfaceVariant = 0xFF8E9AA6,
+  muted = 0xFF64707C,
+  success = 0xFF73A18D,
+  error = 0xFFC77272
 )
 
-private val OceanLight = tokens(
+internal val NordicHiFiLight = tokens(
   dark = false,
-  background = 0xFFF2F8FB,
+  background = 0xFFF1F4F7,
   surface = 0xFFFFFFFF,
-  surfaceHigh = 0xFFE6F1F7,
-  surfaceElevated = 0xFFD7E7F1,
-  outline = 0xFFB7CCD9,
-  primary = 0xFF0277BD,
-  primaryBright = 0xFF039BE5,
-  primaryContainer = 0xFFCFE9F8,
-  secondary = 0xFF00838F,
-  onBackground = 0xFF0B1A22,
-  onSurfaceVariant = 0xFF4A6473,
-  muted = 0xFF7A93A1,
-  success = 0xFF00796B,
-  error = 0xFFC62828
+  surfaceHigh = 0xFFE5EBF0,
+  surfaceElevated = 0xFFD8E0E8,
+  outline = 0xFFB8C4CF,
+  primary = 0xFF3B6480,
+  primaryBright = 0xFF4F7D9C,
+  primaryContainer = 0xFFD9E8F2,
+  secondary = 0xFF566673,
+  onBackground = 0xFF12171C,
+  onSurfaceVariant = 0xFF525F6B,
+  muted = 0xFF7E8B96,
+  success = 0xFF2F6E56,
+  error = 0xFF9E4040
 )
 
-// --- Emerald ---
+// --- Botanical Slate (EMERALD) ---
 
-private val EmeraldDark = tokens(
+internal val BotanicalSlateDark = tokens(
   dark = true,
-  background = 0xFF081210,
-  surface = 0xFF0F1D19,
-  surfaceHigh = 0xFF162821,
-  surfaceElevated = 0xFF1E342B,
-  outline = 0xFF2A4A3D,
-  primary = 0xFF34D399,
-  primaryBright = 0xFF6EE7B7,
-  primaryContainer = 0xFF0E3B2C,
-  secondary = 0xFF10B981,
-  onBackground = 0xFFECF7F1,
-  onSurfaceVariant = 0xFF92AB9F,
-  muted = 0xFF668073,
-  success = 0xFF34D399,
-  error = 0xFFF87171
+  background = 0xFF101210,
+  surface = 0xFF1A1E1A,
+  surfaceHigh = 0xFF222722,
+  surfaceElevated = 0xFF2C322C,
+  outline = 0xFF394139,
+  primary = 0xFF8EA885,
+  primaryBright = 0xFFABC4A3,
+  primaryContainer = 0xFF222E1F,
+  secondary = 0xFFA39E84,
+  onBackground = 0xFFEAECE8,
+  onSurfaceVariant = 0xFF929B90,
+  muted = 0xFF687066,
+  success = 0xFF7FA87C,
+  error = 0xFFC7756E
 )
 
-private val EmeraldLight = tokens(
+internal val BotanicalSlateLight = tokens(
   dark = false,
-  background = 0xFFF3FAF6,
+  background = 0xFFF2F5F1,
   surface = 0xFFFFFFFF,
-  surfaceHigh = 0xFFE6F4EC,
-  surfaceElevated = 0xFFD6EADD,
-  outline = 0xFFB5D2C1,
-  primary = 0xFF047857,
-  primaryBright = 0xFF059669,
-  primaryContainer = 0xFFC6F0DC,
-  secondary = 0xFF0F766E,
-  onBackground = 0xFF0A1B14,
-  onSurfaceVariant = 0xFF4C6658,
-  muted = 0xFF7C9688,
-  success = 0xFF047857,
-  error = 0xFFB3261E
+  surfaceHigh = 0xFFE6ECE4,
+  surfaceElevated = 0xFFD9E2D7,
+  outline = 0xFFBAC6B7,
+  primary = 0xFF44693B,
+  primaryBright = 0xFF58824D,
+  primaryContainer = 0xFFDBEBD6,
+  secondary = 0xFF6B664C,
+  onBackground = 0xFF141814,
+  onSurfaceVariant = 0xFF525C50,
+  muted = 0xFF7D877B,
+  success = 0xFF346936,
+  error = 0xFFA1433B
 )
 
-// --- Amber / Gold ---
+// --- Swiss Terracotta (AMBER) ---
 
-private val AmberDark = tokens(
+internal val SwissTerracottaDark = tokens(
   dark = true,
-  background = 0xFF121009,
-  surface = 0xFF1C1810,
-  surfaceHigh = 0xFF262017,
-  surfaceElevated = 0xFF32291C,
-  outline = 0xFF4A3D28,
-  primary = 0xFFFBBF24,
-  primaryBright = 0xFFFDE68A,
-  primaryContainer = 0xFF4A3510,
-  secondary = 0xFFD97706,
-  onBackground = 0xFFFAF5E7,
-  onSurfaceVariant = 0xFFB3A588,
-  muted = 0xFF857A63,
-  success = 0xFF34D399,
-  error = 0xFFF87171
+  background = 0xFF121211,
+  surface = 0xFF1E1D1B,
+  surfaceHigh = 0xFF282623,
+  surfaceElevated = 0xFF33302C,
+  outline = 0xFF423E39,
+  primary = 0xFFD47258,
+  primaryBright = 0xFFE6917A,
+  primaryContainer = 0xFF3B211A,
+  secondary = 0xFFB89674,
+  onBackground = 0xFFEAE6DF,
+  onSurfaceVariant = 0xFF99948D,
+  muted = 0xFF6E6A63,
+  success = 0xFF7CA180,
+  error = 0xFFD16862
 )
 
-private val AmberLight = tokens(
+internal val SwissTerracottaLight = tokens(
   dark = false,
-  background = 0xFFFBF7EA,
+  background = 0xFFF6F4F0,
   surface = 0xFFFFFFFF,
-  surfaceHigh = 0xFFF6EFD9,
-  surfaceElevated = 0xFFEEE3C4,
-  outline = 0xFFD6C79E,
-  primary = 0xFFA16207,
-  primaryBright = 0xFFCA8A04,
-  primaryContainer = 0xFFFCE9B0,
-  secondary = 0xFFB45309,
-  onBackground = 0xFF201B0E,
-  onSurfaceVariant = 0xFF675C41,
-  muted = 0xFF95886A,
-  success = 0xFF15803D,
-  error = 0xFFB3261E
+  surfaceHigh = 0xFFECE8E1,
+  surfaceElevated = 0xFFE0DAD0,
+  outline = 0xFFC8C0B4,
+  primary = 0xFFA3432A,
+  primaryBright = 0xFFC2583C,
+  primaryContainer = 0xFFF7DFD8,
+  secondary = 0xFF7D5F42,
+  onBackground = 0xFF181715,
+  onSurfaceVariant = 0xFF5C5750,
+  muted = 0xFF8A847C,
+  success = 0xFF3A6B44,
+  error = 0xFFA83932
 )
 
-// --- Violet ---
+// --- Leica Monochrome (VIOLET) ---
 
-private val VioletDark = tokens(
+internal val LeicaMonoDark = tokens(
   dark = true,
-  background = 0xFF0E0B16,
-  surface = 0xFF17121F,
-  surfaceHigh = 0xFF20182B,
-  surfaceElevated = 0xFF2A2038,
-  outline = 0xFF3C2F50,
-  primary = 0xFFA78BFA,
-  primaryBright = 0xFFC4B5FD,
-  primaryContainer = 0xFF2E1F4A,
-  secondary = 0xFF8B5CF6,
-  onBackground = 0xFFF3EFFA,
-  onSurfaceVariant = 0xFFA79BB8,
-  muted = 0xFF7A6E8B,
-  success = 0xFF34D399,
-  error = 0xFFF87171
+  background = 0xFF000000,
+  surface = 0xFF141414,
+  surfaceHigh = 0xFF1E1E1E,
+  surfaceElevated = 0xFF292929,
+  outline = 0xFF383838,
+  primary = 0xFFF0F0EC,
+  primaryBright = 0xFFFFFFFF,
+  primaryContainer = 0xFF262624,
+  secondary = 0xFFA3A39E,
+  onBackground = 0xFFF4F4F2,
+  onSurfaceVariant = 0xFF969691,
+  muted = 0xFF666662,
+  success = 0xFF8EA88E,
+  error = 0xFFC97373
 )
 
-private val VioletLight = tokens(
+internal val LeicaMonoLight = tokens(
   dark = false,
-  background = 0xFFF8F5FC,
+  background = 0xFFF5F5F3,
   surface = 0xFFFFFFFF,
-  surfaceHigh = 0xFFEFE9F8,
-  surfaceElevated = 0xFFE2D9F1,
-  outline = 0xFFC7BADE,
-  primary = 0xFF6D28D9,
-  primaryBright = 0xFF7C3AED,
-  primaryContainer = 0xFFE9DDFF,
-  secondary = 0xFF9333EA,
-  onBackground = 0xFF17111F,
-  onSurfaceVariant = 0xFF5C526B,
-  muted = 0xFF8B7F9C,
-  success = 0xFF047857,
-  error = 0xFFB3261E
+  surfaceHigh = 0xFFEAEAE6,
+  surfaceElevated = 0xFFDDDDD8,
+  outline = 0xFFC2C2BC,
+  primary = 0xFF1F1F1D,
+  primaryBright = 0xFF3B3B38,
+  primaryContainer = 0xFFE0E0DC,
+  secondary = 0xFF575752,
+  onBackground = 0xFF111110,
+  onSurfaceVariant = 0xFF555550,
+  muted = 0xFF85857F,
+  success = 0xFF39663D,
+  error = 0xFF9C3B3B
 )

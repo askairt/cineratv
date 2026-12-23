@@ -157,6 +157,7 @@ dependencies {
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.kotlinx.serialization.json)
   implementation(project(":library"))
+  implementation(libs.newpipeextractor)
   implementation(project(":cast-protocol"))
   // The CloudStream host-compatibility layer builds its HTTP client from NiceHttp.
   implementation(libs.nicehttp)

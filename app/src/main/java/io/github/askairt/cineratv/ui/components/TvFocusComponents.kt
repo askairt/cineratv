@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import io.github.askairt.cineratv.R
 import io.github.askairt.cineratv.model.StreamSource
+import io.github.askairt.cineratv.ui.theme.AlabasterText
 import io.github.askairt.cineratv.ui.theme.StreamReadyEmerald
 import io.github.askairt.cineratv.ui.theme.TerracottaAccent
 import io.github.askairt.cineratv.data.local.WatchHistoryEntity
@@ -76,19 +77,22 @@ import io.github.askairt.cineratv.ui.theme.ProjectorAmber
 import io.github.askairt.cineratv.ui.theme.StreamReadyEmerald
 
 /**
- * TV-first focusable container supporting D-pad scale, warm amber outline, ambient glow,
- * and full mouse/touch click interaction.
+ * Editorial TV / D-Pad surface: zero neon glow, zero colored shadow.
+ *
+ * Focus is drawn with [editorialDoubleRing] — a crisp 2dp outer ring separated
+ * from the content by a 2dp canvas gap and a restrained 1.04f spring lift.
+ * Unfocused cards keep a single 1dp hairline border.
  */
 @Composable
 fun TvFocusableSurface(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
   onFocused: (() -> Unit)? = null,
-  shape: Shape = RoundedCornerShape(14.dp),
+  shape: Shape = RoundedCornerShape(10.dp),
   containerColor: Color = MaterialTheme.colorScheme.surface,
   focusedContainerColor: Color = MaterialTheme.colorScheme.surfaceVariant,
-  focusedScale: Float = 1.05f,
-  borderWidth: Dp = 2.5.dp,
+  focusedScale: Float = 1.04f,
+  @Suppress("UNUSED_PARAMETER") borderWidth: Dp = 2.dp,
   content: @Composable (isFocused: Boolean) -> Unit
 ) {
   val interactionSource = remember { MutableInteractionSource() }
@@ -98,37 +102,29 @@ fun TvFocusableSurface(
     if (isFocused) onFocused?.invoke()
   }
 
-  val scale by animateFloatAsState(
-    targetValue = if (isFocused) focusedScale else 1f,
-    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-    label = "tv_focus_scale"
-  )
   val bg by animateColorAsState(
     targetValue = if (isFocused) focusedContainerColor else containerColor,
     label = "tv_focus_bg"
   )
-  val borderColor by animateColorAsState(
-    targetValue = if (isFocused) ProjectorAmber else CinemaOutline.copy(alpha = 0.45f),
-    label = "tv_focus_border"
-  )
 
-  Surface(
-    modifier = modifier
-      .scale(scale)
-      .shadow(
-        elevation = if (isFocused) 16.dp else 2.dp,
-        shape = shape,
-        ambientColor = if (isFocused) ProjectorAmber else Color.Black,
-        spotColor = if (isFocused) ProjectorAmber else Color.Black
-      )
-      .clip(shape)
-      .focusable(interactionSource = interactionSource)
-      .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
-    shape = shape,
-    color = bg,
-    border = BorderStroke(if (isFocused) borderWidth else 1.dp, borderColor)
+  Box(
+    modifier = modifier.editorialDoubleRing(
+      focused = isFocused,
+      shape = shape,
+      scaleOnFocus = focusedScale
+    )
   ) {
-    content(isFocused)
+    Surface(
+      modifier = Modifier
+        .fillMaxWidth()
+        .clip(shape)
+        .focusable(interactionSource = interactionSource)
+        .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
+      shape = shape,
+      color = bg
+    ) {
+      content(isFocused)
+    }
   }
 }
 
@@ -143,59 +139,58 @@ fun TvActionButton(
 ) {
   val interactionSource = remember { MutableInteractionSource() }
   val isFocused by interactionSource.collectIsFocusedAsState()
-
-  val scale by animateFloatAsState(
-    targetValue = if (isFocused) 1.05f else 1f,
-    animationSpec = spring(stiffness = Spring.StiffnessMedium),
-    label = "btn_scale"
-  )
-
   val compactUi = LocalUiMetrics.current.isCompact
+  val buttonShape = RoundedCornerShape(12.dp)
   val containerColor = when {
-    primary && isFocused -> MaterialTheme.colorScheme.onPrimaryContainer
     primary -> MaterialTheme.colorScheme.primary
     isFocused -> CinemaSurfaceElevated
     else -> CinemaSurfaceHigh.copy(alpha = 0.9f)
   }
-  val contentColor = if (primary) CinemaObsidian else MaterialTheme.colorScheme.onSurface
-  val borderColor = if (isFocused) MaterialTheme.colorScheme.onSurface else if (primary) Color.Transparent else CinemaOutline
+  val contentColor = if (primary) {
+    MaterialTheme.colorScheme.onPrimary
+  } else {
+    MaterialTheme.colorScheme.onSurface
+  }
 
-  Surface(
+  Box(
     modifier = modifier
       .testTag(tag)
-      .scale(scale)
-      .heightIn(min = if (compactUi) 40.dp else 48.dp)
-      .clip(RoundedCornerShape(12.dp))
-      .focusable(interactionSource = interactionSource)
-      .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
-    shape = RoundedCornerShape(12.dp),
-    color = containerColor,
-    border = BorderStroke(if (isFocused) 2.dp else 1.dp, borderColor)
+      .editorialDoubleRing(focused = isFocused, shape = buttonShape, scaleOnFocus = 1.03f)
   ) {
-    Row(
-      modifier = Modifier.padding(
-        horizontal = if (compactUi) 14.dp else 20.dp,
-        vertical = if (compactUi) 9.dp else 12.dp
-      ),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.Center
+    Surface(
+      modifier = Modifier
+        .heightIn(min = if (compactUi) 40.dp else 46.dp)
+        .clip(buttonShape)
+        .focusable(interactionSource = interactionSource)
+        .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
+      shape = buttonShape,
+      color = containerColor
     ) {
-      if (icon != null) {
-        Icon(
-          imageVector = icon,
-          contentDescription = null,
-          tint = contentColor,
-          modifier = Modifier.size(20.dp)
+      Row(
+        modifier = Modifier.padding(
+          horizontal = if (compactUi) 14.dp else 18.dp,
+          vertical = if (compactUi) 9.dp else 11.dp
+        ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+      ) {
+        if (icon != null) {
+          Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier.size(18.dp)
+          )
+          Spacer(Modifier.width(8.dp))
+        }
+        Text(
+          text = label,
+          style = MaterialTheme.typography.labelLarge,
+          color = contentColor,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis
         )
-        Spacer(Modifier.width(8.dp))
       }
-      Text(
-        text = label,
-        style = MaterialTheme.typography.labelLarge,
-        color = contentColor,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis
-      )
     }
   }
 }
@@ -207,64 +202,65 @@ fun CinemaChip(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
   tag: String = "cinema_chip",
-  compact: Boolean = false
+  compact: Boolean = false,
+  dense: Boolean = false
 ) {
   val interactionSource = remember { MutableInteractionSource() }
   val isFocused by interactionSource.collectIsFocusedAsState()
-  val scale by animateFloatAsState(
-    targetValue = if (isFocused) 1.06f else 1f,
-    animationSpec = spring(stiffness = Spring.StiffnessMedium),
-    label = "chip_scale"
-  )
-
   val compactUi = LocalUiMetrics.current.isCompact
+  val chipShape = RoundedCornerShape(24.dp)
   val bgColor = when {
     selected -> MaterialTheme.colorScheme.primary
     isFocused -> CinemaSurfaceElevated
     else -> CinemaSurfaceHigh
   }
-  val fgColor = if (selected) CinemaObsidian else MaterialTheme.colorScheme.onSurface
-  val border = when {
-    isFocused -> BorderStroke(2.dp, if (selected) MaterialTheme.colorScheme.onSurface else ProjectorAmber)
-    selected -> BorderStroke(1.dp, ProjectorAmber)
-    else -> BorderStroke(1.dp, CinemaOutline)
+  val fgColor = if (selected) {
+    MaterialTheme.colorScheme.onPrimary
+  } else {
+    MaterialTheme.colorScheme.onSurface
   }
 
-  Surface(
+  Box(
     modifier = modifier
       .testTag(tag)
-      .scale(scale)
-      .heightIn(min = if (compactUi) 38.dp else 48.dp)
-      .clip(RoundedCornerShape(24.dp))
-      .focusable(interactionSource = interactionSource)
-      .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
-    shape = RoundedCornerShape(24.dp),
-    color = bgColor,
-    border = border
+      .editorialDoubleRing(focused = isFocused, shape = chipShape, scaleOnFocus = 1.04f)
   ) {
-    Box(
-      modifier = Modifier.padding(
-        horizontal = when {
-          compactUi && compact -> 10.dp
-          compactUi -> 14.dp
-          compact -> 12.dp
-          else -> 18.dp
-        },
-        vertical = when {
-          compactUi && compact -> 4.dp
-          compactUi -> 8.dp
-          compact -> 6.dp
-          else -> 10.dp
-        }
-      ),
-      contentAlignment = Alignment.Center
+    Surface(
+      modifier = Modifier
+        .heightIn(min = if (dense) 34.dp else if (compactUi) 36.dp else 44.dp)
+        .clip(chipShape)
+        .focusable(interactionSource = interactionSource)
+        .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
+      shape = chipShape,
+      color = bgColor,
+      border = if (selected && !isFocused) BorderStroke(1.dp, ProjectorAmber) else null
     ) {
-      Text(
-        text = label,
-        style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
-        color = fgColor,
-        maxLines = 1
-      )
+      Box(
+        modifier = Modifier.padding(
+          horizontal = when {
+            dense -> 10.dp
+            compactUi && compact -> 10.dp
+            compactUi -> 14.dp
+            compact -> 12.dp
+            else -> 18.dp
+          },
+          vertical = when {
+            dense -> 3.dp
+            compactUi && compact -> 4.dp
+            compactUi -> 8.dp
+            compact -> 6.dp
+            else -> 10.dp
+          }
+        ),
+        contentAlignment = Alignment.Center
+      ) {
+        Text(
+          text = label,
+          style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+          color = fgColor,
+          maxLines = 1
+        )
+      }
     }
   }
 }
@@ -275,16 +271,18 @@ fun MediaPosterCard(
   onClick: () -> Unit,
   onFocused: () -> Unit,
   modifier: Modifier = Modifier,
-  cardWidth: Dp = 148.dp
+  cardWidth: Dp = 128.dp
 ) {
+  val compact = LocalUiMetrics.current.isCompact
+  val resolvedWidth = if (compact) 108.dp else cardWidth
   TvFocusableSurface(
     onClick = onClick,
     onFocused = onFocused,
     modifier = modifier
       .testTag("poster_card_${item.id}")
-      .width(cardWidth),
-    shape = RoundedCornerShape(14.dp),
-    focusedScale = 1.06f
+      .width(resolvedWidth),
+    shape = RoundedCornerShape(10.dp),
+    focusedScale = 1.04f
   ) { isFocused ->
     Column {
       Box(
@@ -314,32 +312,25 @@ fun MediaPosterCard(
             .fillMaxSize()
             .background(
               Brush.verticalGradient(
-                colors = listOf(Color.Transparent, Color.Transparent, CinemaObsidian.copy(alpha = 0.85f))
+                colors = listOf(Color.Transparent, Color.Transparent, CinemaObsidian.copy(alpha = 0.82f))
               )
             )
         )
 
         if (item.imdbRating.isNotBlank()) {
-          Row(
+          Box(
             modifier = Modifier
               .align(Alignment.TopEnd)
-              .padding(8.dp)
-              .clip(RoundedCornerShape(8.dp))
-              .background(CinemaObsidian.copy(alpha = 0.82f))
-              .padding(horizontal = 6.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically
+              .padding(6.dp)
+              .clip(RoundedCornerShape(4.dp))
+              .background(CinemaObsidian.copy(alpha = 0.80f))
+              .padding(horizontal = 5.dp, vertical = 2.dp)
           ) {
-            Icon(
-              imageVector = Icons.Filled.Star,
-              contentDescription = null,
-              tint = ProjectorAmber,
-              modifier = Modifier.size(12.dp)
-            )
-            Spacer(Modifier.width(3.dp))
             Text(
               text = item.imdbRating,
               style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurface
+              color = AlabasterText,
+              maxLines = 1
             )
           }
         }
@@ -348,15 +339,16 @@ fun MediaPosterCard(
           Box(
             modifier = Modifier
               .align(Alignment.TopStart)
-              .padding(8.dp)
-              .clip(RoundedCornerShape(6.dp))
-              .background(StreamReadyEmerald.copy(alpha = 0.9f))
-              .padding(horizontal = 6.dp, vertical = 2.dp)
+              .padding(6.dp)
+              .clip(RoundedCornerShape(4.dp))
+              .background(CinemaObsidian.copy(alpha = 0.82f))
+              .padding(horizontal = 5.dp, vertical = 2.dp)
           ) {
             Text(
               text = "FREE HD",
               style = MaterialTheme.typography.labelSmall,
-              color = CinemaObsidian
+              color = StreamReadyEmerald,
+              maxLines = 1
             )
           }
         }
@@ -365,8 +357,8 @@ fun MediaPosterCard(
           Box(
             modifier = Modifier
               .align(Alignment.BottomEnd)
-              .padding(8.dp)
-              .size(28.dp)
+              .padding(6.dp)
+              .size(24.dp)
               .clip(CircleShape)
               .background(ProjectorAmber),
             contentAlignment = Alignment.Center
@@ -375,7 +367,7 @@ fun MediaPosterCard(
               imageVector = Icons.Filled.PlayArrow,
               contentDescription = null,
               tint = CinemaObsidian,
-              modifier = Modifier.size(18.dp)
+              modifier = Modifier.size(16.dp)
             )
           }
         }
@@ -384,25 +376,25 @@ fun MediaPosterCard(
       Column(
         modifier = Modifier
           .fillMaxWidth()
-          .padding(horizontal = 10.dp, vertical = 9.dp)
+          .padding(horizontal = 8.dp, vertical = 6.dp)
       ) {
         Text(
           text = item.title,
           style = MaterialTheme.typography.titleSmall,
-          color = if (isFocused) ProjectorAmber else MaterialTheme.colorScheme.onSurface,
+          color = if (isFocused) AlabasterText else MaterialTheme.colorScheme.onSurface,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis
         )
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(1.dp))
         Text(
           text = buildString {
-            append(item.type.label)
+            append(item.type.label.uppercase())
             if (item.releaseInfo.isNotBlank()) {
-              append(" • ")
-              append(item.releaseInfo.take(9))
+              append(" · ")
+              append(item.releaseInfo.take(4))
             }
           },
-          style = MaterialTheme.typography.bodyMedium,
+          style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis
@@ -424,109 +416,120 @@ fun ContinueWatchingCard(
   } else {
     0.15f
   }
+  val episodeTag = remember(entry.subtitle, entry.episodeId) {
+    val pattern = Regex("S(\\d+)\\s*E(\\d+)", RegexOption.IGNORE_CASE)
+    val match = pattern.find(entry.subtitle) ?: entry.episodeId?.let { pattern.find(it) }
+    match?.let {
+      "S%02d·E%02d".format(it.groupValues[1].toInt(), it.groupValues[2].toInt())
+    }
+  }
 
   TvFocusableSurface(
     onClick = onClick,
     modifier = modifier
       .testTag("continue_card_${entry.key}")
-      .width(248.dp),
-    shape = RoundedCornerShape(14.dp),
+      .width(212.dp)
+      .height(119.dp),
+    shape = RoundedCornerShape(10.dp),
     focusedScale = 1.04f
   ) { isFocused ->
-    Column {
+    Box(
+      modifier = Modifier
+        .fillMaxSize()
+        .background(CinemaSurfaceHigh)
+    ) {
+      Image(
+        painter = painterResource(id = R.drawable.img_hero_fallback),
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.fillMaxSize(),
+        alpha = 0.45f
+      )
+      val imageUrl = entry.backdropUrl ?: entry.posterUrl
+      if (!imageUrl.isNullOrBlank()) {
+        AsyncImage(
+          model = imageUrl,
+          contentDescription = entry.title,
+          contentScale = ContentScale.Crop,
+          modifier = Modifier.fillMaxSize()
+        )
+      }
       Box(
         modifier = Modifier
-          .fillMaxWidth()
-          .aspectRatio(16f / 9f)
-          .background(CinemaSurfaceHigh)
-      ) {
-        Image(
-          painter = painterResource(id = R.drawable.img_hero_fallback),
-          contentDescription = null,
-          contentScale = ContentScale.Crop,
-          modifier = Modifier.fillMaxSize(),
-          alpha = 0.45f
-        )
-        val imageUrl = entry.backdropUrl ?: entry.posterUrl
-        if (!imageUrl.isNullOrBlank()) {
-          AsyncImage(
-            model = imageUrl,
-            contentDescription = entry.title,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-          )
-        }
-        Box(
-          modifier = Modifier
-            .fillMaxSize()
-            .background(
-              Brush.verticalGradient(
-                listOf(Color.Transparent, CinemaObsidian.copy(alpha = 0.85f))
-              )
+          .fillMaxSize()
+          .background(
+            Brush.verticalGradient(
+              listOf(Color.Transparent, CinemaObsidian.copy(alpha = 0.88f))
             )
-        )
-
-        IconButton(
-          onClick = onRemove,
-          modifier = Modifier
-            .align(Alignment.TopEnd)
-            .padding(4.dp)
-            .size(40.dp)
-        ) {
-          Icon(
-            imageVector = Icons.Filled.Close,
-            contentDescription = "Remove from continue watching",
-            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-            modifier = Modifier.size(18.dp)
           )
-        }
+      )
 
-        Box(
-          modifier = Modifier
-            .align(Alignment.Center)
-            .size(44.dp)
-            .clip(CircleShape)
-            .background(if (isFocused) ProjectorAmber else CinemaObsidian.copy(alpha = 0.72f))
-            .border(1.5.dp, ProjectorAmber, CircleShape),
-          contentAlignment = Alignment.Center
-        ) {
-          Icon(
-            imageVector = Icons.Filled.PlayArrow,
-            contentDescription = "Resume ${entry.title}",
-            tint = if (isFocused) CinemaObsidian else ProjectorAmber,
-            modifier = Modifier.size(26.dp)
-          )
-        }
-
-        LinearProgressIndicator(
-          progress = { progress },
-          modifier = Modifier
-            .align(Alignment.BottomCenter)
-            .fillMaxWidth()
-            .height(4.dp),
-          color = ProjectorAmber,
-          trackColor = CinemaOutline
+      IconButton(
+        onClick = onRemove,
+        modifier = Modifier
+          .align(Alignment.TopEnd)
+          .padding(2.dp)
+          .size(32.dp)
+      ) {
+        Icon(
+          imageVector = Icons.Filled.Close,
+          contentDescription = "Remove from continue watching",
+          tint = AlabasterText.copy(alpha = 0.85f),
+          modifier = Modifier.size(16.dp)
         )
       }
 
-      Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+      Column(
+        modifier = Modifier
+          .align(Alignment.BottomStart)
+          .fillMaxWidth()
+          .padding(start = 10.dp, end = 10.dp, bottom = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+          if (episodeTag != null) {
+            Text(
+              text = episodeTag,
+              style = MaterialTheme.typography.labelSmall,
+              color = ProjectorAmber,
+              maxLines = 1
+            )
+          }
+          if (entry.subtitle.isNotBlank() && episodeTag == null) {
+            Text(
+              text = entry.subtitle,
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
+        }
         Text(
           text = entry.title,
           style = MaterialTheme.typography.titleSmall,
-          color = if (isFocused) ProjectorAmber else MaterialTheme.colorScheme.onSurface,
+          color = if (isFocused) AlabasterText else MaterialTheme.colorScheme.onSurface,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis
         )
-        if (entry.subtitle.isNotBlank()) {
-          Spacer(Modifier.height(2.dp))
-          Text(
-            text = entry.subtitle,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-          )
-        }
+      }
+
+      Box(
+        modifier = Modifier
+          .align(Alignment.BottomCenter)
+          .fillMaxWidth()
+          .height(3.dp)
+          .background(AlabasterText.copy(alpha = 0.12f))
+      ) {
+        Box(
+          modifier = Modifier
+            .fillMaxWidth(progress)
+            .height(3.dp)
+            .background(ProjectorAmber)
+        )
       }
     }
   }

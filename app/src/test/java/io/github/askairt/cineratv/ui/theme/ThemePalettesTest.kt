@@ -8,9 +8,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Guards the palette matrix: every curated palette must exist in both modes,
- * actually differ from the others, and keep its background on the correct side
- * of the light/dark divide so text contrast does not silently collapse.
+ * Guards the editorial non-neon palette matrix: every curated palette must
+ * exist in both modes, stay distinct, pass WCAG contrast minimums, and keep
+ * Criterion Brass (MIDNIGHT) pinned as the default dark-room identity.
  */
 class ThemePalettesTest {
 
@@ -42,7 +42,6 @@ class ThemePalettesTest {
         "${palette.label} light background was ${light.background.luminance()}",
         light.background.luminance() > 0.6f
       )
-      // Body text has to be readable against the surface in both modes.
       assertTrue("${palette.label} dark text", dark.onBackground.luminance() > 0.5f)
       assertTrue("${palette.label} light text", light.onBackground.luminance() < 0.15f)
     }
@@ -58,17 +57,15 @@ class ThemePalettesTest {
   }
 
   @Test
-  fun `the midnight dark palette is the original Cinema look`() {
+  fun `the midnight dark palette is the Criterion Brass editorial default`() {
     val midnight = CineraPaletteId.MIDNIGHT.tokens(dark = true)
 
-    // Regression guard: the default must not drift, or upgrading users would see
-    // their app change colour on first launch.
-    assertEquals(Color(0xFF0D0E12), midnight.background)
-    assertEquals(Color(0xFF161820), midnight.surface)
-    assertEquals(Color(0xFFF5A623), midnight.primary)
-    assertEquals(Color(0xFFF5F3EE), midnight.onBackground)
-    assertEquals(Color(0xFF34D399), midnight.success)
-    assertEquals(Color(0xFFEF4444), midnight.error)
+    assertEquals(Color(0xFF0F0E0D), midnight.background)
+    assertEquals(Color(0xFF1B1917), midnight.surface)
+    assertEquals(Color(0xFFC9A46B), midnight.primary)
+    assertEquals(Color(0xFFEFECE6), midnight.onBackground)
+    assertEquals(Color(0xFF7FA382), midnight.success)
+    assertEquals(Color(0xFFC46D6A), midnight.error)
   }
 
   @Test
@@ -84,8 +81,6 @@ class ThemePalettesTest {
         assertEquals(tokens.onBackground, scheme.onBackground)
         assertEquals(tokens.outline, scheme.outline)
         assertEquals(tokens.error, scheme.error)
-        // Material 3 tints elevated surfaces with surfaceTint; a tinted accent
-        // would repaint cards in a colour the palette never chose.
         assertEquals(Color.Transparent, scheme.surfaceTint)
       }
     }
@@ -110,7 +105,6 @@ class ThemePalettesTest {
     CineraPaletteId.entries.forEach { palette ->
       val swatches = palette.preview(dark = true)
       assertEquals(4, swatches.size)
-      // Accent, secondary, success, background: the last is the base surface.
       assertEquals(palette.tokens(true).background, swatches.last())
     }
   }
