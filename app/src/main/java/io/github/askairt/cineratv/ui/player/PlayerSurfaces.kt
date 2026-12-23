@@ -39,8 +39,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Info
@@ -342,7 +344,8 @@ fun PlayerEpisodesPanel(
   nextEpisodeId: String?,
   episodes: List<EpisodeItem>,
   onSelectEpisode: (EpisodeItem) -> Unit,
-  onDismiss: () -> Unit
+  onDismiss: () -> Unit,
+  watchedEpisodeIds: Set<String> = emptySet()
 ) {
   val seasons = remember(episodes) { episodes.map { it.season }.distinct().sorted() }
   val currentSeason = remember(episodes, currentEpisodeId) {
@@ -400,6 +403,7 @@ fun PlayerEpisodesPanel(
       items(seasonEpisodes, key = { it.id }) { ep ->
         val isCurrent = ep.id == currentEpisodeId
         val isNext = ep.id == nextEpisodeId
+        val isWatched = ep.id in watchedEpisodeIds
         TvFocusableSurface(
           onClick = { onSelectEpisode(ep) },
           modifier = Modifier
@@ -470,9 +474,19 @@ fun PlayerEpisodesPanel(
                 PlayerTag(text = "NOW PLAYING", color = ProjectorAmber)
               } else if (isNext) {
                 PlayerTag(text = "UP NEXT", color = StreamReadyEmerald)
+              } else if (isWatched) {
+                PlayerTag(text = "WATCHED", color = StreamReadyEmerald)
               }
             }
 
+            if (isWatched) {
+              Icon(
+                imageVector = Icons.Filled.CheckCircle,
+                contentDescription = "Watched",
+                tint = StreamReadyEmerald,
+                modifier = Modifier.size(16.dp)
+              )
+            }
             Icon(
               imageVector = Icons.Filled.PlayArrow,
               contentDescription = null,
@@ -1027,7 +1041,8 @@ fun PlayerOverlay(
   onOpenEpisodes: () -> Unit,
   onOpenSources: () -> Unit,
   xrayActive: Boolean = false,
-  onOpenXRay: () -> Unit = {}
+  onOpenXRay: () -> Unit = {},
+  onOpenExternalPlayer: (() -> Unit)? = null
 ) {
   Box(
     modifier = Modifier
@@ -1268,6 +1283,14 @@ fun PlayerOverlay(
           icon = Icons.Filled.QueuePlayNext,
           onClick = onOpenEpisodes,
           tag = "player_episodes_button"
+        )
+      }
+      if (onOpenExternalPlayer != null) {
+        RailChip(
+          label = "External",
+          icon = Icons.AutoMirrored.Filled.OpenInNew,
+          onClick = onOpenExternalPlayer,
+          tag = "player_external_button"
         )
       }
       }

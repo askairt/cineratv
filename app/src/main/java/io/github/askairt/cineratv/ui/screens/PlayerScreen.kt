@@ -1,7 +1,11 @@
+@file:kotlin.OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package io.github.askairt.cineratv.ui.screens
 
 import android.app.PictureInPictureParams
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -11,6 +15,8 @@ import android.view.KeyEvent as AndroidKeyEvent
 import android.view.View
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -30,6 +36,8 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -48,6 +56,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -116,6 +125,8 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
+import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
@@ -135,6 +146,7 @@ import io.github.askairt.cineratv.ui.components.PlayerTriviaSnippetChip
 import io.github.askairt.cineratv.ui.components.PlayerXRayOverlay
 import io.github.askairt.cineratv.ui.components.PlayerXRayTab
 import io.github.askairt.cineratv.ui.components.findActivity
+import io.github.askairt.cineratv.ui.player.ExternalPlayerHelper
 import io.github.askairt.cineratv.ui.player.PlayerAudioOption
 import io.github.askairt.cineratv.ui.player.PlayerAudioPanel
 import io.github.askairt.cineratv.ui.player.PlayerEpisodeStreamPanel
@@ -179,6 +191,7 @@ fun PlayerScreen(
   val context = LocalContext.current
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val torrentState by viewModel.torrentState.collectAsStateWithLifecycle()
+  val watchedEpisodeIds by viewModel.watchedEpisodeIds.collectAsStateWithLifecycle()
 
   val rootFocusRequester = remember { FocusRequester() }
   val activity = context.findActivity()
@@ -198,6 +211,10 @@ fun PlayerScreen(
   var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
   var playerError by remember { mutableStateOf<String?>(null) }
   var playerErrorHttpCode by remember { mutableStateOf<Int?>(null) }
+  var playerErrorIsCodecUnsupported by remember { mutableStateOf(false) }
+  var externalCompleted by remember { mutableStateOf(false) }
+  var lastExternalPositionMs by remember { mutableStateOf<Long?>(null) }
+  var lastExternalDurationMs by remember { mutableLongStateOf(0L) }
   var lastInteractionTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
   var loadedUrlKey by remember { mutableStateOf<String?>(null) }
   var hasRenderedFirstFrame by remember(loadedUrlKey) { mutableStateOf(false) }
@@ -296,6 +313,12 @@ fun PlayerScreen(
 
     playerError = null
     playerErrorHttpCode = null
+    playerErrorIsCodecUnsupported = false
+    if (!isSameVideo) {
+      externalCompleted = false
+      lastExternalPositionMs = null
+      lastExternalDurationMs = 0L
+    }
     isBuffering = true
 
     subtitleCues = emptyList()
@@ -441,18 +464,24 @@ fun PlayerScreen(
         isBuffering = false
         val httpError = error.cause as? HttpDataSource.InvalidResponseCodeException
         playerErrorHttpCode = httpError?.responseCode
-        playerError = if (httpError != null) {
-          "Source error (HTTP ${httpError.responseCode})"
-        } else {
-          error.localizedMessage ?: "Playback error (${error.errorCodeName})"
+        val codecUnsupported = isCodecUnsupportedError(error)
+        playerErrorIsCodecUnsupported = codecUnsupported
+        playerError = when {
+          httpError != null -> "Source error (HTTP ${httpError.responseCode})"
+          codecUnsupported -> formatCodecErrorMessage(error)
+          else -> error.localizedMessage ?: "Playback error (${error.errorCodeName})"
         }
       }
     }
     exoPlayer.addListener(listener)
     onDispose {
-      val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-      val dur = exoPlayer.duration.coerceAtLeast(0L)
-      viewModel.saveProgress(pos, dur)
+      if (!externalCompleted) {
+        val exoPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val extPos = lastExternalPositionMs ?: 0L
+        val pos = if (playerError != null && extPos > 0L) extPos else maxOf(exoPos, extPos)
+        val dur = maxOf(exoPlayer.duration.coerceAtLeast(0L), lastExternalDurationMs)
+        viewModel.saveProgress(pos, dur)
+      }
       exoPlayer.removeListener(listener)
       exoPlayer.release()
       viewModel.stopPlayback()
@@ -595,6 +624,62 @@ fun PlayerScreen(
       .build()
     audioTracks = extractAudioTracks(exoPlayer.currentTracks)
     bumpControls()
+  }
+
+  val externalPlayerLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.StartActivityForResult()
+  ) { result ->
+    val parsed = ExternalPlayerHelper.parseResult(result.data) ?: return@rememberLauncherForActivityResult
+    val resolvedDur = maxOf(parsed.durationMs ?: 0L, durationMs, lastExternalDurationMs)
+    if (parsed.completed) {
+      val finalDur = resolvedDur.coerceAtLeast(1L)
+      externalCompleted = true
+      lastExternalPositionMs = finalDur
+      lastExternalDurationMs = finalDur
+      currentPositionMs = finalDur
+      viewModel.markCurrentWatched(finalDur)
+      Toast.makeText(context, "Marked watched from external player", Toast.LENGTH_SHORT).show()
+    } else if ((parsed.positionMs ?: 0L) > 3_000L) {
+      val pos = parsed.positionMs!!
+      externalCompleted = false
+      lastExternalPositionMs = pos
+      lastExternalDurationMs = resolvedDur
+      currentPositionMs = pos
+      viewModel.saveProgress(pos, resolvedDur)
+      if (playerError == null) {
+        exoPlayer.seekTo(if (resolvedDur > 0L) pos.coerceAtMost(resolvedDur) else pos)
+      }
+      Toast.makeText(context, "Synced progress (${formatDurationMs(pos)})", Toast.LENGTH_SHORT).show()
+    }
+  }
+
+  fun openExternalPlayer() {
+    val request = uiState.request ?: return
+    val streamUrl = uiState.resolvedStreamUrl
+    if (streamUrl.isNullOrBlank()) {
+      Toast.makeText(context, "Stream is still loading…", Toast.LENGTH_SHORT).show()
+      return
+    }
+    exoPlayer.pause()
+    val startPosMs = maxOf(
+      exoPlayer.currentPosition.coerceAtLeast(0L),
+      uiState.resumePositionMs.coerceAtLeast(0L),
+      lastExternalPositionMs ?: 0L
+    )
+    val intent = ExternalPlayerHelper.buildIntent(
+      streamUrl = streamUrl,
+      request = request,
+      positionMs = startPosMs,
+      selectedSubtitle = uiState.selectedSubtitle,
+      headers = request.headers
+    )
+    try {
+      externalPlayerLauncher.launch(Intent.createChooser(intent, "Open with"))
+    } catch (_: ActivityNotFoundException) {
+      Toast.makeText(context, "No external video player found", Toast.LENGTH_SHORT).show()
+    } catch (_: Throwable) {
+      Toast.makeText(context, "Could not launch external player", Toast.LENGTH_SHORT).show()
+    }
   }
 
   fun enterPictureInPicture() {
@@ -816,17 +901,28 @@ fun PlayerScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
           ) {
+            val canOpenExternal = !uiState.resolvedStreamUrl.isNullOrBlank()
             Text(
-              text = "Playback Interrupted",
+              text = if (playerErrorIsCodecUnsupported) "Codec Not Supported" else "Playback Interrupted",
               style = MaterialTheme.typography.headlineMedium,
-              color = MaterialTheme.colorScheme.onBackground
+              color = MaterialTheme.colorScheme.onBackground,
+              textAlign = TextAlign.Center
             )
             Text(
               text = playerError ?: "Unable to decode video stream.",
               style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              textAlign = TextAlign.Center
             )
-            if (playerErrorHttpCode in setOf(403, 404, 410)) {
+            if (playerErrorIsCodecUnsupported) {
+              Text(
+                text = "This device's ExoPlayer decoder cannot play this format (often 10-bit HEVC or HDR). Tap Open External for VLC, mpv, or MX Player, or Pick Source for an x264 / 8-bit stream.",
+                style = MaterialTheme.typography.bodySmall,
+                color = ProjectorAmber.copy(alpha = 0.92f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.testTag("player_error_codec_hint")
+              )
+            } else if (playerErrorHttpCode in setOf(403, 404, 410)) {
               Text(
                 text = "This stream link may have expired or requires refreshed headers. Pick another source to resume from your saved position.",
                 style = MaterialTheme.typography.bodySmall,
@@ -834,16 +930,30 @@ fun PlayerScreen(
                 textAlign = TextAlign.Center
               )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+              verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+              if (canOpenExternal) {
+                TvActionButton(
+                  label = "Open External",
+                  icon = Icons.AutoMirrored.Filled.OpenInNew,
+                  onClick = ::openExternalPlayer,
+                  primary = playerErrorIsCodecUnsupported,
+                  tag = "player_error_open_external"
+                )
+              }
               TvActionButton(
                 label = "Pick Source",
                 onClick = {
                   playerError = null
                   playerErrorHttpCode = null
+                  playerErrorIsCodecUnsupported = false
                   viewModel.openWatchSources()
                   showSourcesDrawer = true
                   bumpControls()
                 },
+                primary = !playerErrorIsCodecUnsupported || !canOpenExternal,
                 tag = "player_error_pick_source"
               )
               TvActionButton(
@@ -851,6 +961,7 @@ fun PlayerScreen(
                 onClick = {
                   playerError = null
                   playerErrorHttpCode = null
+                  playerErrorIsCodecUnsupported = false
                   loadedUrlKey = null
                   uiState.request?.let { viewModel.startPlayback(it) }
                 },
@@ -979,7 +1090,8 @@ fun PlayerScreen(
             xrayInitialTab = PlayerXRayTab.CAST
             showXRay = true
             bumpControls()
-          }
+          },
+          onOpenExternalPlayer = if (!uiState.resolvedStreamUrl.isNullOrBlank()) ::openExternalPlayer else null
         )
       }
 
@@ -1057,7 +1169,8 @@ fun PlayerScreen(
         onDismiss = {
           showEpisodesDrawer = false
           bumpControls()
-        }
+        },
+        watchedEpisodeIds = watchedEpisodeIds
       )
 
       PlayerAudioPanel(
@@ -1141,6 +1254,7 @@ fun PlayerScreen(
           loadedUrlKey = null
           playerError = null
           playerErrorHttpCode = null
+          playerErrorIsCodecUnsupported = false
           viewModel.playStream(stream, startPositionMs = position)
           bumpControls()
         },
@@ -1196,6 +1310,43 @@ fun PlayerScreen(
         )
       }
     }
+  }
+}
+
+private fun isCodecUnsupportedError(error: PlaybackException): Boolean {
+  if (
+    error.errorCode in setOf(
+      PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+      PlaybackException.ERROR_CODE_DECODING_FAILED,
+      PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+      PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+    )
+  ) {
+    return true
+  }
+  return generateSequence<Throwable>(error.cause) { it.cause }
+    .take(5)
+    .any { cause ->
+      cause is MediaCodecDecoderException ||
+        cause is MediaCodecRenderer.DecoderInitializationException
+    }
+}
+
+private fun formatCodecErrorMessage(error: PlaybackException): String {
+  val initEx = generateSequence<Throwable>(error.cause) { it.cause }
+    .take(5)
+    .filterIsInstance<MediaCodecRenderer.DecoderInitializationException>()
+    .firstOrNull()
+  val decoderEx = generateSequence<Throwable>(error.cause) { it.cause }
+    .take(5)
+    .filterIsInstance<MediaCodecDecoderException>()
+    .firstOrNull()
+  val detail = initEx?.mimeType?.takeIf { it.isNotBlank() }
+    ?: decoderEx?.codecInfo?.name?.takeIf { it.isNotBlank() }
+  return if (detail != null) {
+    "Unsupported codec: $detail (${error.errorCodeName})"
+  } else {
+    error.localizedMessage ?: "Unsupported codec (${error.errorCodeName})"
   }
 }
 

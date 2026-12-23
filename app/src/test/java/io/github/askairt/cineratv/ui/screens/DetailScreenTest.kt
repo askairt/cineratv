@@ -6,14 +6,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollToKeyAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import io.github.askairt.cineratv.cast.CastController
@@ -197,6 +205,76 @@ class DetailScreenTest {
     composeRule.onNodeWithTag("trailer_preview_pill").assertExists()
   }
 
+  @Test
+  @Config(qualifiers = "w960dp-h540dp")
+  fun `series episode shows watched icon and toggles via long-press menu`() {
+    val ep = EpisodeItem(
+      id = "tt999:1:1",
+      season = 1,
+      episode = 1,
+      title = "Pilot",
+      overview = "The beginning."
+    )
+    val seriesState = DetailUiState(
+      isLoading = false,
+      selectedSeason = 1,
+      detail = MediaDetail(
+        id = "tt999",
+        type = MediaType.SERIES,
+        title = "Watched Test Series",
+        description = "Test series description.",
+        episodes = listOf(ep)
+      )
+    )
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    TlsSupport.init(context)
+    val repository = emptyRepository()
+    val viewModel = FakeDetailViewModel(seriesState)
+    val castViewModel = CastViewModel(repository, CastController(context, repository))
+
+    composeRule.setContent {
+      CineraTheme(darkTheme = true) {
+        DetailScreen(
+          mediaType = MediaType.SERIES,
+          mediaId = "tt999",
+          viewModel = viewModel,
+          isWideLayout = true,
+          castViewModel = castViewModel,
+          onBack = {},
+          onStartPlayback = {},
+          onCastStarted = {},
+          onOpenMagnetLauncher = {},
+          onOpenAddons = {}
+        )
+      }
+    }
+    composeRule.waitForIdle()
+
+    composeRule.onNode(
+      hasScrollToKeyAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+    ).performScrollToKey(ep.id)
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("episode_watched_icon_${ep.id}", useUnmergedTree = true).assertDoesNotExist()
+
+    composeRule.onNodeWithTag("episode_card_${ep.id}").performTouchInput { longClick() }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("episode_menu_mark_watched").assertIsEnabled()
+    composeRule.onNodeWithTag("episode_menu_unset_watched").assertIsNotEnabled()
+    composeRule.onNodeWithTag("episode_menu_mark_watched").performClick()
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithTag("episode_watched_icon_${ep.id}", useUnmergedTree = true).assertExists()
+
+    composeRule.onNodeWithTag("episode_card_${ep.id}").performTouchInput { longClick() }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("episode_menu_mark_watched").assertIsNotEnabled()
+    composeRule.onNodeWithTag("episode_menu_unset_watched").assertIsEnabled()
+    composeRule.onNodeWithTag("episode_menu_unset_watched").performClick()
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithTag("episode_watched_icon_${ep.id}", useUnmergedTree = true).assertDoesNotExist()
+  }
+
   // ---- Helpers -------------------------------------------------------------
 
   private fun setPillHost(isPlaying: Boolean) {
@@ -266,13 +344,21 @@ private class FakeDetailViewModel(initial: DetailUiState) :
   DetailViewModel(emptyRepository()) {
 
   private val state = MutableStateFlow(initial)
+  private val watched = MutableStateFlow<Set<String>>(emptySet())
   override val uiState: StateFlow<DetailUiState> = state
   override val isInLibrary: StateFlow<Boolean> = MutableStateFlow(false)
+  override val watchedEpisodeIds: StateFlow<Set<String>> = watched
 
   override fun load(type: MediaType, id: String) = Unit
   override fun loadProvider(provider: String, url: String) = Unit
   override fun selectSeason(season: Int) = Unit
   override fun toggleLibrary() = Unit
+  override fun markEpisodeWatched(episode: EpisodeItem) {
+    watched.value = watched.value + episode.id
+  }
+  override fun unmarkEpisodeWatched(episodeId: String) {
+    watched.value = watched.value - episodeId
+  }
   override fun openStreamPickerForMovie() = Unit
   override fun openStreamPickerForEpisode(episode: EpisodeItem) = Unit
   override fun dismissStreamPicker() = Unit

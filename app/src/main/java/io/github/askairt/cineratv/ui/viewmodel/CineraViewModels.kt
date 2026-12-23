@@ -64,8 +64,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -298,14 +300,15 @@ class HomeViewModel(
     )
   }
 
-  private fun WatchHistoryEntity.isFinished(): Boolean =
-    durationMs > 0L && positionMs >= (durationMs * FINISHED_FRACTION).toLong()
-
   private companion object {
     const val HERO_SIZE = 5
-    const val FINISHED_FRACTION = 0.9
   }
 }
+
+private const val FINISHED_FRACTION = 0.9
+
+private fun WatchHistoryEntity.isFinished(): Boolean =
+  durationMs > 0L && positionMs >= (durationMs * FINISHED_FRACTION).toLong()
 
 data class DiscoverUiState(
   val selectedType: MediaType = MediaType.MOVIE,
@@ -428,23 +431,47 @@ data class DetailUiState(
  * Backs the Detail screen. Open so UI tests can supply a fake state holder
  * without touching the network or the database.
  */
-open class DetailViewModel(private val repository: CineraRepository) : ViewModel() {
+open class DetailViewModel(
+  private val repository: CineraRepository,
+  private val simklSyncManager: SimklSyncManager? = null
+) : ViewModel() {
   private val _uiState = MutableStateFlow(DetailUiState())
   open val uiState: StateFlow<DetailUiState> = _uiState.asStateFlow()
 
   private val _isInLibrary = MutableStateFlow(false)
   open val isInLibrary: StateFlow<Boolean> = _isInLibrary.asStateFlow()
 
+  private val _watchedEpisodeIds = MutableStateFlow<Set<String>>(emptySet())
+  open val watchedEpisodeIds: StateFlow<Set<String>> = _watchedEpisodeIds.asStateFlow()
+
   private var libraryCollectJob: Job? = null
+  private var watchedCollectJob: Job? = null
   private var watchLinksJob: Job? = null
   private var trailerJob: Job? = null
   private var castPortraitsJob: Job? = null
   private var providerName: String? = null
 
+  private fun observeWatchedEpisodes(mediaId: String) {
+    watchedCollectJob?.cancel()
+    watchedCollectJob = viewModelScope.launch {
+      repository.continueWatching.collect { entries ->
+        _watchedEpisodeIds.value = entries
+          .filter { entry ->
+            entry.mediaId == mediaId &&
+              !entry.episodeId.isNullOrBlank() &&
+              entry.isFinished()
+          }
+          .mapNotNull { it.episodeId }
+          .toSet()
+      }
+    }
+  }
+
   open fun load(type: MediaType, id: String) {
     providerName = null
     libraryCollectJob?.cancel()
     watchLinksJob?.cancel()
+    observeWatchedEpisodes(id)
     libraryCollectJob = viewModelScope.launch {
       repository.observeIsInLibrary(id).collect { saved ->
         _isInLibrary.value = saved
@@ -476,12 +503,15 @@ open class DetailViewModel(private val repository: CineraRepository) : ViewModel
   open fun loadProvider(provider: String, url: String) {
     providerName = provider
     libraryCollectJob?.cancel()
+    watchedCollectJob?.cancel()
     watchLinksJob?.cancel()
     _isInLibrary.value = false
+    _watchedEpisodeIds.value = emptySet()
     viewModelScope.launch {
       _uiState.value = DetailUiState(isLoading = true)
       repository.loadProviderDetail(provider, url)
         .onSuccess { detail ->
+          observeWatchedEpisodes(detail.id)
           val seasons = detail.episodes.map { it.season }.filter { it > 0 }.distinct().sorted()
           val defaultSeason = seasons.firstOrNull() ?: detail.episodes.firstOrNull()?.season ?: 1
           _uiState.update {
@@ -588,6 +618,7 @@ open class DetailViewModel(private val repository: CineraRepository) : ViewModel
 
   override fun onCleared() {
     super.onCleared()
+    watchedCollectJob?.cancel()
     watchLinksJob?.cancel()
     trailerJob?.cancel()
     castPortraitsJob?.cancel()
@@ -601,6 +632,46 @@ open class DetailViewModel(private val repository: CineraRepository) : ViewModel
     val detail = _uiState.value.detail ?: return
     viewModelScope.launch {
       repository.toggleLibrary(detail, _isInLibrary.value)
+    }
+  }
+
+  open fun markEpisodeWatched(episode: EpisodeItem) {
+    val detail = _uiState.value.detail ?: return
+    viewModelScope.launch {
+      val entry = WatchHistoryEntity(
+        key = episode.id,
+        mediaId = detail.id,
+        mediaType = detail.type.apiValue,
+        episodeId = episode.id,
+        title = detail.title,
+        subtitle = "S${episode.season}E${episode.episode} • ${episode.title}",
+        posterUrl = detail.posterUrl,
+        backdropUrl = episode.thumbnailUrl ?: detail.backdropUrl,
+        streamUrl = null,
+        magnetUri = null,
+        fileIdx = null,
+        positionMs = 1L,
+        durationMs = 1L,
+        updatedAt = System.currentTimeMillis()
+      )
+      repository.upsertWatchHistoryEntry(entry)
+      val settings = SimklPrefs.settings.value
+      if (settings.isConnected && settings.autoSyncEnabled) {
+        val manager = simklSyncManager ?: return@launch
+        try {
+          manager.pushWatchedEntry(entry)
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Throwable) {
+          // Local watch state is already persisted.
+        }
+      }
+    }
+  }
+
+  open fun unmarkEpisodeWatched(episodeId: String) {
+    viewModelScope.launch {
+      repository.removeWatchHistoryItem(episodeId)
     }
   }
 
@@ -1578,13 +1649,28 @@ data class PlayerUiState(
 
 class PlayerViewModel(
   private val repository: CineraRepository,
-  private val torrentEngine: TorrentStreamEngine
+  private val torrentEngine: TorrentStreamEngine,
+  private val simklSyncManager: SimklSyncManager? = null
 ) : ViewModel() {
 
   private val _uiState = MutableStateFlow(PlayerUiState())
   val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
   val torrentState: StateFlow<TorrentStreamState> = torrentEngine.state
+
+  val watchedEpisodeIds: StateFlow<Set<String>> = combine(
+    repository.continueWatching,
+    _uiState.map { it.request?.mediaId }.distinctUntilChanged()
+  ) { entries, mediaId ->
+    if (mediaId.isNullOrBlank()) {
+      emptySet()
+    } else {
+      entries
+        .filter { it.mediaId == mediaId && !it.episodeId.isNullOrBlank() && it.isFinished() }
+        .mapNotNull { it.episodeId }
+        .toSet()
+    }
+  }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
   private var subtitleJob: Job? = null
   private var episodesJob: Job? = null
@@ -2098,6 +2184,49 @@ class PlayerViewModel(
     }
   }
 
+  /**
+   * Marks the active title or episode as finished (used when an external player
+   * reports playback completion) and triggers Simkl auto-sync when enabled.
+   */
+  fun markCurrentWatched(durationMs: Long) {
+    val req = _uiState.value.request ?: return
+    val dur = durationMs.coerceAtLeast(1L)
+    val key = req.episodeId ?: req.mediaId.ifBlank {
+      (req.magnetUri ?: req.streamUrl).hashCode().toString()
+    }
+    viewModelScope.launch {
+      val entry = WatchHistoryEntity(
+        key = key,
+        mediaId = req.mediaId,
+        mediaType = req.mediaType.apiValue,
+        episodeId = req.episodeId,
+        title = req.title,
+        subtitle = req.subtitle,
+        posterUrl = req.posterUrl,
+        backdropUrl = req.backdropUrl,
+        streamUrl = req.streamUrl,
+        magnetUri = req.magnetUri,
+        fileIdx = req.fileIdx,
+        positionMs = dur,
+        durationMs = dur,
+        updatedAt = System.currentTimeMillis(),
+        headersJson = io.github.askairt.cineratv.data.local.encodeHeadersJson(req.headers)
+      )
+      repository.upsertWatchHistoryEntry(entry)
+      val settings = SimklPrefs.settings.value
+      if (settings.isConnected && settings.autoSyncEnabled) {
+        val manager = simklSyncManager ?: return@launch
+        try {
+          manager.pushWatchedEntry(entry)
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Throwable) {
+          // Local watch state is already persisted.
+        }
+      }
+    }
+  }
+
   fun stopPlayback() {
     subtitleJob?.cancel()
     episodesJob?.cancel()
@@ -2133,7 +2262,8 @@ class CineraViewModelFactory(
       HomeViewModel(repository, simklSyncManager) as T
     modelClass.isAssignableFrom(DiscoverViewModel::class.java) ->
       DiscoverViewModel(repository, appContext) as T
-    modelClass.isAssignableFrom(DetailViewModel::class.java) -> DetailViewModel(repository) as T
+    modelClass.isAssignableFrom(DetailViewModel::class.java) ->
+      DetailViewModel(repository, simklSyncManager) as T
     modelClass.isAssignableFrom(AddonsAndMagnetViewModel::class.java) ->
       AddonsAndMagnetViewModel(
         repository = repository,
@@ -2143,7 +2273,7 @@ class CineraViewModelFactory(
         simklSyncManager = simklSyncManager
       ) as T
     modelClass.isAssignableFrom(PlayerViewModel::class.java) ->
-      PlayerViewModel(repository, torrentEngine) as T
+      PlayerViewModel(repository, torrentEngine, simklSyncManager) as T
     modelClass.isAssignableFrom(CastViewModel::class.java) ->
       CastViewModel(repository, castController) as T
     else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

@@ -40,13 +40,17 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -159,6 +163,7 @@ fun DetailScreen(
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val isInLibrary by viewModel.isInLibrary.collectAsStateWithLifecycle()
+  val watchedEpisodeIds by viewModel.watchedEpisodeIds.collectAsStateWithLifecycle()
   val context = LocalContext.current
   var castRequest by remember { mutableStateOf<PlaybackRequest?>(null) }
   var castQueue by remember { mutableStateOf<List<CastQueueItem>>(emptyList()) }
@@ -458,7 +463,10 @@ fun DetailScreen(
                   items(seasonEpisodes, key = { it.id }) { ep ->
                     EpisodeCardRow(
                       episode = ep,
+                      isWatched = ep.id in watchedEpisodeIds,
                       onClick = { viewModel.openStreamPickerForEpisode(ep) },
+                      onMarkWatched = { viewModel.markEpisodeWatched(ep) },
+                      onUnsetWatched = { viewModel.unmarkEpisodeWatched(ep.id) },
                       modifier = Modifier.padding(horizontal = pad)
                     )
                   }
@@ -1095,93 +1103,165 @@ private fun DetailInfoRow(label: String, value: String) {
 @Composable
 private fun EpisodeCardRow(
   episode: EpisodeItem,
+  isWatched: Boolean,
   onClick: () -> Unit,
+  onMarkWatched: () -> Unit,
+  onUnsetWatched: () -> Unit,
   modifier: Modifier = Modifier
 ) {
-  TvFocusableSurface(
-    onClick = onClick,
-    modifier = modifier
-      .fillMaxWidth()
-      .testTag("episode_card_${episode.id}"),
-    shape = RoundedCornerShape(10.dp),
-    focusedScale = 1.02f
-  ) { isFocused ->
-    Row(
+  var menuExpanded by remember { mutableStateOf(false) }
+
+  Box(modifier = modifier.fillMaxWidth()) {
+    TvFocusableSurface(
+      onClick = onClick,
+      onLongClick = { menuExpanded = true },
       modifier = Modifier
         .fillMaxWidth()
-        .padding(10.dp),
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
-      verticalAlignment = Alignment.CenterVertically
-    ) {
-      Box(
+        .testTag("episode_card_${episode.id}"),
+      shape = RoundedCornerShape(10.dp),
+      focusedScale = 1.02f
+    ) { isFocused ->
+      Row(
         modifier = Modifier
-          .width(140.dp)
-          .height(79.dp)
-          .clip(RoundedCornerShape(8.dp))
-          .background(CinemaSurfaceHigh)
+          .fillMaxWidth()
+          .padding(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
       ) {
-        Image(
-          painter = painterResource(id = R.drawable.img_hero_fallback),
-          contentDescription = null,
-          contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-          modifier = Modifier.fillMaxSize(),
-          alpha = 0.4f
-        )
-        if (!episode.thumbnailUrl.isNullOrBlank()) {
-          AsyncImage(
-            model = episode.thumbnailUrl,
-            contentDescription = episode.title,
-            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-          )
-        }
         Box(
           modifier = Modifier
-            .align(Alignment.BottomStart)
-            .padding(5.dp)
-            .clip(RoundedCornerShape(4.dp))
-            .background(CinemaObsidian.copy(alpha = 0.85f))
-            .padding(horizontal = 5.dp, vertical = 2.dp)
+            .width(140.dp)
+            .height(79.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(CinemaSurfaceHigh)
         ) {
-          Text(
-            text = "S%02d·E%02d".format(episode.season, episode.episode),
-            style = MaterialTheme.typography.labelSmall,
-            color = ProjectorAmber
+          Image(
+            painter = painterResource(id = R.drawable.img_hero_fallback),
+            contentDescription = null,
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+            alpha = 0.4f
           )
+          if (!episode.thumbnailUrl.isNullOrBlank()) {
+            AsyncImage(
+              model = episode.thumbnailUrl,
+              contentDescription = episode.title,
+              contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+              modifier = Modifier.fillMaxSize()
+            )
+          }
+          Box(
+            modifier = Modifier
+              .align(Alignment.BottomStart)
+              .padding(5.dp)
+              .clip(RoundedCornerShape(4.dp))
+              .background(CinemaObsidian.copy(alpha = 0.85f))
+              .padding(horizontal = 5.dp, vertical = 2.dp)
+          ) {
+            Text(
+              text = "S%02d·E%02d".format(episode.season, episode.episode),
+              style = MaterialTheme.typography.labelSmall,
+              color = ProjectorAmber
+            )
+          }
         }
-      }
 
-      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(
-          text = episode.title,
-          style = MaterialTheme.typography.titleSmall,
-          color = MaterialTheme.colorScheme.onSurface,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis
-        )
-        if (episode.released.isNotBlank()) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
           Text(
-            text = "Aired ${episode.released}",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-          )
-        }
-        if (episode.overview.isNotBlank()) {
-          Text(
-            text = episode.overview,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 2,
+            text = episode.title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis
           )
+          if (episode.released.isNotBlank()) {
+            Text(
+              text = "Aired ${episode.released}",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+          if (episode.overview.isNotBlank()) {
+            Text(
+              text = episode.overview,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
         }
-      }
 
-      Icon(
-        imageVector = Icons.Filled.PlayArrow,
-        contentDescription = "Play episode",
-        tint = if (isFocused) ProjectorAmber else MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.size(24.dp)
+        if (isWatched) {
+          Icon(
+            imageVector = Icons.Filled.CheckCircle,
+            contentDescription = "Watched",
+            tint = StreamReadyEmerald,
+            modifier = Modifier
+              .size(20.dp)
+              .testTag("episode_watched_icon_${episode.id}")
+          )
+        }
+
+        Icon(
+          imageVector = Icons.Filled.PlayArrow,
+          contentDescription = "Play episode",
+          tint = if (isFocused) ProjectorAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(24.dp)
+        )
+      }
+    }
+
+    DropdownMenu(
+      expanded = menuExpanded,
+      onDismissRequest = { menuExpanded = false },
+      modifier = Modifier.background(CinemaSurface)
+    ) {
+      DropdownMenuItem(
+        text = {
+          Text(
+            text = "Set as Watched",
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (!isWatched) StreamReadyEmerald else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+          )
+        },
+        leadingIcon = {
+          Icon(
+            imageVector = Icons.Filled.CheckCircle,
+            contentDescription = null,
+            tint = if (!isWatched) StreamReadyEmerald else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+            modifier = Modifier.size(18.dp)
+          )
+        },
+        enabled = !isWatched,
+        onClick = {
+          menuExpanded = false
+          onMarkWatched()
+        },
+        modifier = Modifier.testTag("episode_menu_mark_watched")
+      )
+      DropdownMenuItem(
+        text = {
+          Text(
+            text = "Unset Watched",
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (isWatched) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+          )
+        },
+        leadingIcon = {
+          Icon(
+            imageVector = Icons.Filled.RadioButtonUnchecked,
+            contentDescription = null,
+            tint = if (isWatched) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+            modifier = Modifier.size(18.dp)
+          )
+        },
+        enabled = isWatched,
+        onClick = {
+          menuExpanded = false
+          onUnsetWatched()
+        },
+        modifier = Modifier.testTag("episode_menu_unset_watched")
       )
     }
   }
