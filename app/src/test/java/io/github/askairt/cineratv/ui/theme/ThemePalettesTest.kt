@@ -1,5 +1,6 @@
 package io.github.askairt.cineratv.ui.theme
 
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import org.junit.Assert.assertEquals
@@ -107,6 +108,38 @@ class ThemePalettesTest {
       assertEquals(4, swatches.size)
       assertEquals(palette.tokens(true).background, swatches.last())
     }
+  }
+
+  @Test
+  fun `dynamic tokens project the material you scheme roles`() {
+    val scheme = darkColorScheme(
+      primary = Color(0xFF88AAFF),
+      background = Color(0xFF101418),
+      surface = Color(0xFF181C20),
+      surfaceVariant = Color(0xFF20252A),
+      surfaceContainerHigh = Color(0xFF2A3036),
+      outline = Color(0xFF3A4048),
+      primaryContainer = Color(0xFF1E2C4A),
+      secondary = Color(0xFF99B0CC),
+      onBackground = Color(0xFFE6EAF0),
+      onSurfaceVariant = Color(0xFFA0A8B2),
+      tertiary = Color(0xFF7FCFA0),
+      error = Color(0xFFD07070)
+    )
+
+    val tokens = dynamicTokens(dark = true, scheme = scheme)
+
+    assertTrue(tokens.dark)
+    assertEquals(scheme.background, tokens.background)
+    assertEquals(scheme.surface, tokens.surface)
+    assertEquals(scheme.primary, tokens.primary)
+    assertEquals(scheme.primaryContainer, tokens.primaryContainer)
+    assertEquals(scheme.secondary, tokens.secondary)
+    assertEquals(scheme.onBackground, tokens.onBackground)
+    assertEquals(scheme.onSurfaceVariant, tokens.onSurfaceVariant)
+    assertEquals(scheme.tertiary, tokens.success)
+    assertEquals(scheme.error, tokens.error)
+    assertNotEquals(tokens.primary, tokens.primaryBright)
   }
 
   private fun contrast(a: Color, b: Color): Float {

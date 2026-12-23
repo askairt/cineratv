@@ -122,6 +122,7 @@ import io.github.askairt.cineratv.cast.buildCastQueue
 import io.github.askairt.cineratv.model.StreamKind
 import io.github.askairt.cineratv.model.StreamSource
 import io.github.askairt.cineratv.model.SubtitleTrack
+import io.github.askairt.cineratv.data.settings.PlayerPrefs
 import io.github.askairt.cineratv.player.TorrentStreamState
 import io.github.askairt.cineratv.cast.SubtitleMime
 import io.github.askairt.cineratv.ui.components.PipMode
@@ -186,7 +187,9 @@ fun PlayerScreen(
   var playerError by remember { mutableStateOf<String?>(null) }
   var lastInteractionTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
   var loadedUrlKey by remember { mutableStateOf<String?>(null) }
-  var telemetryEnabled by remember { mutableStateOf(true) }
+  // P2P telemetry/overlay is opt-in: keep peer-to-peer status hidden (off) by
+  // default so playback starts without P2P badges or peer traffic chrome.
+  var telemetryEnabled by remember { mutableStateOf(false) }
   var screenMode by remember { mutableStateOf(PlayerScreenMode.FIT) }
   val playerViewRef = remember { mutableStateOf<PlayerView?>(null) }
   val inPip = PipMode.isActive
@@ -195,6 +198,7 @@ fun PlayerScreen(
     context.getSharedPreferences("cinera_prefs", Context.MODE_PRIVATE)
   }
   var subtitleStyle by remember { mutableStateOf(SubtitleStyle.load(prefs)) }
+  val playerSettings by PlayerPrefs.settings.collectAsStateWithLifecycle()
   var subtitleCues by remember { mutableStateOf<List<String>>(emptyList()) }
   val audioManager = remember(context) {
     context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -270,14 +274,16 @@ fun PlayerScreen(
     }
 
     exoPlayer.setMediaItem(mediaItemBuilder.build())
+    // Default audio/subtitle language preferences drive track selection.
     // "Off" must also silence subtitles embedded in the container (many MKV/HLS
-    // streams auto-select one from the device language). Re-enable text tracks
-    // when the user picks an online subtitle.
-    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-      .buildUpon()
-      .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-      .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, sub == null)
-      .build()
+    // streams auto-select one from the device language). Text tracks stay
+    // enabled when the user picks an online subtitle or chooses a language.
+    applyTrackPreferences(
+      player = exoPlayer,
+      audioCode = playerSettings.audioCode,
+      subtitleCode = playerSettings.subtitleCode,
+      hasOnlineSubtitle = sub != null
+    )
     exoPlayer.prepare()
     if (preservePos > 3_000L) {
       exoPlayer.seekTo(preservePos)
@@ -285,6 +291,25 @@ fun PlayerScreen(
     exoPlayer.setPlaybackSpeed(playbackSpeed)
     exoPlayer.playWhenReady = wasPlaying
     loadedUrlKey = url
+  }
+
+  // Language preferences are live: changing them in Settings while a title is
+  // loaded (or on the next episode) re-applies track selection without
+  // re-preparing the media.
+  LaunchedEffect(
+    exoPlayer,
+    playerSettings.audioLanguage,
+    playerSettings.subtitleLanguage,
+    uiState.selectedSubtitle,
+    loadedUrlKey
+  ) {
+    if (loadedUrlKey == null) return@LaunchedEffect
+    applyTrackPreferences(
+      player = exoPlayer,
+      audioCode = playerSettings.audioCode,
+      subtitleCode = playerSettings.subtitleCode,
+      hasOnlineSubtitle = uiState.selectedSubtitle != null
+    )
   }
 
   // Attach ExoPlayer listener and ensure clean release + watch-progress persistence
@@ -1179,4 +1204,45 @@ private fun extractAudioTracks(tracks: Tracks): List<PlayerAudioOption> {
     }
   }
   return out
+}
+
+/**
+ * Applies the default audio and subtitle language preferences to ExoPlayer's
+ * track selection.
+ *
+ * - [audioCode]: null = Auto / device default, otherwise an ISO-639 code.
+ * - [subtitleCode]: "off" disables embedded text tracks, null = Auto / device
+ *   default, otherwise an ISO-639 code to prefer.
+ * - [hasOnlineSubtitle]: an explicitly chosen online subtitle carries
+ *   DEFAULT|FORCED flags and must stay visible even when the default is Off.
+ */
+private fun applyTrackPreferences(
+  player: ExoPlayer,
+  audioCode: String?,
+  subtitleCode: String?,
+  hasOnlineSubtitle: Boolean
+) {
+  val builder = player.trackSelectionParameters.buildUpon()
+    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+    .setPreferredAudioLanguage(audioCode)
+
+  val subtitleOff = subtitleCode == PlayerPrefs.SUBTITLE_OFF_CODE
+  when {
+    hasOnlineSubtitle -> {
+      // An explicit online pick wins over the language default: its
+      // SubtitleConfiguration carries DEFAULT|FORCED selection flags, so clear
+      // the preferred language rather than letting the default outrank it.
+      builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+      builder.setPreferredTextLanguage(null)
+    }
+    subtitleOff -> {
+      builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+      builder.setPreferredTextLanguage(null)
+    }
+    else -> {
+      builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+      builder.setPreferredTextLanguage(subtitleCode)
+    }
+  }
+  player.trackSelectionParameters = builder.build()
 }

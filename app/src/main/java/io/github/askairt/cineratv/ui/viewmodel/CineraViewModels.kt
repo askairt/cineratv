@@ -7,7 +7,11 @@ import io.github.askairt.cineratv.BuildConfig
 import io.github.askairt.cineratv.data.local.InstalledAddonEntity
 import io.github.askairt.cineratv.data.local.RecentStreamEntity
 import io.github.askairt.cineratv.data.local.WatchHistoryEntity
+import io.github.askairt.cineratv.data.network.CastPortraitResolver
 import io.github.askairt.cineratv.data.network.TrailerStreamResolver
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import io.github.askairt.cineratv.data.provider.CloudStreamHost
 import io.github.askairt.cineratv.data.provider.CloudStreamResolver
 import io.github.askairt.cineratv.data.provider.LinkCache
@@ -387,19 +391,24 @@ data class DetailUiState(
   val isLoadingStreams: Boolean get() = streamQuery.isSearching && streamQuery.streams.isEmpty()
 }
 
-class DetailViewModel(private val repository: CineraRepository) : ViewModel() {
+/**
+ * Backs the Detail screen. Open so UI tests can supply a fake state holder
+ * without touching the network or the database.
+ */
+open class DetailViewModel(private val repository: CineraRepository) : ViewModel() {
   private val _uiState = MutableStateFlow(DetailUiState())
-  val uiState: StateFlow<DetailUiState> = _uiState.asStateFlow()
+  open val uiState: StateFlow<DetailUiState> = _uiState.asStateFlow()
 
   private val _isInLibrary = MutableStateFlow(false)
-  val isInLibrary: StateFlow<Boolean> = _isInLibrary.asStateFlow()
+  open val isInLibrary: StateFlow<Boolean> = _isInLibrary.asStateFlow()
 
   private var libraryCollectJob: Job? = null
   private var watchLinksJob: Job? = null
   private var trailerJob: Job? = null
+  private var castPortraitsJob: Job? = null
   private var providerName: String? = null
 
-  fun load(type: MediaType, id: String) {
+  open fun load(type: MediaType, id: String) {
     providerName = null
     libraryCollectJob?.cancel()
     watchLinksJob?.cancel()
@@ -420,6 +429,7 @@ class DetailViewModel(private val repository: CineraRepository) : ViewModel() {
           }
           loadWatchLinks(detail)
           loadTrailer(detail)
+          loadCastPortraits(detail)
         }
         .onFailure { err ->
           _uiState.update {
@@ -430,7 +440,7 @@ class DetailViewModel(private val repository: CineraRepository) : ViewModel() {
   }
 
   /** Loads a title straight from an installed CloudStream plugin. */
-  fun loadProvider(provider: String, url: String) {
+  open fun loadProvider(provider: String, url: String) {
     providerName = provider
     libraryCollectJob?.cancel()
     watchLinksJob?.cancel()
@@ -445,6 +455,7 @@ class DetailViewModel(private val repository: CineraRepository) : ViewModel() {
             it.copy(isLoading = false, detail = detail, selectedSeason = defaultSeason)
           }
           loadTrailer(detail)
+          loadCastPortraits(detail)
         }
         .onFailure { err ->
           _uiState.update {
@@ -505,35 +516,73 @@ class DetailViewModel(private val repository: CineraRepository) : ViewModel() {
     }
   }
 
+  private fun loadCastPortraits(detail: MediaDetail) {
+    castPortraitsJob?.cancel()
+    val baseMembers = detail.castMembers.ifEmpty {
+      detail.cast.map { io.github.askairt.cineratv.model.CastMember(name = it) }
+    }
+    if (baseMembers.none { it.photoUrl.isNullOrBlank() }) return
+
+    castPortraitsJob = viewModelScope.launch {
+      val enriched = coroutineScope {
+        baseMembers.mapIndexed { index, member ->
+          async {
+            if (!member.photoUrl.isNullOrBlank() || index >= 12) {
+              member
+            } else {
+              val url = try {
+                CastPortraitResolver.resolvePortraitUrl(member.name)
+              } catch (cancelled: CancellationException) {
+                throw cancelled
+              } catch (_: Throwable) {
+                null
+              }
+              if (url != null) member.copy(photoUrl = url) else member
+            }
+          }
+        }.awaitAll()
+      }
+      _uiState.update { state ->
+        val current = state.detail
+        if (current != null && current.id == detail.id) {
+          state.copy(detail = current.copy(castMembers = enriched))
+        } else {
+          state
+        }
+      }
+    }
+  }
+
   override fun onCleared() {
     super.onCleared()
     watchLinksJob?.cancel()
     trailerJob?.cancel()
+    castPortraitsJob?.cancel()
   }
 
-  fun selectSeason(season: Int) {
+  open fun selectSeason(season: Int) {
     _uiState.update { it.copy(selectedSeason = season) }
   }
 
-  fun toggleLibrary() {
+  open fun toggleLibrary() {
     val detail = _uiState.value.detail ?: return
     viewModelScope.launch {
       repository.toggleLibrary(detail, _isInLibrary.value)
     }
   }
 
-  fun openStreamPickerForMovie() {
+  open fun openStreamPickerForMovie() {
     val detail = _uiState.value.detail ?: return
     fetchStreams(detail.type, detail.id, detail.title, null)
   }
 
-  fun openStreamPickerForEpisode(episode: EpisodeItem) {
+  open fun openStreamPickerForEpisode(episode: EpisodeItem) {
     val detail = _uiState.value.detail ?: return
     val label = "S${episode.season}E${episode.episode} • ${episode.title}"
     fetchStreams(detail.type, episode.id, label, episode)
   }
 
-  fun dismissStreamPicker() {
+  open fun dismissStreamPicker() {
     _uiState.update { it.copy(showStreamSheet = false) }
   }
 
@@ -599,7 +648,7 @@ class DetailViewModel(private val repository: CineraRepository) : ViewModel() {
     }
   }
 
-  fun buildPlaybackRequest(stream: StreamSource): PlaybackRequest? {
+  open fun buildPlaybackRequest(stream: StreamSource): PlaybackRequest? {
     val detail = _uiState.value.detail ?: return null
     val episode = _uiState.value.streamTargetEpisode
     val resolvedLogo = detail.logoUrl ?: if (detail.id.startsWith("tt")) {

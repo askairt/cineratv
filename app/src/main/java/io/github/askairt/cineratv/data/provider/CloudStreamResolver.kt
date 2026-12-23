@@ -15,6 +15,7 @@ import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.Qualities
 import io.github.askairt.cineratv.data.stream.StreamLens
 import io.github.askairt.cineratv.data.stream.StreamPrefs
+import io.github.askairt.cineratv.model.CastMember
 import io.github.askairt.cineratv.model.StreamContainer
 import io.github.askairt.cineratv.model.StreamKind
 import io.github.askairt.cineratv.model.StreamSource
@@ -191,6 +192,13 @@ object CloudStreamResolver {
       runtime = duration?.let { "$it min" }.orEmpty(),
       genres = tags.orEmpty(),
       cast = actors?.map { it.actor.name }.orEmpty(),
+      castMembers = actors?.map { credit ->
+        CastMember(
+          name = credit.actor.name,
+          character = credit.roleString?.trim()?.takeIf { it.isNotBlank() },
+          photoUrl = credit.actor.image?.trim()?.takeIf { it.isNotBlank() }
+        )
+      }.orEmpty(),
       episodes = episodeList.mapIndexedNotNull { index, ep ->
         val data = ep.data.takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
         EpisodeItem(

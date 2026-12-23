@@ -444,7 +444,8 @@ private fun CineraBottomBar(
             .editorialDoubleRing(
               focused = isFocused,
               shape = itemShape,
-              scaleOnFocus = 1.02f
+              scaleOnFocus = 1.02f,
+              unfocusedHairline = false
             )
         ) {
           Column(
@@ -462,7 +463,11 @@ private fun CineraBottomBar(
               modifier = Modifier
                 .clip(RoundedCornerShape(999.dp))
                 .background(
-                  if (selected) ProjectorAmber.copy(alpha = 0.16f) else Color.Transparent
+                  when {
+                    selected -> ProjectorAmber.copy(alpha = 0.16f)
+                    isFocused -> AlabasterText.copy(alpha = 0.08f)
+                    else -> Color.Transparent
+                  }
                 )
                 .padding(horizontal = 12.dp, vertical = 3.dp)
             ) {
@@ -565,7 +570,8 @@ private fun TvCinemaNavRail(
             .editorialDoubleRing(
               focused = isFocused,
               shape = itemShape,
-              scaleOnFocus = 1.02f
+              scaleOnFocus = 1.02f,
+              unfocusedHairline = false
             )
         ) {
           Row(
@@ -573,7 +579,11 @@ private fun TvCinemaNavRail(
               .fillMaxWidth()
               .clip(itemShape)
               .background(
-                if (selected) ProjectorAmber.copy(alpha = 0.14f) else Color.Transparent
+                when {
+                  selected -> ProjectorAmber.copy(alpha = 0.14f)
+                  isFocused -> AlabasterText.copy(alpha = 0.08f)
+                  else -> Color.Transparent
+                }
               )
               .focusable(interactionSource = interactionSource)
               .clickable(interactionSource = interactionSource, indication = null) {

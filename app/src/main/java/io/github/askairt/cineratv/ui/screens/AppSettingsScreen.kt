@@ -72,6 +72,10 @@ import io.github.askairt.cineratv.data.provider.LinkCache
 import io.github.askairt.cineratv.data.settings.HeroMode
 import io.github.askairt.cineratv.data.settings.HomePrefs
 import io.github.askairt.cineratv.data.settings.HomeSettings
+import io.github.askairt.cineratv.data.settings.AudioLanguageOption
+import io.github.askairt.cineratv.data.settings.PlayerLanguageSettings
+import io.github.askairt.cineratv.data.settings.PlayerPrefs
+import io.github.askairt.cineratv.data.settings.SubtitleLanguageOption
 import io.github.askairt.cineratv.data.settings.ThemeMode
 import io.github.askairt.cineratv.data.settings.ThemePrefs
 import io.github.askairt.cineratv.ui.components.CinemaChip
@@ -121,6 +125,7 @@ fun AppSettingsScreen(
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val castState by castViewModel.uiState.collectAsStateWithLifecycle()
   val homeSettings by HomePrefs.settings.collectAsStateWithLifecycle()
+  val playerSettings by PlayerPrefs.settings.collectAsStateWithLifecycle()
   var showCastDialog by remember { mutableStateOf(false) }
   val context = LocalContext.current
   val dark = ThemePrefs.isDark(context)
@@ -145,6 +150,7 @@ fun AppSettingsScreen(
       category = selected,
       dark = dark,
       homeSettings = homeSettings,
+      playerSettings = playerSettings,
       uiState = uiState,
       castState = castState,
       viewModel = viewModel,
@@ -281,6 +287,7 @@ private fun SettingsContentPane(
   category: SettingsCategory,
   dark: Boolean,
   homeSettings: HomeSettings,
+  playerSettings: PlayerLanguageSettings,
   uiState: AddonsUiState,
   castState: CastUiState,
   viewModel: AddonsAndMagnetViewModel,
@@ -358,12 +365,45 @@ private fun SettingsContentPane(
             )
             Text(
               text = "${ThemePrefs.palette.label} · ${if (dark) "Dark" else "Light"} · " +
-                ThemePrefs.mode.label,
+                ThemePrefs.mode.label +
+                (if (ThemePrefs.isDynamicColorActive) " · Material You" else ""),
               style = MaterialTheme.typography.labelMedium,
               color = ProjectorAmber,
               modifier = Modifier.testTag("settings_theme_summary")
             )
           }
+
+          Spacer(Modifier.height(2.dp))
+          Text(
+            text = "Dynamic colour (Material You)",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface
+          )
+          FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            HomeShelfToggle(
+              label = if (ThemePrefs.dynamicColor) "Dynamic colour: On" else "Dynamic colour: Off",
+              selected = ThemePrefs.dynamicColor,
+              tag = "settings_dynamic_theme_toggle",
+              onChange = { enabled ->
+                if (ThemePrefs.isDynamicColorSupported) ThemePrefs.setDynamicColor(enabled)
+              }
+            )
+          }
+          Text(
+            text = if (ThemePrefs.isDynamicColorSupported) {
+              "Uses the Android 12+ wallpaper palette for Material 3 widgets and the editorial " +
+                "accents. Turn it off to return to the selected palette."
+            } else {
+              "Material You dynamic colour needs Android 12 or newer. On this device the " +
+                "selected editorial palette is used."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
         }
 
         // Home shelves, hero mode and Detail trailer auto-play
@@ -493,6 +533,53 @@ private fun SettingsContentPane(
       }
 
       SettingsCategory.PLAYER_SUBTITLES -> {
+        SettingsCard(title = "Default Languages", tag = "settings_player_languages_card") {
+          Text(
+            text = "Applied automatically when playback starts. \"Auto\" follows the device " +
+              "language; \"Off\" keeps embedded subtitles hidden unless you pick one manually.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+          Text(
+            text = "Default audio language",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface
+          )
+          LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(
+              AudioLanguageOption.entries.toList(),
+              key = { "audio_lang_${it.name}" }
+            ) { option ->
+              CinemaChip(
+                label = option.label,
+                selected = playerSettings.audioOption == option,
+                onClick = { PlayerPrefs.setAudioLanguage(option) },
+                tag = "settings_audio_language_${option.name.lowercase()}",
+                compact = true
+              )
+            }
+          }
+          Text(
+            text = "Default subtitle language",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface
+          )
+          LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(
+              SubtitleLanguageOption.entries.toList(),
+              key = { "subtitle_lang_${it.name}" }
+            ) { option ->
+              CinemaChip(
+                label = option.label,
+                selected = playerSettings.subtitleOption == option,
+                onClick = { PlayerPrefs.setSubtitleLanguage(option) },
+                tag = "settings_subtitle_language_${option.name.lowercase()}",
+                compact = true
+              )
+            }
+          }
+        }
+
         SettingsCard(title = "Subtitle Appearance", tag = "settings_subtitle_preview_card") {
           Text(
             text = "Changes apply to the player immediately and are saved for every title.",

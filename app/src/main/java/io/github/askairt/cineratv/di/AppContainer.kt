@@ -8,6 +8,7 @@ import io.github.askairt.cineratv.data.provider.ProviderPrefs
 import io.github.askairt.cineratv.data.repository.CineraRepository
 import io.github.askairt.cineratv.data.settings.ThemePrefs
 import io.github.askairt.cineratv.data.settings.HomePrefs
+import io.github.askairt.cineratv.data.settings.PlayerPrefs
 import io.github.askairt.cineratv.data.stream.StreamPrefs
 import io.github.askairt.cineratv.player.TorrentStreamEngine
 import io.github.askairt.cineratv.cast.CastController
@@ -25,6 +26,7 @@ class AppContainer(context: Context) {
     // without a flash of the default dark theme.
     ThemePrefs.attach(appContext)
     HomePrefs.attach(appContext)
+    PlayerPrefs.attach(appContext)
   }
 
   val database: CineraDatabase by lazy { CineraDatabase.getInstance(appContext) }

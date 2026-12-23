@@ -36,6 +36,18 @@ data class EpisodeItem(
   val thumbnailUrl: String? = null
 )
 
+/**
+ * One cast credit. Cinemeta only ships names, but TMDB-backed metadata and
+ * CloudStream extension providers can also supply a character name and a
+ * portrait URL. The Detail screen falls back to a monogram when [photoUrl] is
+ * null or fails to load.
+ */
+data class CastMember(
+  val name: String,
+  val character: String? = null,
+  val photoUrl: String? = null
+)
+
 data class MediaDetail(
   val id: String,
   val type: MediaType,
@@ -50,6 +62,8 @@ data class MediaDetail(
   val genres: List<String> = emptyList(),
   val directors: List<String> = emptyList(),
   val cast: List<String> = emptyList(),
+  /** Richer cast credits (character + portrait) when the metadata source has them. */
+  val castMembers: List<CastMember> = emptyList(),
   val episodes: List<EpisodeItem> = emptyList(),
   val isOpenCinema: Boolean = false,
   val providerName: String? = null,

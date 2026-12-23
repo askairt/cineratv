@@ -388,7 +388,12 @@ fun MediaPosterCard(
         Spacer(Modifier.height(1.dp))
         Text(
           text = buildString {
-            append(item.type.label.uppercase())
+            val typeTag = if (compact && item.type.label.equals("TV Show", ignoreCase = true)) {
+              "TV"
+            } else {
+              item.type.label.uppercase()
+            }
+            append(typeTag)
             if (item.releaseInfo.isNotBlank()) {
               append(" · ")
               append(item.releaseInfo.take(4))

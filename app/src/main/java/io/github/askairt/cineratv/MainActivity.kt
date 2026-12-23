@@ -59,10 +59,12 @@ class MainActivity : ComponentActivity() {
 
     setContent {
       val dark = ThemePrefs.isDark(LocalContext.current)
+      val palette = ThemePrefs.palette
+      val dynamicColor = ThemePrefs.dynamicColor
       CineraTheme(darkTheme = dark) {
         // System bars and the window backdrop follow the mode, so a light theme
         // does not keep black bars or flash a dark launch background.
-        LaunchedEffect(dark) {
+        LaunchedEffect(dark, palette, dynamicColor) {
           enableEdgeToEdge(
             statusBarStyle = if (dark) {
               SystemBarStyle.dark(Color.TRANSPARENT)

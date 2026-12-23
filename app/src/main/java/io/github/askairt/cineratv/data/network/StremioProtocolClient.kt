@@ -4,6 +4,7 @@ import io.github.askairt.cineratv.model.AddonCatalogDef
 import io.github.askairt.cineratv.model.AddonDirectoryItem
 import io.github.askairt.cineratv.model.AddonManifest
 import io.github.askairt.cineratv.model.CINEMETA_BASE_URL
+import io.github.askairt.cineratv.model.CastMember
 import io.github.askairt.cineratv.model.EpisodeItem
 import io.github.askairt.cineratv.model.MediaDetail
 import io.github.askairt.cineratv.model.MediaItem
@@ -120,6 +121,7 @@ class StremioProtocolClient(
 
       val episodes = parseEpisodes(meta.optJSONArray("videos"))
       val trailerYoutubeId = parseTrailerYoutubeId(meta)
+      val castMembers = parseCastMembers(meta)
 
       MediaDetail(
         id = meta.optString("id", id),
@@ -135,7 +137,8 @@ class StremioProtocolClient(
         runtime = meta.optString("runtime", ""),
         genres = parseStringList(meta.optJSONArray("genres")),
         directors = parseFlexibleStringList(meta, "director"),
-        cast = parseFlexibleStringList(meta, "cast"),
+        cast = castMembers.map { it.name }.ifEmpty { parseFlexibleStringList(meta, "cast") },
+        castMembers = castMembers,
         episodes = episodes,
         trailerYoutubeId = trailerYoutubeId
       )
@@ -452,6 +455,78 @@ class StremioProtocolClient(
       }
     }
     return null
+  }
+
+  /**
+   * Cast credits in every shape the metadata ecosystem uses:
+   * - Cinemeta: `cast: ["Name", ...]` (names only, monogram fallback)
+   * - TMDB-backed addons: `cast` / `castDetails` / `credits.cast` arrays of
+   *   `{ name, character, profile_path | photo | image }`
+   *
+   * Later sources only fill gaps, so the first credit for a name wins.
+   */
+  internal fun parseCastMembers(meta: JSONObject): List<CastMember> {
+    val byName = LinkedHashMap<String, CastMember>()
+
+    fun addFromArray(array: JSONArray?) {
+      if (array == null) return
+      for (i in 0 until array.length()) {
+        when (val item = array.opt(i)) {
+          is JSONObject -> {
+            val name = item.optString("name")
+              .ifBlank { item.optString("actor") }
+              .ifBlank { item.optString("title") }
+              .trim()
+            if (name.isBlank()) continue
+            val character = item.optString("character")
+              .ifBlank { item.optString("role") }
+              .ifBlank { item.optString("characterName") }
+              .trim()
+              .takeIf { it.isNotBlank() }
+            val photo = firstNonBlank(
+              item.optString("photo"),
+              item.optString("photoUrl"),
+              item.optString("image"),
+              item.optString("profilePath"),
+              item.optString("profile_path"),
+              item.optString("avatar")
+            )
+            byName.putIfAbsent(name, CastMember(name, character, normalizePortraitUrl(photo)))
+          }
+          is String -> {
+            val name = item.trim()
+            if (name.isNotBlank()) byName.putIfAbsent(name, CastMember(name))
+          }
+        }
+      }
+    }
+
+    addFromArray(meta.optJSONArray("castDetails"))
+    meta.optJSONObject("castDetails")?.let { addFromArray(it.optJSONArray("cast")) }
+    addFromArray(meta.optJSONArray("cast"))
+    meta.optJSONObject("credits")?.let { addFromArray(it.optJSONArray("cast")) }
+    addFromArray(meta.optJSONArray("actors"))
+    return byName.values.toList()
+  }
+
+  private fun firstNonBlank(vararg values: String?): String? =
+    values.firstOrNull { !it.isNullOrBlank() }
+
+  /**
+   * Portrait URLs arrive as absolute links, protocol-relative links or TMDB
+   * `profile_path` fragments such as `/abc.jpg`; the fragment is expanded
+   * against TMDB's w185 bucket so the Detail portrait grid can load it directly.
+   */
+  internal fun normalizePortraitUrl(raw: String?): String? {
+    val value = raw?.trim().orEmpty()
+    if (value.isBlank()) return null
+    return when {
+      value.startsWith("https://", ignoreCase = true) ||
+        value.startsWith("http://", ignoreCase = true) -> value
+      value.startsWith("//") -> "https:$value"
+      value.startsWith("/") -> "https://image.tmdb.org/t/p/w185$value"
+      else -> null
+    }
   }
 
   private fun parseStringList(array: JSONArray?): List<String> {

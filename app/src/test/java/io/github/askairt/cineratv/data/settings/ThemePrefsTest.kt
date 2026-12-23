@@ -96,4 +96,24 @@ class ThemePrefsTest {
     assertFalse(tokens.dark)
     assertEquals(CineraPaletteId.VIOLET.tokens(dark = false).primary, tokens.primary)
   }
+
+  @Test
+  fun `dynamic colour is off by default and round-trips through shared preferences`() {
+    assertFalse(ThemePrefs.dynamicColor)
+
+    ThemePrefs.setDynamicColor(true)
+    ThemePrefs.attach(context)
+    assertTrue(ThemePrefs.dynamicColor)
+
+    ThemePrefs.setDynamicColor(false)
+    ThemePrefs.attach(context)
+    assertFalse(ThemePrefs.dynamicColor)
+  }
+
+  @Test
+  fun `dynamic colour reads back from disk even when written directly`() {
+    prefs().edit().putBoolean(ThemePrefs.KEY_DYNAMIC_COLOR, true).commit()
+    ThemePrefs.attach(context)
+    assertTrue(ThemePrefs.dynamicColor)
+  }
 }

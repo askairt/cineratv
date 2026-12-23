@@ -5,12 +5,18 @@ package io.github.askairt.cineratv.ui.screens
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -26,6 +32,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -48,16 +55,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -66,6 +81,7 @@ import coil.compose.AsyncImage
 import io.github.askairt.cineratv.R
 import io.github.askairt.cineratv.cast.CastQueueItem
 import io.github.askairt.cineratv.cast.buildCastQueue
+import io.github.askairt.cineratv.model.CastMember
 import io.github.askairt.cineratv.model.EpisodeItem
 import io.github.askairt.cineratv.model.MediaDetail
 import io.github.askairt.cineratv.model.MediaType
@@ -77,13 +93,18 @@ import io.github.askairt.cineratv.ui.components.TrailerHeroBackdrop
 import io.github.askairt.cineratv.ui.components.TrailerPreviewAudioPill
 import io.github.askairt.cineratv.ui.components.TvActionButton
 import io.github.askairt.cineratv.ui.components.TvFocusableSurface
+import io.github.askairt.cineratv.ui.theme.AlabasterText
 import io.github.askairt.cineratv.ui.theme.CinemaObsidian
 import io.github.askairt.cineratv.ui.theme.CinemaOutline
 import io.github.askairt.cineratv.ui.theme.CinemaSurface
+import io.github.askairt.cineratv.ui.theme.CinemaSurfaceElevated
 import io.github.askairt.cineratv.ui.theme.CinemaSurfaceHigh
 import io.github.askairt.cineratv.ui.theme.ProjectorAmber
+import io.github.askairt.cineratv.ui.theme.StreamReadyEmerald
+import io.github.askairt.cineratv.ui.theme.TerracottaAccent
 import io.github.askairt.cineratv.ui.viewmodel.CastViewModel
 import io.github.askairt.cineratv.ui.viewmodel.DetailViewModel
+import kotlinx.coroutines.delay
 
 private enum class DetailTab(val label: String, val tag: String) {
   EPISODES("Episodes", "detail_tab_episodes"),
@@ -181,15 +202,26 @@ fun DetailScreen(
     viewModel.dismissStreamPicker()
   }
 
-  val pad = if (isWideLayout) 32.dp else 16.dp
-  val heroHeight = if (isWideLayout) 360.dp else 265.dp
-
-  Box(
+  BoxWithConstraints(
     modifier = modifier
       .fillMaxSize()
       .background(CinemaObsidian)
       .testTag("detail_screen")
   ) {
+    // Landscape phones are short and wide while TVs are tall: size the hero from
+    // the actual viewport (about 52% TV / 46% mobile) instead of a fixed dp
+    // height, so it never swallows a landscape screen or feels flat on a TV.
+    val pad = if (isWideLayout) {
+      if (maxWidth >= 1100.dp) 40.dp else 32.dp
+    } else {
+      16.dp
+    }
+    val heroHeight = if (isWideLayout) {
+      (maxHeight * 0.52f).coerceIn(200.dp, 520.dp)
+    } else {
+      (maxHeight * 0.46f).coerceIn(220.dp, 360.dp)
+    }
+
     when {
       uiState.isLoading -> {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -252,6 +284,9 @@ fun DetailScreen(
         }
         var isTrailerMuted by remember(detail.id) { mutableStateOf(true) }
         var isTrailerPlaying by remember(detail.id) { mutableStateOf(false) }
+        // Bumped whenever the hero is tapped; TrailerPreviewPillHost watches it
+        // (together with the trailer's playing state) to bring the pill back.
+        var previewPillReveal by remember(detail.id) { mutableIntStateOf(0) }
 
         // Immersive trailer hero: renders the backdrop immediately, promotes to
         // a muted looping preview after 1.5s dwell, fades backdrop to pure black
@@ -265,11 +300,21 @@ fun DetailScreen(
           modifier = Modifier
             .fillMaxWidth()
             .height(heroHeight)
+            .testTag("detail_hero_backdrop")
         )
 
         LazyColumn(
           state = listState,
-          modifier = Modifier.fillMaxSize(),
+          modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(detail.id, heroHeightPx) {
+              // Tap anywhere over the hero to bring the preview pill back.
+              // Taps on buttons are consumed by the buttons first; drags are
+              // left to the LazyColumn so scrolling still works.
+              detectTapGestures { offset ->
+                if (offset.y <= heroHeightPx) previewPillReveal++
+              }
+            },
           contentPadding = PaddingValues(bottom = 48.dp),
           verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -289,12 +334,12 @@ fun DetailScreen(
                 primary = false,
                 tag = "detail_back_button"
               )
-              if (isTrailerPlaying) {
-                TrailerPreviewAudioPill(
-                  isMuted = isTrailerMuted,
-                  onToggleMute = { isTrailerMuted = !isTrailerMuted }
-                )
-              }
+              TrailerPreviewPillHost(
+                isPlaying = isTrailerPlaying,
+                isMuted = isTrailerMuted,
+                onToggleMute = { isTrailerMuted = !isTrailerMuted },
+                revealKey = previewPillReveal
+              )
             }
           }
 
@@ -421,7 +466,7 @@ fun DetailScreen(
               item(key = "detail_cast") {
                 CastAndCrewSection(
                   directors = detail.directors,
-                  cast = detail.cast,
+                  cast = detail.castMembers.ifEmpty { detail.cast.map { CastMember(it) } },
                   horizontalPad = pad
                 )
               }
@@ -504,6 +549,66 @@ fun DetailScreen(
         }
       }
     }
+  }
+}
+
+/** Inactivity window before the trailer audio pill fades away. */
+internal const val TRAILER_PILL_AUTO_HIDE_MS = 3_800L
+
+/**
+ * Hosts the Detail hero's `PREVIEW · MUTED/SOUND` audio pill.
+ *
+ * The pill appears when [isPlaying] turns true and fades out after
+ * [TRAILER_PILL_AUTO_HIDE_MS] of inactivity. It returns whenever [revealKey]
+ * changes (a tap on the hero), the user toggles mute, or the pill gains D-pad
+ * focus. While focused it stays visible; losing focus restarts the countdown.
+ */
+@Composable
+internal fun TrailerPreviewPillHost(
+  isPlaying: Boolean,
+  isMuted: Boolean,
+  onToggleMute: () -> Unit,
+  modifier: Modifier = Modifier,
+  revealKey: Int = 0
+) {
+  var visible by remember(isPlaying) { mutableStateOf(isPlaying) }
+  var reset by remember { mutableIntStateOf(0) }
+  var focused by remember { mutableStateOf(false) }
+
+  LaunchedEffect(isPlaying, revealKey, reset) {
+    if (isPlaying) {
+      visible = true
+      delay(TRAILER_PILL_AUTO_HIDE_MS)
+      if (!focused) visible = false
+    } else {
+      visible = false
+    }
+  }
+
+  AnimatedVisibility(
+    visible = isPlaying && visible,
+    enter = fadeIn(tween(220)),
+    exit = fadeOut(tween(450)),
+    modifier = modifier
+  ) {
+    TrailerPreviewAudioPill(
+      isMuted = isMuted,
+      onToggleMute = {
+        onToggleMute()
+        reset++
+      },
+      modifier = Modifier
+        .testTag("trailer_preview_pill")
+        .onFocusChanged { state ->
+          if (state.hasFocus) {
+            reset++
+          } else if (focused) {
+            // Keep counting down once focus leaves the pill.
+            reset++
+          }
+          focused = state.hasFocus
+        }
+    )
   }
 }
 
@@ -591,6 +696,7 @@ private fun DetailHeaderSection(
 
   Column(
     modifier = Modifier
+      .widthIn(max = 1180.dp)
       .fillMaxWidth()
       .padding(horizontal = horizontalPad),
     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -778,11 +884,12 @@ private fun DetailHeaderSection(
 @Composable
 private fun CastAndCrewSection(
   directors: List<String>,
-  cast: List<String>,
+  cast: List<CastMember>,
   horizontalPad: Dp
 ) {
   Column(
     modifier = Modifier
+      .widthIn(max = 1180.dp)
       .fillMaxWidth()
       .padding(horizontal = horizontalPad),
     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -803,37 +910,114 @@ private fun CastAndCrewSection(
       )
     }
     if (cast.isNotEmpty()) {
-      FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+      LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(vertical = 4.dp),
+        modifier = Modifier.testTag("detail_cast_row")
       ) {
-        cast.forEach { actor ->
-          Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = CinemaSurface,
-            border = BorderStroke(1.dp, CinemaOutline)
-          ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-              verticalAlignment = Alignment.CenterVertically
-            ) {
-              Icon(
-                imageVector = Icons.Filled.Person,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(14.dp)
-              )
-              Spacer(Modifier.width(6.dp))
-              Text(
-                text = actor,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface
-              )
-            }
-          }
+        itemsIndexed(cast, key = { index, member -> "cast_${index}_${member.name}" }) { _, member ->
+          CastPortraitCard(member)
         }
       }
     }
+  }
+}
+
+/**
+ * Editorial cast portrait: rounded 2:3-ish portrait frame with an initials
+ * monogram tinted from the active palette. When the metadata source supplied a
+ * photo URL it is drawn on top, so a missing or broken image simply reveals the
+ * monogram underneath instead of an empty placeholder.
+ */
+@Composable
+private fun CastPortraitCard(
+  member: CastMember,
+  modifier: Modifier = Modifier
+) {
+  val initials = remember(member.name) { initialsOf(member.name) }
+  val tint = remember(member.name) {
+    val palette = listOf(ProjectorAmber, TerracottaAccent, StreamReadyEmerald, CinemaOutline)
+    palette[(member.name.hashCode() and Int.MAX_VALUE) % palette.size]
+  }
+
+  Column(
+    modifier = modifier
+      .width(98.dp)
+      .testTag("cast_card_${member.name}"),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(5.dp)
+  ) {
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(116.dp)
+        .clip(RoundedCornerShape(12.dp))
+        .background(CinemaSurfaceHigh)
+    ) {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .background(
+            Brush.verticalGradient(
+              listOf(tint.copy(alpha = 0.45f), CinemaSurfaceElevated)
+            )
+          ),
+        contentAlignment = Alignment.Center
+      ) {
+        Text(
+          text = initials,
+          style = MaterialTheme.typography.headlineMedium,
+          fontWeight = FontWeight.Bold,
+          color = AlabasterText.copy(alpha = 0.9f)
+        )
+      }
+      if (!member.photoUrl.isNullOrBlank()) {
+        AsyncImage(
+          model = member.photoUrl,
+          contentDescription = member.name,
+          contentScale = ContentScale.Crop,
+          modifier = Modifier
+            .fillMaxSize()
+            .testTag("cast_portrait_${member.name}")
+        )
+      }
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .background(
+            Brush.verticalGradient(
+              listOf(Color.Transparent, Color.Transparent, CinemaObsidian.copy(alpha = 0.55f))
+            )
+          )
+      )
+    }
+    Text(
+      text = member.name,
+      style = MaterialTheme.typography.titleSmall,
+      color = MaterialTheme.colorScheme.onSurface,
+      textAlign = TextAlign.Center,
+      maxLines = 2,
+      overflow = TextOverflow.Ellipsis
+    )
+    member.character?.takeIf { it.isNotBlank() }?.let { role ->
+      Text(
+        text = role.uppercase(),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+      )
+    }
+  }
+}
+
+private fun initialsOf(name: String): String {
+  val parts = name.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+  return when {
+    parts.isEmpty() -> "?"
+    parts.size == 1 -> parts[0].take(2).uppercase()
+    else -> "${parts[0].first()}${parts[1].first()}".uppercase()
   }
 }
 
@@ -845,9 +1029,9 @@ private fun DetailsSection(
 ) {
   Surface(
     modifier = Modifier
+      .widthIn(max = 760.dp)
       .fillMaxWidth()
-      .padding(horizontal = horizontalPad)
-      .widthIn(max = 760.dp),
+      .padding(horizontal = horizontalPad),
     shape = RoundedCornerShape(12.dp),
     color = CinemaSurface,
     border = BorderStroke(1.dp, CinemaOutline)

@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -379,18 +380,26 @@ private fun FeaturedHeroBanner(
   onOpenDetail: (MediaItem) -> Unit,
   onToggleLibrary: (MediaItem) -> Unit
 ) {
+  // Landscape phones are short and wide, so the hero follows the viewport
+  // (about 52% on TV/wide layouts) instead of a fixed dp height that would
+  // swallow the whole screen and hide the first rail.
+  val screenHeight = LocalConfiguration.current.screenHeightDp.dp
+  val bannerHeight = if (isWideLayout) {
+    (screenHeight * 0.52f).coerceIn(200.dp, 380.dp)
+  } else {
+    (screenHeight * 0.42f).coerceIn(220.dp, 320.dp)
+  }
+  val horizontalPad = if (isWideLayout) 28.dp else 16.dp
+
   if (items.isEmpty()) {
     Box(
       modifier = Modifier
         .fillMaxWidth()
-        .height(if (isWideLayout) 330.dp else 275.dp)
+        .height(bannerHeight)
         .background(CinemaObsidian)
     )
     return
   }
-
-  val bannerHeight = if (isWideLayout) 330.dp else 275.dp
-  val horizontalPad = if (isWideLayout) 28.dp else 16.dp
 
   var index by remember(items) { mutableIntStateOf(0) }
   val safeIndex = index.coerceIn(0, items.lastIndex)

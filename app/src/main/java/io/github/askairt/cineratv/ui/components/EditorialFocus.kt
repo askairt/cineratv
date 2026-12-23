@@ -27,13 +27,18 @@ import io.github.askairt.cineratv.ui.theme.CinemaSurface
  * Editorial TV / D-Pad focus indicator with zero neon bloom or colored shadow.
  * Draws a crisp 2dp outer ring separated from the content by a 2dp canvas gap
  * and applies a restrained 1.04f spring lift.
+ *
+ * By default an unfocused surface keeps a 1dp hairline border. Navigation
+ * items pass [unfocusedHairline] = false so no box/rectangle is drawn around
+ * inactive icons — the highlight only exists for the active or focused item.
  */
 fun Modifier.editorialDoubleRing(
   focused: Boolean,
   shape: Shape = RoundedCornerShape(10.dp),
   ringColor: Color = AlabasterText,
   gapColor: Color = CinemaObsidian,
-  scaleOnFocus: Float = 1.04f
+  scaleOnFocus: Float = 1.04f,
+  unfocusedHairline: Boolean = true
 ): Modifier = composed {
   val scale by animateFloatAsState(
     targetValue = if (focused) scaleOnFocus else 1.0f,
@@ -50,13 +55,13 @@ fun Modifier.editorialDoubleRing(
       scaleY = scale
     }
     .then(
-      if (focused) {
-        Modifier
+      when {
+        focused -> Modifier
           .border(2.dp, ringColor, shape)
           .padding(2.dp)
           .border(2.dp, gapColor, shape)
-      } else {
-        Modifier.border(1.dp, AlabasterText.copy(alpha = 0.08f), shape)
+        unfocusedHairline -> Modifier.border(1.dp, AlabasterText.copy(alpha = 0.08f), shape)
+        else -> Modifier
       }
     )
 }

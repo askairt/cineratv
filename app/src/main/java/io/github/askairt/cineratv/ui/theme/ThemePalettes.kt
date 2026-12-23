@@ -5,6 +5,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 
 /**
  * Curated non-neon architectural cinema palettes, each with a complete Dark
@@ -195,6 +196,32 @@ private fun tokens(
   muted = Color(muted),
   success = Color(success),
   error = Color(error)
+)
+
+/**
+ * Projects a Material You (Android 12+ wallpaper) [ColorScheme] onto the
+ * Cinera token set, so legacy named colours such as `CinemaObsidian` and
+ * `ProjectorAmber` follow dynamic colour exactly like Material 3 widgets.
+ *
+ * `primaryBright` and `muted` have no direct scheme role; they are blended
+ * from the scheme's own colours so contrast stays in the same family.
+ */
+fun dynamicTokens(dark: Boolean, scheme: ColorScheme): CineraTokens = CineraTokens(
+  dark = dark,
+  background = scheme.background,
+  surface = scheme.surface,
+  surfaceHigh = scheme.surfaceVariant,
+  surfaceElevated = scheme.surfaceContainerHigh,
+  outline = scheme.outline,
+  primary = scheme.primary,
+  primaryBright = lerp(scheme.primary, Color.White, 0.20f),
+  primaryContainer = scheme.primaryContainer,
+  secondary = scheme.secondary,
+  onBackground = scheme.onBackground,
+  onSurfaceVariant = scheme.onSurfaceVariant,
+  muted = lerp(scheme.background, scheme.onSurfaceVariant, 0.62f),
+  success = scheme.tertiary,
+  error = scheme.error
 )
 
 // --- Criterion Brass (MIDNIGHT) ---
