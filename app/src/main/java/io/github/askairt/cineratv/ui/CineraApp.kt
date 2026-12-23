@@ -72,6 +72,7 @@ import io.github.askairt.cineratv.R
 import io.github.askairt.cineratv.di.AppContainer
 import io.github.askairt.cineratv.model.MediaType
 import io.github.askairt.cineratv.model.PlaybackRequest
+import io.github.askairt.cineratv.ui.components.CineraDynamicLogoHeader
 import io.github.askairt.cineratv.ui.components.ImmersiveSystemBars
 import io.github.askairt.cineratv.ui.components.editorialDoubleRing
 import io.github.askairt.cineratv.ui.components.LockLandscape
@@ -519,32 +520,7 @@ private fun TvCinemaNavRail(
       horizontalAlignment = if (expanded) Alignment.Start else Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-      Row(
-        modifier = Modifier.padding(horizontal = if (expanded) 4.dp else 0.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-      ) {
-        Surface(
-          modifier = Modifier.size(36.dp),
-          shape = RoundedCornerShape(10.dp),
-          border = BorderStroke(1.dp, AlabasterText.copy(alpha = 0.10f))
-        ) {
-          Image(
-            painter = painterResource(id = R.drawable.ic_cinera),
-            contentDescription = "Cinera TV Logo",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-          )
-        }
-        if (expanded) {
-          Text(
-            text = "CINERA",
-            style = MaterialTheme.typography.labelMedium,
-            color = AlabasterText,
-            maxLines = 1
-          )
-        }
-      }
+      CineraDynamicLogoHeader(expanded = expanded)
 
       Spacer(Modifier.height(8.dp))
 

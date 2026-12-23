@@ -1,8 +1,8 @@
 package io.github.askairt.cineratv.ui.components
 
 import android.graphics.Color as AndroidColor
+import android.view.LayoutInflater
 import android.view.View
-import android.view.ViewGroup
 import androidx.annotation.OptIn
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -25,7 +25,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -37,7 +36,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -66,12 +64,12 @@ import io.github.askairt.cineratv.ui.theme.ProjectorAmber
 import kotlinx.coroutines.delay
 
 /**
- * Immersive Detail-screen backdrop that automatically transitions into a muted
+ * Immersive Detail-screen backdrop that smoothly crossfades into a muted
  * looping Media3 trailer preview after a 1500ms editorial dwell.
  *
- * Falls back gracefully to a subtle Ken Burns backdrop animation when no
- * trailer stream is available or when [shouldPlay] becomes false (e.g., user
- * scrolled past 35% of the hero or opened the stream picker sheet).
+ * Inflates `R.layout.view_trailer_texture_player` (`app:surface_type="texture_view"`)
+ * so Compose `.alpha(videoAlpha)` performs a true hardware-composited 450ms fade
+ * instead of SurfaceView punch-through snapping.
  */
 @OptIn(UnstableApi::class)
 @Composable
@@ -155,7 +153,6 @@ fun TrailerHeroBackdrop(
   )
 
   Box(modifier = modifier.clipToBounds().background(Color.Black)) {
-    // Backdrop fades out to pure black once the trailer starts playing
     val backdropAlpha = (1f - videoAlpha).coerceIn(0f, 1f)
     if (backdropAlpha > 0.01f) {
       Box(
@@ -189,26 +186,25 @@ fun TrailerHeroBackdrop(
     if (exoPlayer != null) {
       AndroidView(
         factory = { ctx ->
-          PlayerView(ctx).apply {
+          (LayoutInflater.from(ctx).inflate(
+            R.layout.view_trailer_texture_player,
+            null,
+            false
+          ) as PlayerView).apply {
             player = exoPlayer
             useController = false
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             setShutterBackgroundColor(AndroidColor.BLACK)
             setBackgroundColor(AndroidColor.BLACK)
-            layoutParams = ViewGroup.LayoutParams(
-              ViewGroup.LayoutParams.MATCH_PARENT,
-              ViewGroup.LayoutParams.MATCH_PARENT
-            )
           }
         },
         update = { playerView ->
           playerView.player = exoPlayer
           playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+          playerView.alpha = videoAlpha
           playerView.visibility = if (videoAlpha > 0.01f) View.VISIBLE else View.INVISIBLE
         },
-        modifier = Modifier
-          .fillMaxSize()
-          .alpha(videoAlpha)
+        modifier = Modifier.fillMaxSize()
       )
     }
 
@@ -238,11 +234,6 @@ fun TrailerHeroBackdrop(
   }
 }
 
-/**
- * Interactive glass pill for toggling trailer preview audio.
- * Rendered in the foreground layer of DetailScreen (above LazyColumn) so touch
- * and TV D-pad focus are never intercepted by the scrolling container.
- */
 @Composable
 fun TrailerPreviewAudioPill(
   isMuted: Boolean,

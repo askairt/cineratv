@@ -5,13 +5,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/**
- * Preferred audio track language when a title starts playing.
- *
- * [AUTO] leaves the choice to ExoPlayer / the device locale; every other entry
- * carries the ISO-639 code passed to
- * `TrackSelectionParameters.Builder.setPreferredAudioLanguage`.
- */
 enum class AudioLanguageOption(val label: String, val code: String?) {
   AUTO("Auto / Device Default", null),
   ENGLISH("English", "en"),
@@ -30,14 +23,6 @@ enum class AudioLanguageOption(val label: String, val code: String?) {
   }
 }
 
-/**
- * Preferred subtitle behaviour when a title starts playing.
- *
- * [OFF] keeps embedded container subtitles disabled (the long-standing Cinera
- * default) unless the user explicitly picks an online subtitle. [AUTO] lets
- * ExoPlayer choose from the device language. A concrete language sets
- * `preferredTextLanguage` so a matching embedded track is selected.
- */
 enum class SubtitleLanguageOption(val label: String, val code: String?) {
   OFF("Off", "off"),
   AUTO("Auto / Device Default", null),
@@ -59,29 +44,26 @@ enum class SubtitleLanguageOption(val label: String, val code: String?) {
 
 data class PlayerLanguageSettings(
   val audioLanguage: String = AudioLanguageOption.AUTO.name,
-  val subtitleLanguage: String = SubtitleLanguageOption.OFF.name
+  val subtitleLanguage: String = SubtitleLanguageOption.OFF.name,
+  /**
+   * When true, the initial Logo-Fill buffering overlay displays technical stream
+   * telemetry (percentage, peer count, speed, filename/status). When false, only
+   * the clean animated Movie/Series Logo is shown.
+   */
+  val showBufferInfo: Boolean = true
 ) {
   val audioOption: AudioLanguageOption get() = AudioLanguageOption.fromName(audioLanguage)
   val subtitleOption: SubtitleLanguageOption get() = SubtitleLanguageOption.fromName(subtitleLanguage)
 
-  /** ISO-639 code for ExoPlayer, or null for Auto (device default). */
   val audioCode: String? get() = audioOption.code
-
-  /**
-   * "off" disables text tracks, null lets ExoPlayer follow the device locale,
-   * anything else is the ISO-639 code to prefer.
-   */
   val subtitleCode: String? get() = subtitleOption.code
 }
 
-/**
- * Persisted default audio and subtitle language choices, exposed as state so
- * the Settings screen and the player stay in step without a restart.
- */
 object PlayerPrefs {
   internal const val PREFS_NAME = "cinera_player_prefs"
   private const val KEY_AUDIO_LANGUAGE = "default_audio_language"
   private const val KEY_SUBTITLE_LANGUAGE = "default_subtitle_language"
+  private const val KEY_SHOW_BUFFER_INFO = "show_buffer_info"
 
   const val SUBTITLE_OFF_CODE = "off"
 
@@ -96,7 +78,8 @@ object PlayerPrefs {
       audioLanguage = AudioLanguageOption.fromName(store.getString(KEY_AUDIO_LANGUAGE, null)).name,
       subtitleLanguage = SubtitleLanguageOption.fromName(
         store.getString(KEY_SUBTITLE_LANGUAGE, null)
-      ).name
+      ).name,
+      showBufferInfo = store.getBoolean(KEY_SHOW_BUFFER_INFO, true)
     )
   }
 
@@ -108,12 +91,17 @@ object PlayerPrefs {
     update { it.copy(subtitleLanguage = option.name) }
   }
 
+  fun setShowBufferInfo(show: Boolean) {
+    update { it.copy(showBufferInfo = show) }
+  }
+
   private fun update(transform: (PlayerLanguageSettings) -> PlayerLanguageSettings) {
     val next = transform(_settings.value)
     _settings.value = next
     prefs()?.edit()
       ?.putString(KEY_AUDIO_LANGUAGE, next.audioLanguage)
       ?.putString(KEY_SUBTITLE_LANGUAGE, next.subtitleLanguage)
+      ?.putBoolean(KEY_SHOW_BUFFER_INFO, next.showBufferInfo)
       ?.apply()
   }
 

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -577,8 +578,10 @@ private fun XRayEmptyState(
 }
 
 /**
- * Single-line paused-state trivia chip. Tapping it opens the full X-Ray overlay
- * on the Trivia tab; it never pauses or interrupts the current stream.
+ * Left-aligned paused-state trivia snippet constrained to the left column
+ * (~36% width, clamped to 210..330dp) directly below the player Title and
+ * Subtitle. Uses a self-contained focusable Box rather than [TvFocusableSurface]
+ * so the inner layout never stretches across the full screen width.
  */
 @Composable
 fun PlayerTriviaSnippetChip(
@@ -586,35 +589,71 @@ fun PlayerTriviaSnippetChip(
   onClick: () -> Unit,
   modifier: Modifier = Modifier
 ) {
-  TvFocusableSurface(
-    onClick = onClick,
-    shape = RoundedCornerShape(8.dp),
-    containerColor = Color.Transparent,
-    focusedContainerColor = CinemaSurface.copy(alpha = 0.45f),
-    focusedScale = 1.02f,
-    modifier = modifier.testTag("player_trivia_chip")
-  ) { _ ->
-    Column(
+  val interactionSource = remember { MutableInteractionSource() }
+  val isFocused by interactionSource.collectIsFocusedAsState()
+  val snippetShape = RoundedCornerShape(8.dp)
+
+  Box(
+    modifier = modifier
+      .fillMaxWidth(0.36f)
+      .widthIn(min = 210.dp, max = 330.dp)
+      .editorialDoubleRing(
+        focused = isFocused,
+        shape = snippetShape,
+        unfocusedHairline = false,
+        scaleOnFocus = 1.02f
+      )
+      .clip(snippetShape)
+      .background(
+        Brush.horizontalGradient(
+          colors = listOf(
+            CinemaObsidian.copy(alpha = 0.42f),
+            Color.Transparent
+          )
+        )
+      )
+      .focusable(interactionSource = interactionSource)
+      .clickable(
+        interactionSource = interactionSource,
+        indication = null,
+        onClick = onClick
+      )
+      .testTag("player_trivia_chip")
+  ) {
+    Row(
       modifier = Modifier
-        .padding(horizontal = 4.dp, vertical = 4.dp)
-        .widthIn(max = 260.dp),
-      verticalArrangement = Arrangement.spacedBy(2.dp)
+        .height(IntrinsicSize.Min)
+        .padding(end = 10.dp, top = 4.dp, bottom = 4.dp),
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+      verticalAlignment = Alignment.Top
     ) {
-      Text(
-        text = "XRAY",
-        fontFamily = JetBrainsMonoFontFamily,
-        fontSize = 10.sp,
-        letterSpacing = 1.2.sp,
-        color = ProjectorAmber.copy(alpha = 0.90f),
-        maxLines = 1
+      Box(
+        modifier = Modifier
+          .width(2.dp)
+          .fillMaxHeight()
+          .background(ProjectorAmber, RoundedCornerShape(999.dp))
       )
-      Text(
-        text = fact.text,
-        style = MaterialTheme.typography.bodySmall,
-        color = AlabasterText.copy(alpha = 0.82f),
-        maxLines = 4,
-        overflow = TextOverflow.Ellipsis
-      )
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+      ) {
+        Text(
+          text = "XRAY",
+          fontFamily = JetBrainsMonoFontFamily,
+          fontSize = 10.sp,
+          letterSpacing = 1.2.sp,
+          color = ProjectorAmber.copy(alpha = 0.92f),
+          maxLines = 1
+        )
+        Text(
+          text = fact.text,
+          style = MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp),
+          color = AlabasterText.copy(alpha = 0.88f),
+          minLines = 3,
+          maxLines = 5,
+          overflow = TextOverflow.Ellipsis
+        )
+      }
     }
   }
 }

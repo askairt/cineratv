@@ -4,6 +4,44 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.1] - 2026-12-23
+
+### Added
+
+- **Aperture C adaptive launcher icon & Material You monochrome layer.**
+  Replaced the legacy raster launcher foreground across both `:app` and
+  `:receiver` with crisp VectorDrawable artwork and Android 13+ `<monochrome>`
+  themed icon support.
+- **Dynamic theme-reactive rail logo.** Added `CineraDynamicLogoHeader` inside
+  `TvCinemaNavRail`, rendered natively in Compose `Canvas` so the landscape logo
+  adapts smoothly across all 6 curated palettes, Material You Dynamic Color, and
+  Light/Dark mode.
+- **Show buffering details setting.** Added `showBufferInfo` to `PlayerPrefs`
+  and a **"Show buffering details"** toggle in Settings → Player & Subtitles to
+  optionally hide peer count, speed, and connection status for a clean logo-only
+  buffering screen.
+- **Logo-Fill buffering for CloudStream & Direct HTTP streams.** Extended
+  `LogoFillBufferingOverlay` to trigger during initial non-magnet buffering
+  until `onRenderedFirstFrame()` fires; mid-stream rebuffers keep using the
+  lightweight spinner.
+
+### Changed
+
+- **Zero-jitter double-ring focus.** Updated `Modifier.editorialDoubleRing` to
+  draw both rings inside `drawWithContent` so D-pad focus changes never shrink
+  or reflow card layouts.
+- **Smooth 450ms trailer crossfade.** Switched Detail trailer previews to a
+  `TextureView`-backed `PlayerView` (`view_trailer_texture_player.xml`) for true
+  hardware-composited alpha crossfading.
+- **Left-aligned 3–5 line X-Ray paused trivia snippet.** Replaced the
+  full-width `TvFocusableSurface` wrapper on `PlayerTriviaSnippetChip` with a
+  compact left-column container (`36%` width, `210..330dp`), subtle amber accent
+  bar, translucent scrim, and clean alignment directly below Title & Subtitle.
+- **Editorial typography consistency.** Applied `OutfitFontFamily` to section
+  headings and `JetBrainsMonoFontFamily` to technical badges, ratings, URLs,
+  cache counts, and version readouts across Discover, Library, Add-ons Hub,
+  Settings, and the buffering loader.
+
 ## [1.8.0] - 2026-12-23
 
 ### Added

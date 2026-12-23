@@ -44,6 +44,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -93,6 +95,8 @@ import io.github.askairt.cineratv.ui.theme.CinemaSurface
 import io.github.askairt.cineratv.ui.theme.CinemaSurfaceElevated
 import io.github.askairt.cineratv.ui.theme.CinemaSurfaceHigh
 import io.github.askairt.cineratv.ui.theme.CineraPaletteId
+import io.github.askairt.cineratv.ui.theme.JetBrainsMonoFontFamily
+import io.github.askairt.cineratv.ui.theme.OutfitFontFamily
 import io.github.askairt.cineratv.ui.theme.PlusJakartaFontFamily
 import io.github.askairt.cineratv.ui.theme.ProjectorAmber
 import io.github.askairt.cineratv.ui.theme.StreamReadyEmerald
@@ -309,6 +313,7 @@ private fun SettingsContentPane(
     Text(
       text = category.label,
       style = MaterialTheme.typography.headlineLarge,
+      fontFamily = OutfitFontFamily,
       color = MaterialTheme.colorScheme.onBackground
     )
 
@@ -580,6 +585,44 @@ private fun SettingsContentPane(
           }
         }
 
+        SettingsCard(title = "Buffering Loader", tag = "settings_buffering_card") {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clickable { PlayerPrefs.setShowBufferInfo(!playerSettings.showBufferInfo) }
+              .testTag("settings_show_buffer_info_row"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+          ) {
+            Column(
+              modifier = Modifier.weight(1f),
+              verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+              Text(
+                text = "Show buffering details",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+              )
+              Text(
+                text = "Display peer count, download speed, and connection status under the loading logo. Turn off for a clean logo-only loader.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+            Switch(
+              checked = playerSettings.showBufferInfo,
+              onCheckedChange = PlayerPrefs::setShowBufferInfo,
+              colors = SwitchDefaults.colors(
+                checkedThumbColor = CinemaObsidian,
+                checkedTrackColor = ProjectorAmber,
+                uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                uncheckedTrackColor = CinemaSurfaceHigh
+              ),
+              modifier = Modifier.testTag("settings_show_buffer_info_toggle")
+            )
+          }
+        }
+
         SettingsCard(title = "Subtitle Appearance", tag = "settings_subtitle_preview_card") {
           Text(
             text = "Changes apply to the player immediately and are saved for every title.",
@@ -736,6 +779,7 @@ private fun SettingsContentPane(
               Text(
                 text = "${uiState.linkCacheEntries} of ${LinkCache.MAX_ENTRIES} titles cached",
                 style = MaterialTheme.typography.titleMedium,
+                fontFamily = JetBrainsMonoFontFamily,
                 color = MaterialTheme.colorScheme.onSurface
               )
               Text(
@@ -780,6 +824,7 @@ private fun SettingsContentPane(
                 text = "App-private storage, no permissions required. Currently using " +
                   formatBytes(uiState.cacheSizeBytes) + ".",
                 style = MaterialTheme.typography.bodySmall,
+                fontFamily = JetBrainsMonoFontFamily,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
               )
             }
@@ -954,6 +999,7 @@ private fun SettingsContentPane(
           Text(
             text = "Cinera TV ${BuildConfig.VERSION_NAME}",
             style = MaterialTheme.typography.titleMedium,
+            fontFamily = JetBrainsMonoFontFamily,
             color = MaterialTheme.colorScheme.onSurface
           )
           Text(
@@ -1055,6 +1101,7 @@ private fun SettingsCard(
       Text(
         text = title,
         style = MaterialTheme.typography.titleLarge,
+        fontFamily = OutfitFontFamily,
         color = MaterialTheme.colorScheme.onBackground
       )
       content()

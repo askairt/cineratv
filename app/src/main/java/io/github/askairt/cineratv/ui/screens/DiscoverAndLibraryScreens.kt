@@ -81,6 +81,8 @@ import io.github.askairt.cineratv.ui.theme.CinemaObsidian
 import io.github.askairt.cineratv.ui.theme.CinemaOutline
 import io.github.askairt.cineratv.ui.theme.CinemaSurface
 import io.github.askairt.cineratv.ui.theme.CinemaSurfaceHigh
+import io.github.askairt.cineratv.ui.theme.JetBrainsMonoFontFamily
+import io.github.askairt.cineratv.ui.theme.OutfitFontFamily
 import io.github.askairt.cineratv.ui.theme.ProjectorAmber
 import io.github.askairt.cineratv.ui.theme.StreamReadyEmerald
 import io.github.askairt.cineratv.ui.viewmodel.DiscoverViewModel
@@ -246,6 +248,7 @@ fun DiscoverScreen(
             Text(
               text = state.selectedProvider ?: "Stremio",
               style = MaterialTheme.typography.labelSmall,
+              fontFamily = JetBrainsMonoFontFamily,
               color = if (state.selectedProvider != null) ProjectorAmber else MaterialTheme.colorScheme.onSurface,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis
@@ -508,12 +511,14 @@ private fun DiscoverSpotlight(
         Text(
           text = "SPOTLIGHT · ${item.type.label.uppercase()}",
           style = MaterialTheme.typography.labelSmall,
+          fontFamily = JetBrainsMonoFontFamily,
           color = ProjectorAmber,
           maxLines = 1
         )
         Text(
           text = item.title,
           style = MaterialTheme.typography.titleLarge,
+          fontFamily = OutfitFontFamily,
           color = MaterialTheme.colorScheme.onSurface,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis
@@ -527,6 +532,7 @@ private fun DiscoverSpotlight(
             }
           },
           style = MaterialTheme.typography.labelSmall,
+          fontFamily = JetBrainsMonoFontFamily,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           maxLines = 1
         )
@@ -637,6 +643,7 @@ fun LibraryScreen(
         Text(
           text = "My Library",
           style = MaterialTheme.typography.headlineLarge,
+          fontFamily = OutfitFontFamily,
           color = MaterialTheme.colorScheme.onBackground
         )
         Text(
@@ -1060,6 +1067,7 @@ private fun HistoryRow(
             }
           },
           style = MaterialTheme.typography.labelSmall,
+          fontFamily = JetBrainsMonoFontFamily,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis
@@ -1122,6 +1130,7 @@ private fun MagnetRow(
         Text(
           text = stream.uri,
           style = MaterialTheme.typography.labelSmall,
+          fontFamily = JetBrainsMonoFontFamily,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis

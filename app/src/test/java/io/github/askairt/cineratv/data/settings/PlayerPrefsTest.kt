@@ -3,7 +3,9 @@ package io.github.askairt.cineratv.data.settings
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,19 +29,21 @@ class PlayerPrefsTest {
   }
 
   @Test
-  fun `defaults keep audio automatic and embedded subtitles off`() {
+  fun `defaults keep audio automatic, embedded subtitles off, and buffer info visible`() {
     val settings = PlayerPrefs.settings.value
 
     assertEquals(AudioLanguageOption.AUTO.name, settings.audioLanguage)
     assertEquals(SubtitleLanguageOption.OFF.name, settings.subtitleLanguage)
+    assertTrue(settings.showBufferInfo)
     assertNull(settings.audioCode)
     assertEquals(PlayerPrefs.SUBTITLE_OFF_CODE, settings.subtitleCode)
   }
 
   @Test
-  fun `language choices round-trip through shared preferences`() {
+  fun `language and buffer info choices round-trip through shared preferences`() {
     PlayerPrefs.setAudioLanguage(AudioLanguageOption.JAPANESE)
     PlayerPrefs.setSubtitleLanguage(SubtitleLanguageOption.INDONESIAN)
+    PlayerPrefs.setShowBufferInfo(false)
 
     // Simulate a process restart: only disk survives.
     PlayerPrefs.attach(context)
@@ -47,6 +51,7 @@ class PlayerPrefsTest {
     val settings = PlayerPrefs.settings.value
     assertEquals(AudioLanguageOption.JAPANESE.name, settings.audioLanguage)
     assertEquals(SubtitleLanguageOption.INDONESIAN.name, settings.subtitleLanguage)
+    assertFalse(settings.showBufferInfo)
     assertEquals("ja", settings.audioCode)
     assertEquals("id", settings.subtitleCode)
   }
@@ -70,5 +75,6 @@ class PlayerPrefsTest {
     val settings = PlayerPrefs.settings.value
     assertEquals(AudioLanguageOption.AUTO.name, settings.audioLanguage)
     assertEquals(SubtitleLanguageOption.OFF.name, settings.subtitleLanguage)
+    assertTrue(settings.showBufferInfo)
   }
 }

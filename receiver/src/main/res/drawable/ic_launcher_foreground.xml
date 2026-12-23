@@ -1,8 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/ic_cinera"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Aperture C: 272-degree geometric cinema lens ring with 4dp rounded endcaps -->
+    <path
+        android:fillColor="#FFC9A46B"
+        android:pathData="M 71.98,36.63 A 25,25 0 1,0 71.98,71.37 A 4,4 0 0,0 66.23,65.81 A 17,17 0 1,1 66.23,42.19 A 4,4 0 0,0 71.98,36.63 Z" />
+
+    <!-- Nested optical-center rounded Play triangle -->
+    <path
+        android:fillColor="#FFEFECE6"
+        android:pathData="M 50.00,46.40 Q 50.00,44.00 52.10,45.17 L 65.90,52.83 Q 68.00,54.00 65.90,55.17 L 52.10,62.83 Q 50.00,64.00 50.00,61.60 Z" />
+</vector>

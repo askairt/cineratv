@@ -70,6 +70,8 @@ import io.github.askairt.cineratv.ui.theme.CinemaObsidian
 import io.github.askairt.cineratv.ui.theme.CinemaOutline
 import io.github.askairt.cineratv.ui.theme.CinemaSurface
 import io.github.askairt.cineratv.ui.theme.CinemaSurfaceHigh
+import io.github.askairt.cineratv.ui.theme.JetBrainsMonoFontFamily
+import io.github.askairt.cineratv.ui.theme.OutfitFontFamily
 import io.github.askairt.cineratv.ui.theme.ProjectorAmber
 import io.github.askairt.cineratv.ui.theme.StreamReadyEmerald
 import io.github.askairt.cineratv.ui.viewmodel.AddonsAndMagnetViewModel
@@ -126,6 +128,7 @@ fun AddonsSettingsScreen(
         Text(
           text = "Add-ons & Sources",
           style = MaterialTheme.typography.headlineLarge,
+          fontFamily = OutfitFontFamily,
           color = MaterialTheme.colorScheme.onBackground
         )
         Spacer(Modifier.height(4.dp))
@@ -246,6 +249,7 @@ private fun TelemetryStat(
     Text(
       text = value,
       style = MaterialTheme.typography.labelMedium,
+      fontFamily = JetBrainsMonoFontFamily,
       color = MaterialTheme.colorScheme.onSurface
     )
     Text(
@@ -764,6 +768,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.advancedTab(
             Text(
               text = "App-private storage • ${formatBytes(uiState.cacheSizeBytes)} used",
               style = MaterialTheme.typography.bodySmall,
+              fontFamily = JetBrainsMonoFontFamily,
               color = MaterialTheme.colorScheme.onSurfaceVariant
             )
           }
@@ -903,6 +908,7 @@ private fun InstalledAddonRow(
         Text(
           text = "v${addon.version} · ${addon.manifestUrl}",
           style = MaterialTheme.typography.labelSmall,
+          fontFamily = JetBrainsMonoFontFamily,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis

@@ -14,8 +14,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -24,13 +28,10 @@ import io.github.askairt.cineratv.ui.theme.CinemaObsidian
 import io.github.askairt.cineratv.ui.theme.CinemaSurface
 
 /**
- * Editorial TV / D-Pad focus indicator with zero neon bloom or colored shadow.
- * Draws a crisp 2dp outer ring separated from the content by a 2dp canvas gap
- * and applies a restrained 1.04f spring lift.
+ * Zero-jitter Editorial TV / D-Pad focus indicator with zero neon bloom.
  *
- * By default an unfocused surface keeps a 1dp hairline border. Navigation
- * items pass [unfocusedHairline] = false so no box/rectangle is drawn around
- * inactive icons — the highlight only exists for the active or focused item.
+ * Unlike conditional `.padding(2.dp)`, both rings are drawn in [drawWithContent]
+ * so the child's measured size never shrinks or reflows on focus transitions.
  */
 fun Modifier.editorialDoubleRing(
   focused: Boolean,
@@ -54,16 +55,46 @@ fun Modifier.editorialDoubleRing(
       scaleX = scale
       scaleY = scale
     }
-    .then(
+    .drawWithContent {
+      drawContent()
       when {
-        focused -> Modifier
-          .border(2.dp, ringColor, shape)
-          .padding(2.dp)
-          .border(2.dp, gapColor, shape)
-        unfocusedHairline -> Modifier.border(1.dp, AlabasterText.copy(alpha = 0.08f), shape)
-        else -> Modifier
+        focused -> {
+          val outerStroke = 2.dp.toPx()
+          val gapStroke = 2.dp.toPx()
+
+          // Inner canvas-colored separation gap
+          inset(outerStroke + gapStroke / 2f) {
+            val gapOutline = shape.createOutline(size, layoutDirection, this)
+            drawOutline(
+              outline = gapOutline,
+              color = gapColor,
+              style = Stroke(width = gapStroke)
+            )
+          }
+
+          // Crisp outer editorial ring
+          inset(outerStroke / 2f) {
+            val outerOutline = shape.createOutline(size, layoutDirection, this)
+            drawOutline(
+              outline = outerOutline,
+              color = ringColor,
+              style = Stroke(width = outerStroke)
+            )
+          }
+        }
+        unfocusedHairline -> {
+          val stroke = 1.dp.toPx()
+          inset(stroke / 2f) {
+            val hairlineOutline = shape.createOutline(size, layoutDirection, this)
+            drawOutline(
+              outline = hairlineOutline,
+              color = AlabasterText.copy(alpha = 0.08f),
+              style = Stroke(width = stroke)
+            )
+          }
+        }
       }
-    )
+    }
 }
 
 @Composable

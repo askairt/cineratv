@@ -152,6 +152,8 @@ import io.github.askairt.cineratv.ui.theme.CinemaObsidian
 import io.github.askairt.cineratv.ui.theme.CinemaOutline
 import io.github.askairt.cineratv.ui.theme.CinemaSurface
 import io.github.askairt.cineratv.ui.theme.CinemaSurfaceHigh
+import io.github.askairt.cineratv.ui.theme.JetBrainsMonoFontFamily
+import io.github.askairt.cineratv.ui.theme.LocalUiMetrics
 import io.github.askairt.cineratv.ui.theme.ProjectorAmber
 import io.github.askairt.cineratv.ui.theme.StreamReadyEmerald
 import io.github.askairt.cineratv.ui.theme.TerracottaAccent
@@ -192,6 +194,8 @@ fun PlayerScreen(
   var playerError by remember { mutableStateOf<String?>(null) }
   var lastInteractionTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
   var loadedUrlKey by remember { mutableStateOf<String?>(null) }
+  var hasRenderedFirstFrame by remember(loadedUrlKey) { mutableStateOf(false) }
+  var directBufferProgress by remember(loadedUrlKey) { mutableFloatStateOf(0f) }
   var embeddedSubAutoAppliedForUrl by remember { mutableStateOf<String?>(null) }
   var onlineSubAutoAppliedForUrl by remember { mutableStateOf<String?>(null) }
   // P2P telemetry/overlay is opt-in: keep peer-to-peer status hidden (off) by
@@ -352,6 +356,10 @@ fun PlayerScreen(
   // Attach ExoPlayer listener and ensure clean release + watch-progress persistence
   DisposableEffect(exoPlayer) {
     val listener = object : Player.Listener {
+      override fun onRenderedFirstFrame() {
+        hasRenderedFirstFrame = true
+      }
+
       override fun onIsPlayingChanged(playing: Boolean) {
         isPlaying = playing
       }
@@ -410,6 +418,9 @@ fun PlayerScreen(
       currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
       val dur = exoPlayer.duration
       if (dur > 0L) durationMs = dur
+      if (!hasRenderedFirstFrame) {
+        directBufferProgress = (exoPlayer.bufferedPercentage / 100f).coerceIn(0f, 1f)
+      }
       ticks++
       if (ticks % 10 == 0 && currentPositionMs > 3_000L) {
         viewModel.saveProgress(currentPositionMs, durationMs)
@@ -673,15 +684,24 @@ fun PlayerScreen(
       modifier = Modifier.fillMaxSize()
     )
 
-    // 2. Logo-Fill Buffering Overlay (shown during initial torrent buffering)
+    // 2. Logo-Fill Buffering Overlay (shown during initial torrent AND CloudStream / Direct HTTP buffering)
     val magnetWaiting = uiState.isMagnetPlayback && uiState.resolvedStreamUrl == null
-    if (magnetWaiting && !inPip) {
+    val directInitialBuffering =
+      !uiState.isMagnetPlayback &&
+        playerError == null &&
+        !hasRenderedFirstFrame &&
+        (uiState.resolvedStreamUrl == null || isBuffering)
+    val showLogoBuffering = (magnetWaiting || directInitialBuffering) && !inPip
+    if (showLogoBuffering) {
       LogoFillBufferingOverlay(
-        title = uiState.request?.title ?: "Magnet Stream",
+        title = uiState.request?.title ?: if (uiState.isMagnetPlayback) "Magnet Stream" else "Loading Stream",
         subtitle = uiState.request?.subtitle.orEmpty(),
         logoUrl = uiState.request?.logoUrl,
         backdropUrl = uiState.request?.backdropUrl ?: uiState.request?.posterUrl,
         torrentState = torrentState,
+        isMagnet = uiState.isMagnetPlayback,
+        directBufferProgress = directBufferProgress,
+        showBufferInfo = playerSettings.showBufferInfo,
         onCancel = onExit
       )
     } else if (playerError != null) {
@@ -774,8 +794,10 @@ fun PlayerScreen(
         )
       }
 
-      // Subtle paused-state X-Ray snippet: tapping opens the full overlay.
+      // Subtle paused-state X-Ray snippet aligned directly beneath the player
+      // Title & Subtitle in the left column; tapping opens the full overlay.
       val pausedTrivia = uiState.xrayTrivia.firstOrNull()
+      val isCompactViewport = LocalUiMetrics.current.isCompact
       if (!isPlaying && !isBuffering && !anyModalOpen && !inPip && pausedTrivia != null) {
         PlayerTriviaSnippetChip(
           fact = pausedTrivia,
@@ -786,7 +808,10 @@ fun PlayerScreen(
           },
           modifier = Modifier
             .align(Alignment.TopStart)
-            .padding(start = 24.dp, top = 74.dp)
+            .padding(
+              start = if (isCompactViewport) 24.dp else 82.dp,
+              top = if (isCompactViewport) 82.dp else 84.dp
+            )
         )
       }
 
@@ -1039,6 +1064,9 @@ private fun LogoFillBufferingOverlay(
   logoUrl: String?,
   backdropUrl: String?,
   torrentState: TorrentStreamState,
+  isMagnet: Boolean = true,
+  directBufferProgress: Float = 0f,
+  showBufferInfo: Boolean = true,
   onCancel: () -> Unit
 ) {
   var logoLoadFailed by remember(logoUrl) { mutableStateOf(false) }
@@ -1054,11 +1082,15 @@ private fun LogoFillBufferingOverlay(
     label = "metadata_pulse_value"
   )
 
-  val rawProgress = when (torrentState) {
-    is TorrentStreamState.Buffering -> (torrentState.progressPercent / 100f).coerceIn(0.05f, 1f)
-    is TorrentStreamState.Ready -> 1f
-    is TorrentStreamState.Error -> 0f
-    else -> pulseFill
+  val rawProgress = if (!isMagnet) {
+    maxOf(pulseFill, directBufferProgress).coerceIn(0.10f, 1f)
+  } else {
+    when (torrentState) {
+      is TorrentStreamState.Buffering -> (torrentState.progressPercent / 100f).coerceIn(0.05f, 1f)
+      is TorrentStreamState.Ready -> 1f
+      is TorrentStreamState.Error -> 0f
+      else -> pulseFill
+    }
   }
 
   val animatedFill by animateFloatAsState(
@@ -1169,7 +1201,7 @@ private fun LogoFillBufferingOverlay(
         }
       }
 
-      if (subtitle.isNotBlank()) {
+      if (showBufferInfo && subtitle.isNotBlank()) {
         Text(
           text = subtitle,
           style = MaterialTheme.typography.titleMedium,
@@ -1179,43 +1211,62 @@ private fun LogoFillBufferingOverlay(
         )
       }
 
-      when (torrentState) {
-        is TorrentStreamState.Error -> {
+      if (isMagnet && torrentState is TorrentStreamState.Error) {
+        Text(
+          text = torrentState.message,
+          style = MaterialTheme.typography.bodyLarge,
+          color = MaterialTheme.colorScheme.error,
+          textAlign = TextAlign.Center
+        )
+      } else if (showBufferInfo) {
+        if (!isMagnet) {
+          val pct = (directBufferProgress * 100).toInt()
           Text(
-            text = torrentState.message,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.error,
-            textAlign = TextAlign.Center
-          )
-        }
-        is TorrentStreamState.Buffering -> {
-          Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-          ) {
-            Text(
-              text = "BUFFERING ${torrentState.progressPercent}%  •  ${torrentState.peers} PEERS  •  ${formatBytes(torrentState.downloadRateBps)}/s",
-              style = MaterialTheme.typography.labelMedium,
-              color = ProjectorAmber,
-              textAlign = TextAlign.Center
-            )
-            Text(
-              text = "${torrentState.fileName} (${formatBytes(torrentState.totalSizeBytes)})",
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              textAlign = TextAlign.Center
-            )
-          }
-        }
-        else -> {
-          Text(
-            text = "CONNECTING TO SWARM & RESOLVING MAGNET METADATA…",
+            text = if (directBufferProgress < 0.05f) {
+              "CONNECTING TO STREAM…"
+            } else {
+              "BUFFERING STREAM $pct%"
+            },
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontFamily = JetBrainsMonoFontFamily,
+            color = if (directBufferProgress < 0.05f) MaterialTheme.colorScheme.onSurfaceVariant else ProjectorAmber,
             textAlign = TextAlign.Center
           )
+        } else {
+          when (torrentState) {
+            is TorrentStreamState.Buffering -> {
+              Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
+                Text(
+                  text = "BUFFERING ${torrentState.progressPercent}%  •  ${torrentState.peers} PEERS  •  ${formatBytes(torrentState.downloadRateBps)}/s",
+                  style = MaterialTheme.typography.labelMedium,
+                  fontFamily = JetBrainsMonoFontFamily,
+                  color = ProjectorAmber,
+                  textAlign = TextAlign.Center
+                )
+                Text(
+                  text = "${torrentState.fileName} (${formatBytes(torrentState.totalSizeBytes)})",
+                  style = MaterialTheme.typography.labelSmall,
+                  fontFamily = JetBrainsMonoFontFamily,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  textAlign = TextAlign.Center
+                )
+              }
+            }
+            else -> {
+              Text(
+                text = "CONNECTING TO SWARM & RESOLVING MAGNET METADATA…",
+                style = MaterialTheme.typography.labelMedium,
+                fontFamily = JetBrainsMonoFontFamily,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+              )
+            }
+          }
         }
       }
 
