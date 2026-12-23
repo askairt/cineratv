@@ -4,6 +4,47 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0] - 2026-12-23
+
+### Added
+
+- **Editorial UI/UX overhaul.** Replaced neon accents with 6 curated dark-room
+  palettes (*Criterion Brass*, *Velvet Matinee*, *Nordic Hi-Fi*, *Botanical
+  Slate*, *Swiss Terracotta*, *Leica Monochrome*), crisp zero-glow double-ring
+  TV focus, collapsible 64dp TV navigation rail, and a clean 58dp mobile bottom
+  bar with active-only pill highlights.
+- **Material You Dynamic Theme.** Added a **Dynamic colour (Material You)**
+  toggle in Settings → Appearance for Android 12+ devices with graceful fallback
+  to the curated palettes on older versions.
+- **Animated Home hero carousel.** Compact above-the-fold hero with Ken Burns
+  drift, 600ms backdrop crossfade, staggered typography reveal, and 7-second
+  auto-advance pills that pause on focus.
+- **Auto-play Detail trailers.** Detail pages resolve Cinemeta YouTube trailers
+  via NewPipeExtractor, crossfade into a full-bleed muted preview after a 1.5s
+  dwell, black out the backdrop during playback, pause automatically past 35%
+  scroll, and feature an interactive auto-hiding `PREVIEW` audio toggle.
+- **Cast portraits.** Detail Cast & Crew and Player X-Ray display rounded actor
+  portraits resolved from Cinemeta/CloudStream metadata or Wikipedia's public
+  API, with initials-monogram fallbacks.
+- **Prime Video X-Ray–style Trivia & Cast overlay.** Tap **X-Ray** in the player
+  HUD (or the translucent left-aligned `XRAY` trivia snippet when paused) to
+  browse cast portraits and episode/title production trivia without interrupting
+  playback.
+- **Default Audio & Subtitle languages.** Configure preferred audio and subtitle
+  languages in Settings → Player & Subtitles; the player automatically selects
+  matching embedded subtitles first (preferring full non-forced tracks) with
+  online subtitle fallback.
+- **Live subtitle preview** in Settings → Player & Subtitles, plus refreshed
+  Discover, Library, Add-ons Hub, and 5-category master-detail Settings screens.
+
+### Changed
+
+- **ExoPlayer P2P telemetry disabled by default** (can still be toggled on in
+  the player HUD).
+- **Landscape & TV layout polish** with `.clipToBounds()` on Home and Detail
+  heroes, responsive viewport-clamped hero heights, and compact `TV` card labels
+  on mobile so release years never truncate.
+
 ## [1.7.0] - 2026-12-19
 
 ### Added

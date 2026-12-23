@@ -19,8 +19,20 @@ streaming addons, and play — with a lean, gesture-driven player that works on 
 - **Gesture-first player** — double-tap to seek or play/pause, swipe for volume
   and brightness, and a compact bottom transport dock with audio/subtitle/screen
   mode/speed/episode settings.
-- **Customisable subtitles** — colour, size and background presets that persist,
-  with correct "Off" that also silences embedded captions.
+- **Editorial UI & Themes** — 6 non-neon dark-room palettes (*Criterion Brass*
+  through *Leica Monochrome*), optional Android 12+ Material You dynamic colour,
+  zero-glow double-ring TV focus, and an animated Home hero carousel.
+- **Auto-play Detail trailers & Cast portraits** — muted looping trailer
+  previews on Detail pages (with scroll-pause and an auto-hiding audio toggle),
+  plus actor portraits in Cast & Crew.
+- **Player X-Ray (Cast & Trivia)** — Prime Video–style translucent overlay in
+  the player showing cast portraits and production trivia (including
+  episode-specific trivia for series) without interrupting playback.
+- **Default Audio & Subtitle languages** — set preferred audio and subtitle
+  languages in Settings; the player auto-selects matching embedded subtitles
+  first, falling back to online subtitles.
+- **Customisable subtitles** — colour, size and background presets with a live
+  preview in Settings, and correct "Off" that also silences embedded captions.
 - **Configurable Home & Discover** — toggle Trending, Top Rated, New Releases,
   Kids and genre shelves in Settings → Home; choose a Trending or Random
   rotating hero banner; Discover has a Kids category and a source filter for
