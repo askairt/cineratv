@@ -29,6 +29,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.abs
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -48,8 +49,15 @@ object CloudStreamResolver {
   /** How many search hits are opened before giving up on a provider. */
   private const val MAX_CANDIDATES_TO_OPEN = 3
 
-  /** `yearScore` value assigned to an exact year match: nothing better can arrive. */
-  private const val YEAR_MATCH_SCORE = 3
+  /** Year bonus tiers; title match always dominates these. */
+  private const val YEAR_BONUS_EXACT = 1.0
+  private const val YEAR_BONUS_NEAR = 0.25
+
+  /** Minimum title match before a result may be opened or accepted. */
+  private const val MIN_TITLE_SCORE = 0.5
+
+  /** Below this bigram-overlap fallback, two titles are unrelated. */
+  private const val FUZZY_TITLE_MIN = 0.55
 
   data class ProviderHit(
     val providerName: String,
@@ -288,40 +296,50 @@ object CloudStreamResolver {
     val candidates = searchCandidates(api, title)
     if (candidates.isEmpty()) return@withContext emptyList()
 
-    // Rank on the search result alone, then confirm with the year shown on the
-    // provider's own detail page, which search results do not always carry.
+    // Rank on the search result alone, then confirm the provider's own detail
+    // page. A title match always outranks a year match: picking the first result
+    // with the right year is how "Up" used to land on "Up in the Air" (also 2009)
+    // and how a sequel could beat the film that was actually asked for.
     val shortlist = candidates
-      .map { it to nameScore(it.name, title) }
+      .map { it to titleScore(it.name, title) }
+      .filter { it.second >= MIN_TITLE_SCORE }
       .sortedByDescending { it.second }
       .take(MAX_CANDIDATES_TO_OPEN)
-      .filter { it.second >= 0.45 }
 
     if (shortlist.isEmpty()) return@withContext emptyList()
 
-    // Open candidates best-name-first and stop at the first exact year match.
+    // Open candidates best-name-first and stop at the first exact name + year
+    // match. A missing year is neutral rather than disqualifying: plenty of
+    // providers omit it, and the loaded title still has to match.
     // Opening all three pages in parallel (what this used to do) costs a slow
     // provider three round trips before the first link is even requested, and the
     // winner is nearly always the top hit, so one page is the common case.
-    val wantsYear = year.take(4).toIntOrNull() != null
+    val wantedYear = year.take(4).toIntOrNull()
     var best: LoadResponse? = null
-    var bestScore = Int.MIN_VALUE
+    var bestTitleScore = -1.0
+    var bestYearBonus = -1.0
     for ((candidate, _) in shortlist) {
       val response = withTimeoutOrNull(LOAD_TIMEOUT_MS) {
         runCatching { api.load(candidate.url) }.getOrNull()
       } ?: continue
-      val score = yearScore(response, year)
-      if (score > bestScore) {
+      val loadedName = response.name.takeIf { it.isNotBlank() } ?: candidate.name
+      val titleMatch = titleScore(loadedName, title)
+      if (titleMatch < MIN_TITLE_SCORE) continue
+      val yearBonus = yearMatchBonus(response.year, wantedYear) ?: continue
+      // A loose title match with no year to confirm it is too risky: this is
+      // how a sequel with missing metadata can masquerade as the original.
+      if (wantedYear != null && response.year == null && titleMatch < 0.8) continue
+      val better = titleMatch > bestTitleScore + 0.001 ||
+        (abs(titleMatch - bestTitleScore) <= 0.001 && yearBonus > bestYearBonus)
+      if (better) {
         best = response
-        bestScore = score
+        bestTitleScore = titleMatch
+        bestYearBonus = yearBonus
       }
-      if (score >= YEAR_MATCH_SCORE) break
-      // With no year to confirm against there is nothing left to disambiguate,
-      // so the best name match is the pick.
-      if (!wantsYear) break
+      if (titleMatch >= 0.999 && yearBonus >= YEAR_BONUS_EXACT) break
     }
 
     val chosen = best ?: return@withContext emptyList()
-    if (wantsYear && bestScore < 0) return@withContext emptyList()
 
     val data = episodeDataFor(chosen, season, episode) ?: return@withContext emptyList()
 
@@ -409,23 +427,94 @@ object CloudStreamResolver {
     } ?: emptyList()
   }
 
-  private fun nameScore(name: String, title: String): Double {
-    val a = normalise(name)
-    val b = normalise(title)
-    if (a == b) return 1.0
-    if (b.contains(a) || a.contains(b)) return 0.8
-    return similarity(a, b)
+  /**
+   * How well a provider title or loaded page name matches the requested title.
+   *
+   * Newer/older titles share prefixes ("Up" vs "Up in the Air", "Home Alone"
+   * vs "Home Alone 4"), so a plain substring check is too generous. Extra
+   * sequel markers are rejected outright; a single-word title must match
+   * exactly; and trailing "(1990)" / "1990" / release tags are ignored.
+   */
+  private fun titleScore(name: String, title: String): Double {
+    val candidateVariants = titleVariants(name)
+    val wantedVariants = titleVariants(title)
+    if (candidateVariants.any { it.isNotBlank() && it in wantedVariants }) return 1.0
+
+    val candidateTokens = titleTokens(name)
+    val wantedTokens = titleTokens(title)
+    if (candidateTokens.isEmpty() || wantedTokens.isEmpty()) return 0.0
+    if (candidateTokens == wantedTokens) return 1.0
+
+    // "Up" must never match "Up in the Air". Short, generic titles are too
+    // ambiguous to accept any extra words.
+    if (wantedTokens.size == 1) return 0.0
+
+    if (startsWithPhrase(candidateTokens, wantedTokens)) {
+      val extra = candidateTokens.drop(wantedTokens.size)
+      return scoreExtraTitleWords(extra, wantedTokens.size)
+    }
+    if (startsWithPhrase(wantedTokens, candidateTokens)) {
+      // The provider hit is only a prefix of the requested title, e.g. the
+      // original "Dune" for "Dune: Part Two". Not enough to trust.
+      return 0.35
+    }
+
+    val similarityScore = similarity(
+      candidateTokens.joinToString(" "),
+      wantedTokens.joinToString(" ")
+    )
+    return if (similarityScore >= FUZZY_TITLE_MIN) similarityScore else 0.0
   }
 
-  private fun yearScore(loaded: LoadResponse, year: String): Int {
-    val want = year.take(4).toIntOrNull() ?: return 0
-    val got = loaded.year ?: return 0
+  private fun scoreExtraTitleWords(extra: List<String>, titleWordCount: Int): Double {
+    if (extra.isEmpty()) return 1.0
+    val first = extra.first()
+    val looksLikeSequel = first.toIntOrNull() != null ||
+      first in SEQUEL_MARKERS
+    if (looksLikeSequel) return 0.35
+    if (extra.all { it.matches(YEAR_TOKEN) || it in RELEASE_TAGS }) return 0.85
+    return if (titleWordCount < 2) 0.25 else 0.6
+  }
+
+  private fun yearMatchBonus(loadedYear: Int?, wantedYear: Int?): Double? {
+    if (wantedYear == null) return 0.0
+    if (loadedYear == null) return 0.0
     return when {
-      got == want -> 3
-      kotlin.math.abs(got - want) == 1 -> 1
-      else -> -2
+      loadedYear == wantedYear -> YEAR_BONUS_EXACT
+      abs(loadedYear - wantedYear) <= 1 -> YEAR_BONUS_NEAR
+      else -> null
     }
   }
+
+  private fun startsWithPhrase(tokens: List<String>, prefix: List<String>): Boolean =
+    tokens.size >= prefix.size && tokens.take(prefix.size) == prefix
+
+  private fun titleVariants(value: String): Set<String> = buildSet {
+    add(normalise(value))
+    add(normalise(TRAILING_BRACKET_YEAR.replace(value, "")))
+  }.filterTo(mutableSetOf()) { it.isNotBlank() }
+
+  private fun titleTokens(value: String): List<String> {
+    val cleaned = TRAILING_BRACKET_YEAR.replace(value, "")
+    val tokens = normalise(cleaned).split(' ').filter { it.isNotBlank() }
+    return if (tokens.firstOrNull() == "the" && tokens.size > 1) tokens.drop(1) else tokens
+  }
+
+  private val TRAILING_BRACKET_YEAR =
+    Regex("""\s*[\(\[]\s*(?:19|20)\d{2}\s*[\)\]]\s*$""")
+
+  private val YEAR_TOKEN = Regex("""(?:19|20)\d{2}""")
+
+  private val SEQUEL_MARKERS = setOf(
+    "part", "chapter", "episode", "season", "volume", "vol",
+    "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"
+  )
+
+  private val RELEASE_TAGS = setOf(
+    "hd", "full", "movie", "film", "sub", "subs", "subindo", "indo",
+    "indonesia", "english", "dub", "dubbed", "nonton", "download",
+    "streaming", "watch", "online"
+  )
 
   /** Which provider payload to hand `loadLinks` for the requested episode. */
   private fun episodeDataFor(loaded: LoadResponse, season: Int?, episode: Int?): String? =

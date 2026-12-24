@@ -17,8 +17,8 @@ android {
     targetSdk = 36
     // Bump on each release. CI overrides versionName from the git tag and
     // versionCode can be overridden with -PversionCode=N.
-    versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 17
-    versionName = (project.findProperty("versionName") as String?) ?: "1.9.1"
+    versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 18
+    versionName = (project.findProperty("versionName") as String?) ?: "1.9.2"
 
     // Optional build-time Simkl client_id. Empty by default: users can paste
     // their own free Simkl developer key in Settings > Sync & Accounts.
