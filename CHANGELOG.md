@@ -4,6 +4,24 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [261224-10] - 2026-12-24
+
+### Fixed
+
+- **Dubbindo and other CS3 year-suffixed titles.** Four-digit release years in
+  provider titles such as `Home Alone (1990) Dubbing Indonesia` are no longer
+  mistaken for sequel numbers, and `dubbing` is recognized as a release tag.
+  Dubbindo now appears in the Sources picker again and resolves Home Alone 1990
+  correctly.
+
+### Changed
+
+- **Date-based release versioning.** Releases now use `versionName` `YYMMDD-XX`,
+  `versionCode` `YYMMDDXX`, and tags `vYYMMDD-XX`. **Android Release CI** can be
+  run manually with an optional `custom_version` override, or triggered by a
+  `v*` tag, and publishes artifacts named
+  `CineraTV-v<version>-release.apk` / `.aab`.
+
 ## [1.9.2] - 2026-12-24
 
 ### Fixed

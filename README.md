@@ -122,10 +122,15 @@ platform 36.
 
 Release builds are signed from either:
 
-1. **GitHub Actions** (automatic, for every `v*` tag) — the workflow decodes the
-   `KEYSTORE_BASE64` secret into a temporary keystore and signs with the
-   `STORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD` secrets, then publishes a
-   release with the signed phone APK, App Bundle and TV receiver APK.
+1. **GitHub Actions** — run **Android Release CI** from the Actions tab (optionally
+   passing `custom_version` as `YYMMDD-XX`) or push a `v*` tag. The workflow
+   computes `versionName` as `YYMMDD-XX` (current UTC date plus a random 2-digit
+   suffix when triggered manually) and `versionCode` as `YYMMDDXX`, decodes the
+   `KEYSTORE_BASE64` secret into a temporary keystore, and signs with the
+   `STORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD` secrets. It publishes
+   `CineraTV-v<version>-release.apk`, `CineraTV-v<version>-release.aab` and
+   `CineraTV-Receiver-v<version>-release.apk` and uses the matching
+   `## [YYMMDD-XX]` section from `CHANGELOG.md` as release notes.
 2. **Locally** — put a `release-keystore.jks` in the project root and a
    `keystore.properties` next to it (both gitignored):
 

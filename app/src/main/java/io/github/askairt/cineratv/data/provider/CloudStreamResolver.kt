@@ -469,7 +469,7 @@ object CloudStreamResolver {
   private fun scoreExtraTitleWords(extra: List<String>, titleWordCount: Int): Double {
     if (extra.isEmpty()) return 1.0
     val first = extra.first()
-    val looksLikeSequel = first.toIntOrNull() != null ||
+    val looksLikeSequel = (first.toIntOrNull() != null && !first.matches(YEAR_TOKEN)) ||
       first in SEQUEL_MARKERS
     if (looksLikeSequel) return 0.35
     if (extra.all { it.matches(YEAR_TOKEN) || it in RELEASE_TAGS }) return 0.85
@@ -512,7 +512,7 @@ object CloudStreamResolver {
 
   private val RELEASE_TAGS = setOf(
     "hd", "full", "movie", "film", "sub", "subs", "subindo", "indo",
-    "indonesia", "english", "dub", "dubbed", "nonton", "download",
+    "indonesia", "english", "dub", "dubbed", "dubbing", "nonton", "download",
     "streaming", "watch", "online"
   )
 

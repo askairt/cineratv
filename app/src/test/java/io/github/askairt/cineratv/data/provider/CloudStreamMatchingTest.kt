@@ -116,6 +116,36 @@ class CloudStreamMatchingTest {
     assertEquals(listOf("https://cdn.example/home-alone.mp4"), result.mapNotNull { it.url })
   }
 
+  @Test
+  fun `year and dubbing suffixes in Dubbindo-style titles still match`() = runTest {
+    val api = FakeApi()
+    api.entries = listOf(
+      api.movieSearch(
+        "Home Alone 4: Taking Back the House (2002) Dubbing Indonesia",
+        "https://provider.example/ha4"
+      ) to api.movieLoad(
+        "Home Alone 4: Taking Back the House (2002) Dubbing Indonesia",
+        "https://provider.example/ha4",
+        year = 2002,
+        dataUrl = "https://cdn.example/ha4.mp4"
+      ),
+      api.movieSearch(
+        "Home Alone (1990) Dubbing Indonesia",
+        "https://provider.example/ha"
+      ) to api.movieLoad(
+        "Home Alone (1990) Dubbing Indonesia",
+        "https://provider.example/ha",
+        year = 1990,
+        dataUrl = "https://cdn.example/home-alone.mp4"
+      )
+    )
+
+    val result = resolve(api, "Home Alone", "1990")
+
+    assertEquals(listOf("https://cdn.example/home-alone.mp4"), result.mapNotNull { it.url })
+    assertEquals(listOf("https://provider.example/ha"), api.loaded)
+  }
+
   private suspend fun resolve(
     api: FakeApi,
     title: String,

@@ -15,10 +15,9 @@ android {
     applicationId = "io.github.askairt.cineratv"
     minSdk = 23
     targetSdk = 36
-    // Bump on each release. CI overrides versionName from the git tag and
-    // versionCode can be overridden with -PversionCode=N.
-    versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 18
-    versionName = (project.findProperty("versionName") as String?) ?: "1.9.2"
+    // CI overrides these with YYMMDD-XX / YYMMDDXX for each release.
+    versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 26122410
+    versionName = (project.findProperty("versionName") as String?) ?: "261224-10"
 
     // Optional build-time Simkl client_id. Empty by default: users can paste
     // their own free Simkl developer key in Settings > Sync & Accounts.
