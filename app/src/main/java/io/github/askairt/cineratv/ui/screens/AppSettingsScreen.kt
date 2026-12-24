@@ -111,6 +111,7 @@ import io.github.askairt.cineratv.ui.viewmodel.AddonsUiState
 import io.github.askairt.cineratv.ui.viewmodel.CastViewModel
 
 private enum class SettingsCategory(val label: String, val tag: String) {
+  KIDS_MODE("Kids Mode", "settings_category_kids"),
   APPEARANCE_HOME("Appearance & Home", "settings_category_appearance"),
   STREAMLENS("StreamLens & Filters", "settings_category_streamlens"),
   PLAYER_SUBTITLES("Player & Subtitles", "settings_category_player"),
@@ -327,6 +328,10 @@ private fun SettingsContentPane(
     )
 
     when (category) {
+      SettingsCategory.KIDS_MODE -> {
+        KidsModeSettingsCard()
+      }
+
       SettingsCategory.APPEARANCE_HOME -> {
         // Mode + 6 editorial palette swatch cards
         SettingsCard(title = "Appearance", tag = "settings_appearance_card") {
@@ -1188,7 +1193,7 @@ private fun HomeShelfToggle(
 }
 
 @Composable
-private fun SettingsCard(
+internal fun SettingsCard(
   title: String,
   tag: String,
   content: @Composable () -> Unit

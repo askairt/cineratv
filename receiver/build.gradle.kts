@@ -12,8 +12,8 @@ android {
     applicationId = "io.github.askairt.cineratv.receiver"
     minSdk = 23
     targetSdk = 36
-    versionCode = (project.findProperty("receiverVersionCode") as String?)?.toIntOrNull() ?: 26122473
-    versionName = (project.findProperty("receiverVersionName") as String?) ?: "261224-73"
+    versionCode = (project.findProperty("receiverVersionCode") as String?)?.toIntOrNull() ?: 26122442
+    versionName = (project.findProperty("receiverVersionName") as String?) ?: "261224-42"
   }
 
   signingConfigs {

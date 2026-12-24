@@ -37,6 +37,9 @@ streaming addons, and play — with a lean, gesture-driven player that works on 
   Kids and genre shelves in Settings → Home; choose a Trending or Random
   rotating hero banner; Discover has a Kids category and a source filter for
   installed CloudStream plugins.
+- **Kids Mode / parental lock** — a 4-digit PIN locks Home to the Kids shelf,
+  restricts Discover and search to Family & Animation, hides Library/Add-ons and
+  CS3 provider browsing, and can optionally switch on at every launch.
 - **Plugin browsing** — pick an installed CloudStream plugin in Discover to
   browse its own catalogue, open its title detail page, and resolve only that
   plugin's links.

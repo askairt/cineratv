@@ -10,6 +10,7 @@ import io.github.askairt.cineratv.data.provider.ProviderPrefs
 import io.github.askairt.cineratv.data.repository.CineraRepository
 import io.github.askairt.cineratv.data.settings.ThemePrefs
 import io.github.askairt.cineratv.data.settings.HomePrefs
+import io.github.askairt.cineratv.data.settings.KidsModePrefs
 import io.github.askairt.cineratv.data.settings.OnboardingPrefs
 import io.github.askairt.cineratv.data.settings.PlayerPrefs
 import io.github.askairt.cineratv.data.settings.SimklPrefs
@@ -32,6 +33,7 @@ class AppContainer(context: Context) {
     // without a flash of the default dark theme.
     ThemePrefs.attach(appContext)
     HomePrefs.attach(appContext)
+    KidsModePrefs.attach(appContext)
     PlayerPrefs.attach(appContext)
     OnboardingPrefs.attach(appContext)
     SimklPrefs.attach(appContext)

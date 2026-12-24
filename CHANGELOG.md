@@ -4,6 +4,21 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [261224-42] - 2026-12-24
+
+### Added
+
+- **Kids Mode / parental lock.** Settings → Kids Mode sets a 4-digit PIN
+  (stored hashed) and can be enabled, exited or PIN-changed only with that PIN.
+  An optional **Start in Kids Mode** toggle enables it on every launch.
+- **Locked content surface.** While Kids Mode is on, Home shows only the Kids
+  shelf (Continue Watching, Up Next and Because You Watched are hidden),
+  Discover is forced to the Kids category with provider switching hidden, and
+  search returns only Family & Animation catalog titles. Library, Add-ons and
+  CS3 provider browsing are hidden and blocked.
+- **Exit banners.** Home and Discover show a Kids Mode banner with an Exit
+  button that requires the PIN.
+
 ## [261224-73] - 2026-12-24
 
 ### Added

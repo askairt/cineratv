@@ -14,10 +14,12 @@ import io.github.askairt.cineratv.data.network.StremioProtocolClient
 import io.github.askairt.cineratv.data.provider.CloudStreamResolver
 import io.github.askairt.cineratv.data.provider.ProviderHealthStore
 import io.github.askairt.cineratv.data.settings.HomePrefs
+import io.github.askairt.cineratv.data.settings.KidsModePrefs
 import io.github.askairt.cineratv.model.AddonDirectoryItem
 import io.github.askairt.cineratv.model.AddonManifest
 import io.github.askairt.cineratv.model.CINEMETA_BASE_URL
 import io.github.askairt.cineratv.model.CatalogShelf
+import io.github.askairt.cineratv.model.DiscoverFilters
 import io.github.askairt.cineratv.model.MediaDetail
 import io.github.askairt.cineratv.model.MediaItem
 import io.github.askairt.cineratv.model.MediaType
@@ -137,6 +139,15 @@ class CineraRepository(
   }
 
   suspend fun loadHomeShelves(): List<CatalogShelf> = coroutineScope {
+    if (KidsModePrefs.isEnabled) {
+      val kids = buildMixedGenreShelf(
+        id = "kids",
+        title = "Kids",
+        subtitle = "Family & animation picks",
+        genres = listOf("Family", "Animation")
+      )
+      return@coroutineScope listOfNotNull(kids)
+    }
     val settings = HomePrefs.settings.value
     val openCinemaShelf = CatalogShelf(
       id = "open_cinema",
@@ -316,38 +327,43 @@ class CineraRepository(
   ): Result<List<MediaItem>> {
     val cleanQuery = query.trim()
     val selectedGenre = genre?.takeIf { it.isNotBlank() && it != "All" }
-    if (!provider.isNullOrBlank()) {
+    val kidsMode = KidsModePrefs.isEnabled
+    val effectiveGenre = if (kidsMode) "Kids" else selectedGenre
+    val effectiveProvider = if (kidsMode) null else provider
+    if (!effectiveProvider.isNullOrBlank()) {
       return CloudStreamResolver.providerCatalog(
-        providerName = provider,
+        providerName = effectiveProvider,
         query = cleanQuery,
         wantSeries = type == MediaType.SERIES,
         page = providerPage
       )
     }
-    if (cleanQuery.isBlank() && selectedGenre == "Kids") {
+    if (effectiveGenre == "Kids") {
       return runCatching {
+        val pageSkip = if (cleanQuery.isBlank()) skip else 0
         val family = protocolClient.fetchCatalog(
           CINEMETA_BASE_URL,
           type,
           "top",
           genre = "Family",
-          skip = skip
+          skip = pageSkip
         ).getOrDefault(emptyList())
         val animation = protocolClient.fetchCatalog(
           CINEMETA_BASE_URL,
           type,
           "top",
           genre = "Animation",
-          skip = skip
+          skip = pageSkip
         ).getOrDefault(emptyList())
         val combined = (family + animation)
           .distinctBy { it.id }
+          .filter { cleanQuery.isBlank() || DiscoverFilters.matchesQuery(it, cleanQuery) }
           .sortedByDescending { it.imdbRating.toFloatOrNull() ?: 0f }
-        if (combined.isEmpty()) error("No titles found for Kids")
+        if (combined.isEmpty() && cleanQuery.isBlank()) error("No titles found for Kids")
         combined
       }
     }
-    val openMatches = if (type == MediaType.MOVIE && genre == null) {
+    val openMatches = if (type == MediaType.MOVIE && effectiveGenre == null) {
       OpenCinemaCatalog.search(cleanQuery)
     } else {
       emptyList()
@@ -358,7 +374,7 @@ class CineraRepository(
       type = type,
       catalogId = "top",
       searchQuery = cleanQuery.takeIf { it.isNotBlank() },
-      genre = selectedGenre,
+      genre = effectiveGenre,
       skip = skip.takeIf { cleanQuery.isBlank() }
     )
 

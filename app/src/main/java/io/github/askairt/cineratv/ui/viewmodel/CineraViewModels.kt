@@ -30,6 +30,7 @@ import io.github.askairt.cineratv.data.provider.ProviderRepo
 import io.github.askairt.cineratv.data.repository.CineraRepository
 import io.github.askairt.cineratv.data.settings.HeroMode
 import io.github.askairt.cineratv.data.settings.HomePrefs
+import io.github.askairt.cineratv.data.settings.KidsModePrefs
 import io.github.askairt.cineratv.data.settings.SimklPrefs
 import io.github.askairt.cineratv.data.stream.StreamLens
 import io.github.askairt.cineratv.data.sync.SimklSyncManager
@@ -122,6 +123,9 @@ class HomeViewModel(
     refresh()
     viewModelScope.launch {
       HomePrefs.settings.drop(1).collect { refresh() }
+    }
+    viewModelScope.launch {
+      KidsModePrefs.settings.drop(1).collect { refresh() }
     }
   }
 
@@ -237,7 +241,7 @@ class HomeViewModel(
 
   private fun loadPersonalized() {
     personalizedJob?.cancel()
-    if (!HomePrefs.settings.value.showPersonalized) {
+    if (!HomePrefs.settings.value.showPersonalized || KidsModePrefs.isEnabled) {
       _uiState.update {
         it.copy(becauseYouWatched = null, upNext = emptyList(), isLoadingPersonalized = false)
       }
@@ -360,6 +364,14 @@ class DiscoverViewModel(
 
   fun selectProvider(provider: String?) {
     _uiState.update { it.copy(selectedProvider = provider) }
+    loadCatalog()
+  }
+
+  /** Locks Discover to the Kids category and clears any provider source. */
+  fun enterKidsMode() {
+    val state = _uiState.value
+    if (state.selectedGenre == "Kids" && state.selectedProvider == null) return
+    _uiState.update { it.copy(selectedGenre = "Kids", selectedProvider = null) }
     loadCatalog()
   }
 

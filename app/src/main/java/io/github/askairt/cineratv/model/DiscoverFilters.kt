@@ -17,6 +17,14 @@ object DiscoverFilters {
   fun ratingOf(item: MediaItem): Float =
     item.imdbRating.toFloatOrNull() ?: 0f
 
+  /** True when every word of [query] appears in the title (Kids search). */
+  fun matchesQuery(item: MediaItem, query: String): Boolean {
+    val words = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
+    if (words.isEmpty()) return true
+    val title = item.title.lowercase()
+    return words.all { title.contains(it) }
+  }
+
   fun apply(
     items: List<MediaItem>,
     yearStart: Int?,

@@ -89,6 +89,7 @@ import io.github.askairt.cineratv.ui.theme.CinemaOutline
 import io.github.askairt.cineratv.ui.theme.CinemaSurfaceHigh
 import io.github.askairt.cineratv.ui.theme.ProjectorAmber
 import io.github.askairt.cineratv.ui.viewmodel.HomeViewModel
+import io.github.askairt.cineratv.data.settings.KidsModePrefs
 import kotlinx.coroutines.delay
 
 @Composable
@@ -102,6 +103,8 @@ fun HomeScreen(
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val continueWatching by viewModel.continueWatching.collectAsStateWithLifecycle()
   val libraryItems by viewModel.libraryItems.collectAsStateWithLifecycle()
+  val kidsSettings by KidsModePrefs.settings.collectAsStateWithLifecycle()
+  val kidsMode = kidsSettings.enabled
 
   val horizontalPadding = if (isWideLayout) 28.dp else 16.dp
   val cardWidth = if (isWideLayout) 128.dp else 108.dp
@@ -131,6 +134,14 @@ fun HomeScreen(
     contentPadding = PaddingValues(bottom = 40.dp),
     verticalArrangement = Arrangement.spacedBy(20.dp)
   ) {
+    if (kidsMode) {
+      item(key = "kids_mode_banner") {
+        KidsModeExitBanner(
+          text = "Kids Mode: Family & Animation only",
+          tagPrefix = "home"
+        )
+      }
+    }
     // 1. Compact animated hero carousel (top 5 titles, 7s cycle, paused on focus)
     item(key = "hero_banner") {
       FeaturedHeroBanner(
@@ -176,7 +187,7 @@ fun HomeScreen(
     }
 
     // 2. Continue Watching Shelf — 212 x 119 cards, 3dp progress bar
-    if (continueWatching.isNotEmpty()) {
+    if (continueWatching.isNotEmpty() && !kidsMode) {
       item(key = "continue_watching_shelf") {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           ShelfHeader(
@@ -224,7 +235,7 @@ fun HomeScreen(
       }
     }
 
-    if (uiState.upNext.isNotEmpty()) {
+    if (uiState.upNext.isNotEmpty() && !kidsMode) {
       item(key = "up_next_shelf") {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           ShelfHeader(
@@ -246,7 +257,7 @@ fun HomeScreen(
       }
     }
 
-    if (uiState.becauseYouWatched != null) {
+    if (uiState.becauseYouWatched != null && !kidsMode) {
       val shelf = uiState.becauseYouWatched!!
       item(key = "because_you_watched_shelf") {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -46,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,6 +73,7 @@ import io.github.askairt.cineratv.model.MediaType
 import io.github.askairt.cineratv.model.PlaybackRequest
 import io.github.askairt.cineratv.model.DiscoverFilters
 import io.github.askairt.cineratv.model.DiscoverSort
+import io.github.askairt.cineratv.data.settings.KidsModePrefs
 import io.github.askairt.cineratv.ui.components.CinemaChip
 import io.github.askairt.cineratv.ui.components.ContinueWatchingCard
 import io.github.askairt.cineratv.ui.components.MediaPosterCard
@@ -122,6 +124,8 @@ fun DiscoverScreen(
   onToggleLibrary: ((MediaItem) -> Unit)? = null
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
+  val kidsSettings by KidsModePrefs.settings.collectAsStateWithLifecycle()
+  val kidsMode = kidsSettings.enabled
   val pad = if (isWideLayout) 28.dp else 16.dp
   var providerMenuExpanded by remember { mutableStateOf(false) }
   var sortMode by rememberSaveable { mutableStateOf(DiscoverSort.POPULAR.name) }
@@ -141,6 +145,10 @@ fun DiscoverScreen(
       minRating = minRating.min,
       sort = sort
     )
+  }
+
+  LaunchedEffect(kidsMode) {
+    if (kidsMode) viewModel.enterKidsMode()
   }
 
   val openItem: (MediaItem) -> Unit = { media ->
@@ -195,7 +203,7 @@ fun DiscoverScreen(
           ) {
             if (state.query.isEmpty()) {
               Text(
-                text = "Search movies or TV shows…",
+                text = if (kidsMode) "Search Family & Animation titles…" else "Search movies or TV shows…",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -252,6 +260,7 @@ fun DiscoverScreen(
         }
       }
 
+      if (!kidsMode) {
       Box {
         Surface(
           modifier = Modifier
@@ -360,6 +369,7 @@ fun DiscoverScreen(
           }
         }
       }
+      }
     }
 
     // Single-row 34dp filter ribbon: type + genre + sort chips
@@ -391,16 +401,29 @@ fun DiscoverScreen(
           dense = true
         )
       }
-      items(viewModel.genres, key = { "genre_$it" }) { genre ->
-        val genreEnabled = state.selectedProvider == null
-        CinemaChip(
-          label = genre,
-          selected = genreEnabled && state.selectedGenre == genre && state.query.isBlank(),
-          onClick = { if (genreEnabled) viewModel.selectGenre(genre) },
-          tag = "discover_genre_${genre.lowercase()}",
-          compact = true,
-          dense = true
-        )
+      if (kidsMode) {
+        item(key = "genre_kids") {
+          CinemaChip(
+            label = "Kids",
+            selected = true,
+            onClick = { },
+            tag = "discover_genre_kids",
+            compact = true,
+            dense = true
+          )
+        }
+      } else {
+        items(viewModel.genres, key = { "genre_$it" }) { genre ->
+          val genreEnabled = state.selectedProvider == null
+          CinemaChip(
+            label = genre,
+            selected = genreEnabled && state.selectedGenre == genre && state.query.isBlank(),
+            onClick = { if (genreEnabled) viewModel.selectGenre(genre) },
+            tag = "discover_genre_${genre.lowercase()}",
+            compact = true,
+            dense = true
+          )
+        }
       }
       item(key = "year_cycle") {
         CinemaChip(
@@ -445,6 +468,13 @@ fun DiscoverScreen(
     }
 
     Spacer(Modifier.height(4.dp))
+
+    if (kidsMode) {
+      KidsModeExitBanner(
+        text = "Kids Mode: Family & Animation only",
+        tagPrefix = "discover"
+      )
+    }
 
     when {
       state.isLoading -> {

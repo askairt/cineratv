@@ -70,6 +70,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import io.github.askairt.cineratv.R
 import io.github.askairt.cineratv.di.AppContainer
+import io.github.askairt.cineratv.data.settings.KidsModePrefs
 import io.github.askairt.cineratv.data.settings.OnboardingPrefs
 import io.github.askairt.cineratv.model.MediaType
 import io.github.askairt.cineratv.model.PlaybackRequest
@@ -159,6 +160,8 @@ fun CineraApp(
   val playerViewModel: PlayerViewModel = viewModel(factory = factory)
   val castViewModel: CastViewModel = viewModel(factory = factory)
   val castState by castViewModel.uiState.collectAsStateWithLifecycle()
+  val kidsSettings by KidsModePrefs.settings.collectAsStateWithLifecycle()
+  val kidsMode = kidsSettings.enabled
 
   val navController = rememberNavController()
   val backStackEntry by navController.currentBackStackEntryAsState()
@@ -185,6 +188,24 @@ fun CineraApp(
       launchSingleTop = true
       restoreState = true
     }
+  }
+
+  LaunchedEffect(kidsSettings.startInKidsMode, kidsSettings.hasPin) {
+    if (kidsSettings.startInKidsMode && kidsSettings.hasPin && !kidsSettings.enabled) {
+      KidsModePrefs.setEnabled(true)
+    }
+  }
+  LaunchedEffect(kidsMode, currentRoute) {
+    if (kidsMode && (currentRoute == ROUTE_LIBRARY || currentRoute == ROUTE_ADDONS)) {
+      navigateTopLevel(ROUTE_HOME)
+    }
+  }
+  val visibleDestinations = if (kidsMode) {
+    TopDestinations.filter {
+      it.route == ROUTE_HOME || it.route == ROUTE_DISCOVER || it.route == ROUTE_SETTINGS
+    }
+  } else {
+    TopDestinations
   }
 
   // Handle external magnet:? intents directly into built-in player
@@ -256,7 +277,7 @@ fun CineraApp(
     // Real screen width, not the scaled dp space: the theme shrinks dp on phones,
     // which would otherwise drag a 600dp tablet toward the 680dp breakpoint.
     val isWideLayout = LocalUiMetrics.current.widthDp >= 680
-    val showBottomBar = !isFullscreenRoute && !isWideLayout && TopDestinations.any { it.route == currentRoute }
+    val showBottomBar = !isFullscreenRoute && !isWideLayout && visibleDestinations.any { it.route == currentRoute }
     val showLeftRail = !isFullscreenRoute && isWideLayout
     val showMiniCastBar = !isFullscreenRoute && castState.session != null
 
@@ -277,6 +298,7 @@ fun CineraApp(
           if (showBottomBar) {
             CineraBottomBar(
               currentRoute = currentRoute,
+              destinations = visibleDestinations,
               onSelectRoute = ::navigateTopLevel
             )
           }
@@ -291,6 +313,7 @@ fun CineraApp(
         if (showLeftRail) {
           TvCinemaNavRail(
             currentRoute = currentRoute,
+            destinations = visibleDestinations,
             onSelectRoute = ::navigateTopLevel
           )
         }
@@ -474,6 +497,7 @@ private fun CineraNavHost(
 @Composable
 private fun CineraBottomBar(
   currentRoute: String,
+  destinations: List<NavDestinationItem>,
   onSelectRoute: (String) -> Unit
 ) {
   Column(
@@ -496,7 +520,7 @@ private fun CineraBottomBar(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-      TopDestinations.forEach { dest ->
+      destinations.forEach { dest ->
         val selected = currentRoute == dest.route
         val itemShape = RoundedCornerShape(14.dp)
         val interactionSource = remember { MutableInteractionSource() }
@@ -560,6 +584,7 @@ private fun CineraBottomBar(
 @Composable
 private fun TvCinemaNavRail(
   currentRoute: String,
+  destinations: List<NavDestinationItem>,
   onSelectRoute: (String) -> Unit
 ) {
   var expanded by remember { mutableStateOf(false) }
@@ -587,7 +612,7 @@ private fun TvCinemaNavRail(
 
       Spacer(Modifier.height(8.dp))
 
-      TopDestinations.forEach { dest ->
+      destinations.forEach { dest ->
         val selected = currentRoute == dest.route
         val interactionSource = remember { MutableInteractionSource() }
         val isFocused by interactionSource.collectIsFocusedAsState()

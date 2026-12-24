@@ -1,6 +1,8 @@
 package io.github.askairt.cineratv.model
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DiscoverFiltersTest {
@@ -78,5 +80,13 @@ class DiscoverFiltersTest {
       sort = DiscoverSort.RATING
     )
     assertEquals(listOf("b", "a", "c", "d"), result.map { it.id })
+  }
+
+  @Test
+  fun `kids search matches all query words in the title`() {
+    assertTrue(DiscoverFilters.matchesQuery(items[0], "alpha"))
+    assertTrue(DiscoverFilters.matchesQuery(items[0], "ALPHA"))
+    assertFalse(DiscoverFilters.matchesQuery(items[0], "alpha beta"))
+    assertTrue(DiscoverFilters.matchesQuery(items[0], "  "))
   }
 }
