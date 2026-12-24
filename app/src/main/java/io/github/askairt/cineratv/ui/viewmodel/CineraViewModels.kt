@@ -23,6 +23,8 @@ import io.github.askairt.cineratv.data.provider.CloudStreamResolver
 import io.github.askairt.cineratv.data.provider.LinkCache
 import io.github.askairt.cineratv.data.provider.ProviderCatalog
 import io.github.askairt.cineratv.data.provider.ProviderEntry
+import io.github.askairt.cineratv.data.provider.ProviderHealth
+import io.github.askairt.cineratv.data.provider.ProviderHealthStore
 import io.github.askairt.cineratv.data.provider.ProviderPrefs
 import io.github.askairt.cineratv.data.provider.ProviderRepo
 import io.github.askairt.cineratv.data.repository.CineraRepository
@@ -44,6 +46,7 @@ import io.github.askairt.cineratv.model.HomeUpNextItem
 import io.github.askairt.cineratv.model.MediaDetail
 import io.github.askairt.cineratv.model.MediaItem
 import io.github.askairt.cineratv.model.MediaType
+import io.github.askairt.cineratv.model.ProviderReport
 import io.github.askairt.cineratv.model.PlaybackRequest
 import io.github.askairt.cineratv.model.StreamKind
 import io.github.askairt.cineratv.model.StreamQueryState
@@ -874,6 +877,8 @@ data class AddonsUiState(
   val providerQuery: String = "",
   /** How many available providers are currently materialised in the UI. */
   val providerPageSize: Int = 40,
+  /** Provider currently running the lightweight Test action on the Sources screen. */
+  val providerTestingName: String? = null,
   // Stream picker limits
   /** Empty means the user has not restricted quality; UI shows all chips on. */
   val allowedQualities: Set<String> = emptySet(),
@@ -916,6 +921,8 @@ class AddonsAndMagnetViewModel(
 
   val recentStreams: StateFlow<List<RecentStreamEntity>> = repository.recentStreams
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val providerHealth: StateFlow<Map<String, ProviderHealth>> = ProviderHealthStore.health
 
   private var simklPollJob: Job? = null
 
@@ -1614,6 +1621,16 @@ class AddonsAndMagnetViewModel(
     }
   }
 
+  /** Runs a real provider search for "Home" and records the result in the health store. */
+  fun testProvider(providerName: String) {
+    if (_uiState.value.providerTestingName != null) return
+    _uiState.update { it.copy(providerTestingName = providerName) }
+    viewModelScope.launch {
+      runCatching { CloudStreamResolver.testProvider(providerName) }
+      _uiState.update { it.copy(providerTestingName = null) }
+    }
+  }
+
   // --- Stream picker limits ---
 
   /**
@@ -1693,6 +1710,7 @@ data class PlayerUiState(
   /** Sources for the title/episode currently playing, shown in the player drawer. */
   val watchStreams: List<StreamSource> = emptyList(),
   val watchStreamErrors: List<String> = emptyList(),
+  val watchProviderReports: List<ProviderReport> = emptyList(),
   val isLoadingWatchStreams: Boolean = false,
   val watchStreamsDone: Boolean = false,
   /** Media/episode id the drawer list belongs to, so a new title starts clean. */
@@ -1801,6 +1819,7 @@ class PlayerViewModel(
           watchStreams = if (sameTarget) current.watchStreams else emptyList(),
           watchStreamsKey = if (sameTarget) current.watchStreamsKey else null,
           watchStreamsDone = sameTarget && current.watchStreamsDone,
+          watchProviderReports = if (sameTarget) current.watchProviderReports else emptyList(),
           activeStreamId = resolvedActive
             ?: inferActiveStreamId(current.watchStreams, request)
         )
@@ -2056,6 +2075,7 @@ class PlayerViewModel(
           it.copy(
             watchStreams = snapshot.streams,
             watchStreamErrors = snapshot.errors,
+            watchProviderReports = snapshot.providerReports,
             isLoadingWatchStreams = !snapshot.finished,
             watchStreamsDone = snapshot.finished
           )

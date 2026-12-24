@@ -23,6 +23,8 @@ import io.github.askairt.cineratv.model.EpisodeItem
 import io.github.askairt.cineratv.model.MediaDetail
 import io.github.askairt.cineratv.model.MediaItem
 import io.github.askairt.cineratv.model.MediaType
+import io.github.askairt.cineratv.model.ProviderOutcome
+import io.github.askairt.cineratv.model.ProviderReport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -65,6 +67,11 @@ object CloudStreamResolver {
     val error: String? = null
   )
 
+  data class ProviderResolution(
+    val streams: List<StreamSource>,
+    val report: ProviderReport
+  )
+
   /**
    * Queries every enabled provider in parallel. One provider failing or hanging is
    * reported per provider and never takes the other results down with it.
@@ -94,6 +101,52 @@ object CloudStreamResolver {
   /** Enabled plugin names, for the Discover source filter. */
   fun enabledProviderNames(): List<String> =
     enabledProviders().map { it.name }.filter { it.isNotBlank() }.distinct().sorted()
+
+  /** All loaded providers, including disabled ones, for the health screen. */
+  fun allProviderNames(): List<String> =
+    APIHolder.apis.map { it.name }.filter { it.isNotBlank() }.distinct().sorted()
+
+  /**
+   * Lightweight provider check used by the health screen. It runs a real
+   * provider search for "Home" and records the result; it does not extract links.
+   */
+  suspend fun testProvider(providerName: String): ProviderReport = withContext(Dispatchers.IO) {
+    val startedNs = System.nanoTime()
+    val api = APIHolder.apis.firstOrNull { it.name == providerName }
+    if (api == null) {
+      val report = ProviderReport(
+        providerName = providerName,
+        outcome = ProviderOutcome.ERROR,
+        message = "Provider is not loaded",
+        durationMs = 0L
+      )
+      ProviderHealthStore.record(report)
+      return@withContext report
+    }
+    val startedSearch = System.nanoTime()
+    val hits = searchCandidates(api, "Home")
+    val searchMs = (System.nanoTime() - startedSearch) / 1_000_000L
+    val outcome = when {
+      hits.isNotEmpty() -> ProviderOutcome.SUCCESS
+      searchMs >= SEARCH_TIMEOUT_MS - 500L -> ProviderOutcome.TIMEOUT
+      else -> ProviderOutcome.NO_SEARCH_RESULTS
+    }
+    val message = when (outcome) {
+      ProviderOutcome.SUCCESS -> "Test search returned ${hits.size} result(s) for \"Home\""
+      ProviderOutcome.TIMEOUT -> "Test search timed out after ${SEARCH_TIMEOUT_MS / 1000}s"
+      else -> "Test search for \"Home\" returned no results"
+    }
+    val report = ProviderReport(
+      providerName = providerName,
+      outcome = outcome,
+      message = message,
+      matchedTitle = hits.firstOrNull()?.name,
+      resultCount = hits.size,
+      durationMs = (System.nanoTime() - startedNs) / 1_000_000L
+    )
+    ProviderHealthStore.record(report)
+    report
+  }
 
   /** Provider search results, or its main-page rows when [query] is blank. */
   private suspend fun providerHits(api: MainAPI, query: String): List<SearchResponse> {
@@ -283,18 +336,81 @@ object CloudStreamResolver {
     season: Int?,
     episode: Int?,
     onSource: (StreamSource) -> Unit
-  ): List<StreamSource> = withContext(Dispatchers.IO) {
+  ): List<StreamSource> = resolveOneWithReport(
+    api = api,
+    title = title,
+    year = year,
+    isSeries = isSeries,
+    season = season,
+    episode = episode,
+    onSource = onSource
+  ).streams
+
+  internal suspend fun resolveOneWithReport(
+    api: MainAPI,
+    title: String,
+    year: String,
+    isSeries: Boolean,
+    season: Int?,
+    episode: Int?,
+    onSource: (StreamSource) -> Unit
+  ): ProviderResolution = withContext(Dispatchers.IO) {
+    val startedNs = System.nanoTime()
     val cacheKey = LinkCache.key(api.name, title, year, season, episode)
     val allowedQualities = StreamPrefs.allowedQualities()
+
+    fun finish(
+      streams: List<StreamSource>,
+      outcome: ProviderOutcome,
+      message: String,
+      matchedTitle: String? = null,
+      matchedYear: Int? = null
+    ): ProviderResolution {
+      val report = ProviderReport(
+        providerName = api.name,
+        outcome = outcome,
+        message = message,
+        matchedTitle = matchedTitle,
+        matchedYear = matchedYear,
+        resultCount = streams.size,
+        durationMs = (System.nanoTime() - startedNs) / 1_000_000L
+      )
+      ProviderHealthStore.record(report)
+      return ProviderResolution(streams, report)
+    }
 
     LinkCache.get(cacheKey)?.let { cached ->
       val allowed = cached.links.filter { StreamLens.isQualityAllowed(it, allowedQualities) }
       allowed.forEach(onSource)
-      return@withContext allowed
+      val first = allowed.firstOrNull()
+      return@withContext finish(
+        streams = allowed,
+        outcome = if (allowed.isEmpty()) ProviderOutcome.NO_LINKS else ProviderOutcome.SUCCESS,
+        message = if (allowed.isEmpty()) {
+          "Cached result had no links after the quality limits"
+        } else {
+          "Served ${allowed.size} link(s) from cache"
+        },
+        matchedTitle = first?.providerTitle,
+        matchedYear = first?.providerYear
+      )
     }
 
+    val searchStartedNs = System.nanoTime()
     val candidates = searchCandidates(api, title)
-    if (candidates.isEmpty()) return@withContext emptyList()
+    if (candidates.isEmpty()) {
+      val searchMs = (System.nanoTime() - searchStartedNs) / 1_000_000L
+      val timedOut = searchMs >= SEARCH_TIMEOUT_MS - 500L
+      return@withContext finish(
+        streams = emptyList(),
+        outcome = if (timedOut) ProviderOutcome.TIMEOUT else ProviderOutcome.NO_SEARCH_RESULTS,
+        message = if (timedOut) {
+          "Search timed out after ${SEARCH_TIMEOUT_MS / 1000}s"
+        } else {
+          "Search returned no results for \"$title\""
+        }
+      )
+    }
 
     // Rank on the search result alone, then confirm the provider's own detail
     // page. A title match always outranks a year match: picking the first result
@@ -306,7 +422,13 @@ object CloudStreamResolver {
       .sortedByDescending { it.second }
       .take(MAX_CANDIDATES_TO_OPEN)
 
-    if (shortlist.isEmpty()) return@withContext emptyList()
+    if (shortlist.isEmpty()) {
+      return@withContext finish(
+        streams = emptyList(),
+        outcome = ProviderOutcome.NO_MATCH,
+        message = "Search returned ${candidates.size} result(s); none matched \"$title\""
+      )
+    }
 
     // Open candidates best-name-first and stop at the first exact name + year
     // match. A missing year is neutral rather than disqualifying: plenty of
@@ -318,14 +440,28 @@ object CloudStreamResolver {
     var best: LoadResponse? = null
     var bestTitleScore = -1.0
     var bestYearBonus = -1.0
+    var failedLoads = 0
+    var titleMismatches = 0
+    var yearMismatches = 0
     for ((candidate, _) in shortlist) {
       val response = withTimeoutOrNull(LOAD_TIMEOUT_MS) {
         runCatching { api.load(candidate.url) }.getOrNull()
-      } ?: continue
+      }
+      if (response == null) {
+        failedLoads++
+        continue
+      }
       val loadedName = response.name.takeIf { it.isNotBlank() } ?: candidate.name
       val titleMatch = titleScore(loadedName, title)
-      if (titleMatch < MIN_TITLE_SCORE) continue
-      val yearBonus = yearMatchBonus(response.year, wantedYear) ?: continue
+      if (titleMatch < MIN_TITLE_SCORE) {
+        titleMismatches++
+        continue
+      }
+      val yearBonus = yearMatchBonus(response.year, wantedYear)
+      if (yearBonus == null) {
+        yearMismatches++
+        continue
+      }
       // A loose title match with no year to confirm it is too risky: this is
       // how a sequel with missing metadata can masquerade as the original.
       if (wantedYear != null && response.year == null && titleMatch < 0.8) continue
@@ -339,11 +475,66 @@ object CloudStreamResolver {
       if (titleMatch >= 0.999 && yearBonus >= YEAR_BONUS_EXACT) break
     }
 
-    val chosen = best ?: return@withContext emptyList()
+    val chosen = best
+    if (chosen == null) {
+      val details = buildList {
+        if (failedLoads > 0) add("$failedLoads page(s) failed to open")
+        if (titleMismatches > 0) add("$titleMismatches page(s) had a different title")
+        if (yearMismatches > 0) add("$yearMismatches page(s) had a different year")
+      }
+      return@withContext finish(
+        streams = emptyList(),
+        outcome = ProviderOutcome.LOAD_FAILED,
+        message = buildString {
+          append("No matching title could be opened")
+          if (details.isNotEmpty()) append(" (${details.joinToString(", ")})")
+        }
+      )
+    }
 
-    val data = episodeDataFor(chosen, season, episode) ?: return@withContext emptyList()
+    val data = episodeDataFor(chosen, season, episode)
+    if (data == null) {
+      return@withContext finish(
+        streams = emptyList(),
+        outcome = ProviderOutcome.NO_MATCH,
+        message = "Opened \"${chosen.name}\" but no episode payload was found",
+        matchedTitle = chosen.name,
+        matchedYear = chosen.year
+      )
+    }
 
-    linksForData(api, data, cacheKey, allowedQualities, onSource)
+    val linksResult = linksForData(
+      api = api,
+      data = data,
+      cacheKey = cacheKey,
+      allowedQualities = allowedQualities,
+      onSource = onSource,
+      providerTitle = chosen.name,
+      providerYear = chosen.year
+    )
+    if (linksResult.links.isEmpty()) {
+      val extractorError = linksResult.error?.takeIf { it.isNotBlank() }
+      return@withContext finish(
+        streams = emptyList(),
+        outcome = if (linksResult.timedOut) ProviderOutcome.TIMEOUT else ProviderOutcome.NO_LINKS,
+        message = if (linksResult.timedOut) {
+          "Extractor timed out after ${LINKS_TIMEOUT_MS / 1000}s for \"${chosen.name}\""
+        } else if (extractorError != null) {
+          "Opened \"${chosen.name}\" but extraction failed: $extractorError"
+        } else {
+          "Opened \"${chosen.name}\" but extractors returned no playable link"
+        },
+        matchedTitle = chosen.name,
+        matchedYear = chosen.year
+      )
+    }
+    finish(
+      streams = linksResult.links,
+      outcome = ProviderOutcome.SUCCESS,
+      message = "Opened \"${chosen.name}\" and returned ${linksResult.links.size} link(s)",
+      matchedTitle = chosen.name,
+      matchedYear = chosen.year
+    )
   }
 
   /**
@@ -360,6 +551,7 @@ object CloudStreamResolver {
     episode: Int?,
     onSource: (StreamSource) -> Unit
   ): List<StreamSource> = withContext(Dispatchers.IO) {
+    val startedNs = System.nanoTime()
     val api = enabledProviders().firstOrNull { it.name == providerName }
       ?: error("$providerName is not installed or is disabled")
     val cacheKey = LinkCache.key(api.name, title, year, season, episode)
@@ -367,9 +559,53 @@ object CloudStreamResolver {
     LinkCache.get(cacheKey)?.let { cached ->
       val allowed = cached.links.filter { StreamLens.isQualityAllowed(it, allowedQualities) }
       allowed.forEach(onSource)
+      ProviderHealthStore.record(
+        ProviderReport(
+          providerName = api.name,
+          outcome = if (allowed.isEmpty()) ProviderOutcome.NO_LINKS else ProviderOutcome.SUCCESS,
+          message = if (allowed.isEmpty()) {
+            "Cached result had no links after the quality limits"
+          } else {
+            "Served ${allowed.size} link(s) from cache"
+          },
+          matchedTitle = allowed.firstOrNull()?.providerTitle ?: title,
+          matchedYear = allowed.firstOrNull()?.providerYear ?: year.take(4).toIntOrNull(),
+          resultCount = allowed.size,
+          durationMs = (System.nanoTime() - startedNs) / 1_000_000L
+        )
+      )
       return@withContext allowed
     }
-    linksForData(api, dataUrl, cacheKey, allowedQualities, onSource)
+    val result = linksForData(
+      api = api,
+      data = dataUrl,
+      cacheKey = cacheKey,
+      allowedQualities = allowedQualities,
+      onSource = onSource,
+      providerTitle = title,
+      providerYear = year.take(4).toIntOrNull()
+    )
+    ProviderHealthStore.record(
+      ProviderReport(
+        providerName = api.name,
+        outcome = when {
+          result.links.isNotEmpty() -> ProviderOutcome.SUCCESS
+          result.timedOut -> ProviderOutcome.TIMEOUT
+          else -> ProviderOutcome.NO_LINKS
+        },
+        message = when {
+          result.links.isNotEmpty() -> "Returned ${result.links.size} link(s)"
+          result.timedOut -> "Extractor timed out after ${LINKS_TIMEOUT_MS / 1000}s"
+          !result.error.isNullOrBlank() -> "Extraction failed: ${result.error}"
+          else -> "Provider detail returned no playable link"
+        },
+        matchedTitle = title,
+        matchedYear = year.take(4).toIntOrNull(),
+        resultCount = result.links.size,
+        durationMs = (System.nanoTime() - startedNs) / 1_000_000L
+      )
+    )
+    result.links
   }
 
   // Concurrent because extractors may answer in parallel. Every link is stored
@@ -380,10 +616,14 @@ object CloudStreamResolver {
     data: String,
     cacheKey: String,
     allowedQualities: Set<String>?,
-    onSource: (StreamSource) -> Unit
-  ): List<StreamSource> {
+    onSource: (StreamSource) -> Unit,
+    providerTitle: String? = null,
+    providerYear: Int? = null
+  ): LinksResult {
     val emitted = ConcurrentHashMap<String, StreamSource>()
-    withTimeoutOrNull(LINKS_TIMEOUT_MS) {
+    var timedOut = false
+    var loadError: String? = null
+    val completed = withTimeoutOrNull(LINKS_TIMEOUT_MS) {
       runCatching {
         api.loadLinks(
           data,
@@ -393,21 +633,36 @@ object CloudStreamResolver {
             // Providers call this from their own threads with whatever they
             // have; one malformed link must not kill the other results.
             runCatching {
-              val source = link.toStreamSource(api.name) ?: return@runCatching
+              val source = link.toStreamSource(
+                providerName = api.name,
+                providerTitle = providerTitle,
+                providerYear = providerYear
+              ) ?: return@runCatching
               if (emitted.putIfAbsent(source.id, source) != null) return@runCatching
               if (StreamLens.isQualityAllowed(source, allowedQualities)) onSource(source)
             }
           }
         )
-      }
+      }.onFailure { loadError = it.message ?: it::class.java.simpleName }.isSuccess
     }
+    if (completed == null) timedOut = true
 
     val all = emitted.values.toList()
     // A partial result (the window closed, one extractor threw) is still worth
     // caching: it is exactly what the picker is showing.
     if (all.isNotEmpty()) LinkCache.put(cacheKey, api.name, all)
-    return all.filter { StreamLens.isQualityAllowed(it, allowedQualities) }
+    return LinksResult(
+      links = all.filter { StreamLens.isQualityAllowed(it, allowedQualities) },
+      timedOut = timedOut,
+      error = loadError
+    )
   }
+
+  private data class LinksResult(
+    val links: List<StreamSource>,
+    val timedOut: Boolean,
+    val error: String? = null
+  )
 
   internal suspend fun searchCandidates(api: MainAPI, title: String): List<SearchResponse> {
     // Providers implement one of the two search overloads, and the base class'
@@ -533,7 +788,11 @@ object CloudStreamResolver {
       else -> null
     }
 
-  private fun ExtractorLink.toStreamSource(providerName: String): StreamSource? {
+  private fun ExtractorLink.toStreamSource(
+    providerName: String,
+    providerTitle: String? = null,
+    providerYear: Int? = null
+  ): StreamSource? {
     if (url.isBlank()) return null
     val kind = when (type) {
       ExtractorLinkType.TORRENT, ExtractorLinkType.MAGNET -> StreamKind.MAGNET_OR_TORRENT
@@ -551,6 +810,8 @@ object CloudStreamResolver {
       qualityBadge = qualityLabel(quality, name),
       headers = allHeaders,
       providerName = providerName,
+      providerTitle = providerTitle,
+      providerYear = providerYear,
       container = when (type) {
         ExtractorLinkType.M3U8 -> StreamContainer.HLS
         ExtractorLinkType.DASH -> StreamContainer.DASH

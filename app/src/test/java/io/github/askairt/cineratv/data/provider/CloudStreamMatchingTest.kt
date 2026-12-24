@@ -14,6 +14,7 @@ import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import kotlinx.coroutines.test.runTest
+import io.github.askairt.cineratv.model.ProviderOutcome
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -146,6 +147,69 @@ class CloudStreamMatchingTest {
     assertEquals(listOf("https://provider.example/ha"), api.loaded)
   }
 
+  @Test
+  fun `empty search result reports no search results`() = runTest {
+    val api = FakeApi()
+    val resolution = resolveWithReport(api, "Home Alone", "1990")
+    assertEquals(ProviderOutcome.NO_SEARCH_RESULTS, resolution.report.outcome)
+    assertTrue(resolution.report.message.contains("no results", ignoreCase = true))
+  }
+
+  @Test
+  fun `mismatched search results report no title match`() = runTest {
+    val api = FakeApi()
+    api.entries = listOf(
+      api.movieSearch("Up in the Air", "https://provider.example/up-in-the-air") to
+        api.movieLoad(
+          "Up in the Air",
+          "https://provider.example/up-in-the-air",
+          year = 2009,
+          dataUrl = "https://cdn.example/up-in-the-air.mp4"
+        )
+    )
+    val resolution = resolveWithReport(api, "Up", "2009")
+    assertEquals(ProviderOutcome.NO_MATCH, resolution.report.outcome)
+    assertTrue(resolution.report.message.contains("none matched", ignoreCase = true))
+  }
+
+  @Test
+  fun `matching title with no extractor links reports no playable links`() = runTest {
+    val api = FakeApi()
+    api.emitLinks = false
+    api.entries = listOf(
+      api.movieSearch("Home Alone", "https://provider.example/ha") to
+        api.movieLoad(
+          "Home Alone",
+          "https://provider.example/ha",
+          year = 1990,
+          dataUrl = "https://cdn.example/home-alone.mp4"
+        )
+    )
+    val resolution = resolveWithReport(api, "Home Alone", "1990")
+    assertEquals(ProviderOutcome.NO_LINKS, resolution.report.outcome)
+    assertEquals("Home Alone", resolution.report.matchedTitle)
+    assertEquals(1990, resolution.report.matchedYear)
+  }
+
+  @Test
+  fun `successful resolution reports matched title year and link count`() = runTest {
+    val api = FakeApi()
+    api.entries = listOf(
+      api.movieSearch("Home Alone (1990) Dubbing Indonesia", "https://provider.example/ha") to
+        api.movieLoad(
+          "Home Alone (1990) Dubbing Indonesia",
+          "https://provider.example/ha",
+          year = 1990,
+          dataUrl = "https://cdn.example/home-alone.mp4"
+        )
+    )
+    val resolution = resolveWithReport(api, "Home Alone", "1990")
+    assertEquals(ProviderOutcome.SUCCESS, resolution.report.outcome)
+    assertEquals("Home Alone (1990) Dubbing Indonesia", resolution.report.matchedTitle)
+    assertEquals(1990, resolution.report.matchedYear)
+    assertEquals(1, resolution.report.resultCount)
+  }
+
   private suspend fun resolve(
     api: FakeApi,
     title: String,
@@ -158,12 +222,26 @@ class CloudStreamMatchingTest {
       isSeries = false,
       season = null,
       episode = null
-    ) { }
+  ) { }
+
+  private suspend fun resolveWithReport(
+    api: FakeApi,
+    title: String,
+    year: String
+  ) = CloudStreamResolver.resolveOneWithReport(
+    api = api,
+    title = title,
+    year = year,
+    isSeries = false,
+    season = null,
+    episode = null
+  ) { }
 
   private class FakeApi : MainAPI() {
     override var name: String = "FakeProvider"
 
     var entries: List<Pair<SearchResponse, LoadResponse>> = emptyList()
+    var emitLinks: Boolean = true
     val loaded = mutableListOf<String>()
 
     fun movieSearch(name: String, url: String): SearchResponse =
@@ -197,16 +275,18 @@ class CloudStreamMatchingTest {
       subtitleCallback: (SubtitleFile) -> Unit,
       callback: (ExtractorLink) -> Unit
     ): Boolean {
-      callback(
-        newExtractorLink(
-          source = "VidCloud",
-          name = "1080p",
-          url = data,
-          type = ExtractorLinkType.VIDEO
-        ) {
-          quality = Qualities.P1080.value
-        }
-      )
+      if (emitLinks) {
+        callback(
+          newExtractorLink(
+            source = "VidCloud",
+            name = "1080p",
+            url = data,
+            type = ExtractorLinkType.VIDEO
+          ) {
+            quality = Qualities.P1080.value
+          }
+        )
+      }
       return true
     }
   }

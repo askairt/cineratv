@@ -1,5 +1,29 @@
 package io.github.askairt.cineratv.model
 
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class ProviderOutcome(val label: String) {
+  SUCCESS("Working"),
+  NO_SEARCH_RESULTS("No results"),
+  NO_MATCH("No title match"),
+  LOAD_FAILED("Open failed"),
+  NO_LINKS("No playable links"),
+  TIMEOUT("Timed out"),
+  ERROR("Error")
+}
+
+/** One attempt by a CloudStream provider to resolve a title/episode. */
+data class ProviderReport(
+  val providerName: String,
+  val outcome: ProviderOutcome,
+  val message: String,
+  val matchedTitle: String? = null,
+  val matchedYear: Int? = null,
+  val resultCount: Int = 0,
+  val durationMs: Long = 0L
+)
+
 enum class MediaType(val apiValue: String, val label: String) {
   MOVIE("movie", "Movie"),
   SERIES("series", "TV Show");
@@ -120,6 +144,9 @@ data class StreamSource(
   val headers: Map<String, String> = emptyMap(),
   /** Name of the extension provider that produced this source, when it did. */
   val providerName: String? = null,
+  /** Provider page title/year that was actually opened for this source. */
+  val providerTitle: String? = null,
+  val providerYear: Int? = null,
   /**
    * Target for [StreamKind.EXTERNAL_LINK]: an `intent://` URI when a TV app can
    * take it, otherwise an `https://` page. Null for playable sources.
@@ -150,7 +177,9 @@ data class StreamQueryState(
   val resolvedSources: List<String> = emptyList(),
   val finished: Boolean = false,
   /** Links before the user's quality cap, so the UI can say what was hidden. */
-  val rawStreamCount: Int = 0
+  val rawStreamCount: Int = 0,
+  /** Per-provider result details, including providers that returned nothing. */
+  val providerReports: List<ProviderReport> = emptyList()
 ) {
   val isSearching: Boolean get() = pendingSources.isNotEmpty()
 }

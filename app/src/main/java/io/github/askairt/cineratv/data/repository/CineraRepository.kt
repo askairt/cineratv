@@ -12,6 +12,7 @@ import io.github.askairt.cineratv.data.local.encodeHeadersJson
 import io.github.askairt.cineratv.data.network.OpenCinemaCatalog
 import io.github.askairt.cineratv.data.network.StremioProtocolClient
 import io.github.askairt.cineratv.data.provider.CloudStreamResolver
+import io.github.askairt.cineratv.data.provider.ProviderHealthStore
 import io.github.askairt.cineratv.data.settings.HomePrefs
 import io.github.askairt.cineratv.model.AddonDirectoryItem
 import io.github.askairt.cineratv.model.AddonManifest
@@ -20,6 +21,8 @@ import io.github.askairt.cineratv.model.CatalogShelf
 import io.github.askairt.cineratv.model.MediaDetail
 import io.github.askairt.cineratv.model.MediaItem
 import io.github.askairt.cineratv.model.MediaType
+import io.github.askairt.cineratv.model.ProviderOutcome
+import io.github.askairt.cineratv.model.ProviderReport
 import io.github.askairt.cineratv.model.OPENSUBTITLES_V3_BASE_URL
 import io.github.askairt.cineratv.data.stream.StreamLens
 import io.github.askairt.cineratv.data.stream.StreamPrefs
@@ -406,6 +409,7 @@ class CineraRepository(
     val sources = mutableListOf<StreamSource>()
     val errors = mutableListOf<String>()
     val pending = mutableListOf(providerName)
+    val reports = mutableListOf<ProviderReport>()
 
     fun snapshot(finished: Boolean): StreamQueryState = synchronized(lock) {
       val playable = StreamLens.pickerStreams(sources.toList())
@@ -421,7 +425,8 @@ class CineraRepository(
         pendingSources = pending.toList(),
         resolvedSources = if (finished) listOf(providerName) else emptyList(),
         finished = finished,
-        rawStreamCount = playable.size
+        rawStreamCount = playable.size,
+        providerReports = reports.toList()
       )
     }
 
@@ -441,7 +446,32 @@ class CineraRepository(
     }
     synchronized(lock) {
       pending.clear()
-      result.onFailure { errors.add("$providerName: ${it.message ?: "Request failed"}") }
+      result.onFailure {
+        val report = ProviderReport(
+          providerName = providerName,
+          outcome = ProviderOutcome.ERROR,
+          message = it.message ?: "Request failed",
+          resultCount = sources.size
+        )
+        reports.add(report)
+        ProviderHealthStore.record(report)
+        errors.add("$providerName: ${report.message}")
+      }
+      if (result.isSuccess) {
+        ProviderHealthStore.health.value[providerName]?.let { health ->
+          reports.add(
+            ProviderReport(
+              providerName = providerName,
+              outcome = health.lastOutcome ?: ProviderOutcome.SUCCESS,
+              message = health.lastMessage,
+              matchedTitle = health.lastMatchedTitle,
+              matchedYear = health.lastMatchedYear,
+              resultCount = health.lastResultCount,
+              durationMs = health.lastDurationMs
+            )
+          )
+        }
+      }
     }
     send(snapshot(finished = true))
   }
@@ -485,6 +515,7 @@ class CineraRepository(
     val errors = mutableListOf<String>()
     val resolved = mutableListOf<String>()
     val pending = mutableListOf<String>()
+    val reports = mutableListOf<ProviderReport>()
 
     fun snapshot(finished: Boolean): StreamQueryState = synchronized(lock) {
       // Guide links (WatchHub's "watch on Netflix" pointers) are not playable
@@ -506,7 +537,8 @@ class CineraRepository(
         pendingSources = pending.toList(),
         resolvedSources = resolved.toList(),
         finished = finished,
-        rawStreamCount = playable.size
+        rawStreamCount = playable.size,
+        providerReports = reports.toList()
       )
     }
 
@@ -564,7 +596,7 @@ class CineraRepository(
           // thread; dropping an intermediate snapshot is harmless since every
           // snapshot is cumulative and the finished one is sent with `send`.
           val providerResult = runCatching {
-            CloudStreamResolver.resolveOneProgressively(
+            CloudStreamResolver.resolveOneWithReport(
               api = api,
               title = title,
               year = year,
@@ -576,11 +608,24 @@ class CineraRepository(
               trySend(snapshot(finished = false))
             }
           }
-          synchronized(lock) {
-            providerResult.onFailure {
-              errors.add("${api.name}: ${it.message ?: it::class.java.simpleName}")
-            }
-            pending.remove(api.name)
+            synchronized(lock) {
+              providerResult
+                .onSuccess { resolution ->
+                  reports.add(resolution.report)
+                }
+                .onFailure {
+                  val message = it.message ?: it::class.java.simpleName
+                  errors.add("${api.name}: $message")
+                  val report = ProviderReport(
+                    providerName = api.name,
+                    outcome = ProviderOutcome.ERROR,
+                    message = message,
+                    resultCount = sources.count { source -> source.providerName == api.name }
+                  )
+                  reports.add(report)
+                  ProviderHealthStore.record(report)
+                }
+              pending.remove(api.name)
             resolved.add(api.name)
           }
           send(snapshot(finished = false))

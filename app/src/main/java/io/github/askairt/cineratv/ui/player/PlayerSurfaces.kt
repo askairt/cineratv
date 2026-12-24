@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import io.github.askairt.cineratv.model.EpisodeItem
 import io.github.askairt.cineratv.model.StreamSource
+import io.github.askairt.cineratv.model.ProviderReport
 import io.github.askairt.cineratv.player.TorrentStreamState
 import io.github.askairt.cineratv.ui.screens.StreamSourceList
 import io.github.askairt.cineratv.ui.components.CinemaChip
@@ -891,6 +892,7 @@ fun PlayerSourcePanel(
   subtitle: String,
   streams: List<StreamSource>,
   errors: List<String>,
+  providerReports: List<ProviderReport> = emptyList(),
   isLoading: Boolean,
   finished: Boolean,
   activeStreamId: String?,
@@ -945,9 +947,14 @@ fun PlayerSourcePanel(
         }
       }
       streams.isEmpty() && finished -> {
+        val reportText = providerReports.joinToString("\n") {
+          "${it.providerName}: ${it.message}"
+        }
         EmptyPaneHint(
-          if (errors.isEmpty()) {
+          if (errors.isEmpty() && reportText.isBlank()) {
             "No other sources were found for this title. Add a stream addon or enable a provider under Settings, then refresh."
+          } else if (reportText.isNotBlank()) {
+            reportText
           } else {
             errors.joinToString("\n")
           }
@@ -979,7 +986,9 @@ fun PlayerSourcePanel(
           onSelect = onSelectStream,
           modifier = Modifier.weight(1f),
           tagPrefix = "player_src",
-          activeStreamId = activeStreamId
+          activeStreamId = activeStreamId,
+          reports = providerReports,
+          onDisableProvider = { }
         )
         if (errors.isNotEmpty()) {
           Spacer(Modifier.height(6.dp))

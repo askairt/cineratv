@@ -62,7 +62,10 @@ import androidx.compose.ui.unit.dp
 import io.github.askairt.cineratv.data.stream.StreamFilters
 import io.github.askairt.cineratv.data.stream.StreamLens
 import io.github.askairt.cineratv.data.stream.StreamPrefs
+import io.github.askairt.cineratv.data.provider.ProviderPrefs
 import io.github.askairt.cineratv.model.StreamKind
+import io.github.askairt.cineratv.model.ProviderOutcome
+import io.github.askairt.cineratv.model.ProviderReport
 import io.github.askairt.cineratv.model.StreamQueryState
 import io.github.askairt.cineratv.model.StreamSource
 import io.github.askairt.cineratv.ui.components.CinemaChip
@@ -294,7 +297,9 @@ fun StreamSourceList(
   onSelect: (StreamSource) -> Unit,
   modifier: Modifier = Modifier,
   tagPrefix: String = "stream",
-  activeStreamId: String? = null
+  activeStreamId: String? = null,
+  reports: List<ProviderReport> = emptyList(),
+  onDisableProvider: ((String) -> Unit)? = null
 ) {
   // Ordering and the quality allow-list are user preferences, so they are read
   // here rather than passed down from two different screens that would each have
@@ -311,7 +316,11 @@ fun StreamSourceList(
     )
   }
 
-  val providers = remember(ordered) { StreamFilters.availableProviders(ordered) }
+  val providers = remember(ordered, reports) {
+    (StreamFilters.availableProviders(ordered) + reports.map { it.providerName })
+      .filter { it.isNotBlank() }
+      .distinct()
+  }
   var selectedProvider by remember { mutableStateOf<String?>(null) }
   // A filter can outlive the list it applied to (retry, source switch). Fall
   // back to "all" rather than showing an empty screen with no explanation.
@@ -401,14 +410,25 @@ fun StreamSourceList(
     ) {
       if (groups.isEmpty()) {
         item(key = "filtered_empty") {
+          val activeReport = reports.firstOrNull { it.providerName == activeProvider }
           Text(
-            text = "No sources match the selected filters.",
+            text = activeReport?.let { "${it.providerName}: ${it.message}" }
+              ?: "No sources match the selected filters.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
               .fillMaxWidth()
               .padding(vertical = 18.dp)
               .testTag("${tagPrefix}_filtered_empty")
+          )
+        }
+      }
+      if (reports.isNotEmpty()) {
+        item(key = "${tagPrefix}_provider_diagnostics") {
+          ProviderDiagnosticsBlock(
+            reports = reports,
+            selectedProvider = activeProvider,
+            onDisableProvider = onDisableProvider
           )
         }
       }
@@ -461,6 +481,112 @@ fun StreamSourceList(
               count = group.streams.size - MAX_VISIBLE_PER_GROUP,
               onClick = { expandedGroups.value = expandedGroups.value + group.name },
               tag = "${tagPrefix}_more_${group.name}"
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Why each provider returned what it did. Kept visible even when a provider
+ * returned zero links: "no match", "page failed" and "extractor returned
+ * nothing" are different problems and need different actions.
+ */
+@Composable
+internal fun ProviderDiagnosticsBlock(
+  reports: List<ProviderReport>,
+  selectedProvider: String? = null,
+  onDisableProvider: ((String) -> Unit)? = null,
+  modifier: Modifier = Modifier
+) {
+  val visible = remember(reports, selectedProvider) {
+    if (selectedProvider == null) reports else reports.filter { it.providerName == selectedProvider }
+  }
+  if (visible.isEmpty()) return
+  var disabled by remember { mutableStateOf(setOf<String>()) }
+  Column(
+    modifier = modifier
+      .fillMaxWidth()
+      .testTag("provider_diagnostics"),
+    verticalArrangement = Arrangement.spacedBy(6.dp)
+  ) {
+    Text(
+      text = "Source diagnostics",
+      style = MaterialTheme.typography.labelLarge,
+      color = MaterialTheme.colorScheme.onBackground
+    )
+    visible.forEach { report ->
+      val color = when (report.outcome) {
+        ProviderOutcome.SUCCESS -> StreamReadyEmerald
+        ProviderOutcome.NO_SEARCH_RESULTS, ProviderOutcome.NO_MATCH -> ProjectorAmber
+        else -> MaterialTheme.colorScheme.error
+      }
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("provider_diagnostics_${report.providerName.lowercase().replace(' ', '_')}"),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          Text(
+            text = report.providerName,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+          )
+          Text(
+            text = if (report.providerName in disabled) "Disabled" else report.outcome.label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (report.providerName in disabled) {
+              MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+              color
+            }
+          )
+          if (report.durationMs > 0L) {
+            Text(
+              text = "${report.durationMs} ms",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+        }
+        Text(
+          text = report.message,
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        report.matchedTitle?.takeIf { it.isNotBlank() }?.let { matched ->
+          val year = report.matchedYear?.let { " ($it)" }.orEmpty()
+          Text(
+            text = "Matched: $matched$year • ${report.resultCount} link(s)",
+            style = MaterialTheme.typography.labelSmall,
+            color = StreamReadyEmerald
+          )
+        }
+        if (onDisableProvider != null && report.providerName !in disabled) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            CinemaChip(
+              label = "Disable provider",
+              selected = false,
+              onClick = {
+                ProviderPrefs.setEnabled(report.providerName, false)
+                onDisableProvider(report.providerName)
+                disabled = disabled + report.providerName
+              },
+              tag = "provider_disable_${report.providerName.lowercase().replace(' ', '_')}",
+              compact = true
             )
           }
         }
@@ -770,6 +896,12 @@ fun StreamPickerPage(
               if (query.errors.isNotEmpty()) {
                 SourceErrorsBlock(query.errors)
               }
+              if (query.providerReports.isNotEmpty()) {
+                ProviderDiagnosticsBlock(
+                  reports = query.providerReports,
+                  onDisableProvider = { }
+                )
+              }
               Spacer(Modifier.height(4.dp))
               Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TvActionButton(
@@ -817,7 +949,9 @@ fun StreamPickerPage(
                 if (castMode && onCastStream != null) onCastStream(stream) else onSelectStream(stream)
               },
               modifier = Modifier.weight(1f),
-              tagPrefix = "stream"
+              tagPrefix = "stream",
+              reports = query.providerReports,
+              onDisableProvider = { }
             )
             if (query.errors.isNotEmpty()) {
               Spacer(Modifier.height(6.dp))

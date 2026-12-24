@@ -234,6 +234,9 @@ fun PlayerScreen(
   var telemetryEnabled by remember { mutableStateOf(false) }
   var screenMode by remember { mutableStateOf(PlayerScreenMode.FIT) }
   var exiting by remember { mutableStateOf(false) }
+  var autoFallbackCount by remember(uiState.request?.mediaId, uiState.request?.episodeId) {
+    mutableIntStateOf(0)
+  }
   val playerViewRef = remember { mutableStateOf<PlayerView?>(null) }
   val inPip = PipMode.isActive
 
@@ -607,6 +610,41 @@ fun PlayerScreen(
       rootFocusRequester.requestFocus()
     } catch (_: Throwable) {
     }
+  }
+
+  // When a source fails to start, fetch the alternatives once and try the next
+  // playable one automatically. A second failure stops and leaves the error
+  // card, so a broken title cannot loop forever.
+  LaunchedEffect(playerError) {
+    if (playerError != null && autoFallbackCount < 1) {
+      viewModel.openWatchSources()
+    }
+  }
+  LaunchedEffect(
+    playerError,
+    uiState.watchStreams,
+    uiState.isLoadingWatchStreams,
+    uiState.watchStreamsDone
+  ) {
+    if (playerError == null || autoFallbackCount >= 1) return@LaunchedEffect
+    if (uiState.isLoadingWatchStreams || !uiState.watchStreamsDone) return@LaunchedEffect
+    val activeId = uiState.activeStreamId
+    val next = uiState.watchStreams.firstOrNull { stream ->
+      stream.id != activeId &&
+        stream.kind != StreamKind.EXTERNAL_LINK &&
+        (!stream.url.isNullOrBlank() || !stream.magnetUri.isNullOrBlank())
+    } ?: return@LaunchedEffect
+    autoFallbackCount++
+    val position = maxOf(
+      exoPlayer.currentPosition.coerceAtLeast(0L),
+      uiState.resumePositionMs
+    )
+    viewModel.saveProgress(position, exoPlayer.duration.coerceAtLeast(0L))
+    playerError = null
+    playerErrorHttpCode = null
+    playerErrorIsCodecUnsupported = false
+    loadedUrlKey = null
+    viewModel.playStream(next, startPositionMs = position)
   }
 
   fun bumpControls() {
@@ -1286,6 +1324,7 @@ fun PlayerScreen(
         subtitle = uiState.request?.subtitle.orEmpty(),
         streams = uiState.watchStreams,
         errors = uiState.watchStreamErrors,
+        providerReports = uiState.watchProviderReports,
         isLoading = uiState.isLoadingWatchStreams,
         finished = uiState.watchStreamsDone,
         activeStreamId = uiState.activeStreamId,

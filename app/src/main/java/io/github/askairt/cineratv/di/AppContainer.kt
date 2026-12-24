@@ -5,6 +5,7 @@ import io.github.askairt.cineratv.data.local.CineraDatabase
 import io.github.askairt.cineratv.data.network.SimklClient
 import io.github.askairt.cineratv.data.network.StremioProtocolClient
 import io.github.askairt.cineratv.data.provider.CloudStreamHost
+import io.github.askairt.cineratv.data.provider.ProviderHealthStore
 import io.github.askairt.cineratv.data.provider.ProviderPrefs
 import io.github.askairt.cineratv.data.repository.CineraRepository
 import io.github.askairt.cineratv.data.settings.ThemePrefs
@@ -25,6 +26,7 @@ class AppContainer(context: Context) {
     // the Sources screen has toggles that need one before any screen is shown.
     CloudStreamHost.boot(appContext)
     ProviderPrefs.attach(appContext)
+    ProviderHealthStore.attach(appContext)
     StreamPrefs.attach(appContext)
     // Loaded before the first composition so the saved palette/mode is applied
     // without a flash of the default dark theme.

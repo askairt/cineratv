@@ -61,6 +61,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.askairt.cineratv.data.local.InstalledAddonEntity
+import io.github.askairt.cineratv.data.provider.ProviderEntry
+import io.github.askairt.cineratv.data.provider.ProviderHealth
+import io.github.askairt.cineratv.model.ProviderOutcome
 import io.github.askairt.cineratv.ui.components.CinemaChip
 import io.github.askairt.cineratv.ui.components.TvActionButton
 import io.github.askairt.cineratv.ui.components.formatBytes
@@ -98,6 +101,7 @@ fun AddonsSettingsScreen(
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val installedAddons by viewModel.installedAddons.collectAsStateWithLifecycle()
+  val providerHealth by viewModel.providerHealth.collectAsStateWithLifecycle()
   val pad = if (isWideLayout) 28.dp else 16.dp
   val installedUrls = installedAddons.map { it.manifestUrl.trimEnd('/').lowercase() }.toSet()
   var selectedTabName by rememberSaveable { mutableStateOf(AddonsTab.SOURCES.name) }
@@ -167,7 +171,7 @@ fun AddonsSettingsScreen(
     }
 
     when (selectedTab) {
-      AddonsTab.SOURCES -> sourcesTab(uiState, viewModel)
+      AddonsTab.SOURCES -> sourcesTab(uiState, viewModel, providerHealth)
       AddonsTab.ADDONS -> addonsTab(uiState, viewModel, installedAddons, installedUrls)
       AddonsTab.IMPORT -> importTab(uiState, viewModel, installedUrls)
       AddonsTab.ADVANCED -> advancedTab(uiState, viewModel)
@@ -405,8 +409,21 @@ private fun QuickInstallDialog(
 
 private fun androidx.compose.foundation.lazy.LazyListScope.sourcesTab(
   uiState: AddonsUiState,
-  viewModel: AddonsAndMagnetViewModel
+  viewModel: AddonsAndMagnetViewModel,
+  providerHealth: Map<String, ProviderHealth>
 ) {
+  val installedProviders = uiState.providers.filter { it.installed }
+  if (installedProviders.isNotEmpty()) {
+    item(key = "provider_health_panel") {
+      ProviderHealthPanel(
+        providers = installedProviders,
+        health = providerHealth,
+        testingName = uiState.providerTestingName,
+        onTest = viewModel::testProvider
+      )
+    }
+  }
+
   item(key = "extension_sources_header") {
     ExtensionSourcesHeader(
       uiState = uiState,
@@ -417,7 +434,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.sourcesTab(
     )
   }
 
-  val installedProviders = uiState.providers.filter { it.installed }
   if (installedProviders.isNotEmpty()) {
     item(key = "extension_installed_title") {
       ExtensionSectionTitle(
@@ -473,6 +489,142 @@ private fun androidx.compose.foundation.lazy.LazyListScope.sourcesTab(
     }
   }
 
+}
+
+/**
+ * Per-provider health from real searches. Each row shows when that plugin last
+ * answered, its average response time, how many links it returned and the last
+ * failure reason. The Test button runs an actual provider search for "Home".
+ */
+@Composable
+private fun ProviderHealthPanel(
+  providers: List<ProviderEntry>,
+  health: Map<String, ProviderHealth>,
+  testingName: String?,
+  onTest: (String) -> Unit
+) {
+  HubPanel(tag = "provider_health_panel") {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+      Text(
+        text = "Source Health",
+        style = MaterialTheme.typography.titleLarge,
+        color = MaterialTheme.colorScheme.onBackground
+      )
+      Text(
+        text = "Real search results from your installed plugins. Use Test to verify a source quickly.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+      )
+    }
+    providers.forEach { entry ->
+      val item = health[entry.displayName]
+      val outcome = item?.lastOutcome
+      val outcomeColor = when (outcome) {
+        ProviderOutcome.SUCCESS -> StreamReadyEmerald
+        ProviderOutcome.NO_SEARCH_RESULTS, ProviderOutcome.NO_MATCH -> ProjectorAmber
+        ProviderOutcome.LOAD_FAILED, ProviderOutcome.NO_LINKS, ProviderOutcome.TIMEOUT,
+        ProviderOutcome.ERROR -> AlertCrimson
+        null -> MaterialTheme.colorScheme.onSurfaceVariant
+      }
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("provider_health_${entry.internalName}"),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+          Text(
+            text = entry.displayName,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+          )
+          Text(
+            text = outcome?.label ?: "Never tested",
+            style = MaterialTheme.typography.labelSmall,
+            color = outcomeColor
+          )
+          if (testingName == entry.displayName) {
+            CircularProgressIndicator(
+              color = ProjectorAmber,
+              modifier = Modifier.size(18.dp),
+              strokeWidth = 2.dp
+            )
+          } else {
+            TvActionButton(
+              label = "Test",
+              icon = Icons.Filled.Refresh,
+              onClick = { onTest(entry.displayName) },
+              primary = false,
+              tag = "provider_health_test_${entry.internalName}"
+            )
+          }
+        }
+        if (item != null) {
+          Text(
+            text = buildString {
+              append("Last query: ${formatHealthTime(item.lastQueryAtMs)}")
+              if (item.lastDurationMs > 0L) append(" · ${item.lastDurationMs} ms")
+              if (item.averageDurationMs > 0L) append(" · avg ${item.averageDurationMs} ms")
+              if (item.queryCount > 0) append(" · ${item.successCount}/${item.queryCount} ok")
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+          if (item.lastMatchedTitle != null || item.lastResultCount > 0) {
+            Text(
+              text = buildString {
+                item.lastMatchedTitle?.takeIf { it.isNotBlank() }?.let { append("Matched: $it") }
+                item.lastMatchedYear?.let { year ->
+                  if (isNotEmpty()) append(" ")
+                  append("($year)")
+                }
+                if (item.lastResultCount > 0) {
+                  if (isNotEmpty()) append(" · ")
+                  append("${item.lastResultCount} link(s)")
+                }
+              },
+              style = MaterialTheme.typography.labelSmall,
+              color = StreamReadyEmerald
+            )
+          }
+          if (item.lastMessage.isNotBlank()) {
+            Text(
+              text = item.lastMessage,
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+          if (item.lastSuccessAtMs > 0L) {
+            Text(
+              text = "Last success: ${formatHealthTime(item.lastSuccessAtMs)}",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+        } else {
+          Text(
+            text = "No search recorded yet. Tap Test to run one.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+        }
+      }
+    }
+  }
+}
+
+private fun formatHealthTime(ms: Long): String {
+  if (ms <= 0L) return "never"
+  return java.text.DateFormat
+    .getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+    .format(java.util.Date(ms))
 }
 
 private fun androidx.compose.foundation.lazy.LazyListScope.addonsTab(

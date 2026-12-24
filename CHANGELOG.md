@@ -4,6 +4,24 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [261224-16] - 2026-12-24
+
+### Added
+
+- **Source Health & Diagnostics.** The Add-ons → Sources page now shows a
+  per-provider health panel with a real search **Test** action, last outcome,
+  last query/average response time, success count, last matched title/year and
+  link count, and the last error message. Health persists across restarts.
+- **Why no links? in the stream picker.** Every provider gets a report even when
+  it returns nothing: no results, no title match, page failed to open, no
+  playable links, timeout, or error. The picker shows the matched provider page
+  title/year so mismatches are visible before playback.
+- **Per-provider disable from the picker.** Any source can be disabled directly
+  from its diagnostics row; it is excluded from the next search.
+- **One-shot automatic source fallback.** When playback fails to start, the
+  player fetches alternatives once and tries the next playable source at the
+  current position, then shows the error card if that also fails.
+
 ## [261224-34] - 2026-12-24
 
 ### Fixed
