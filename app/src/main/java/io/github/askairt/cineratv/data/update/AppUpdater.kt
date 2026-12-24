@@ -2,6 +2,9 @@ package io.github.askairt.cineratv.data.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -9,6 +12,7 @@ import androidx.core.content.FileProvider
 import io.github.askairt.cineratv.data.network.TlsSupport
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -192,13 +196,89 @@ class AppUpdateManager(
         }
       }
       if (temp.length() <= 0L) throw IOException("Downloaded APK is empty")
+      // Never replace the known-good file until the new download proves it is
+      // the phone app signed by the same developer certificate.
+      verifyApkFile(temp).getOrThrow()
       target.delete()
       if (!temp.renameTo(target)) {
         temp.copyTo(target, overwrite = true)
         temp.delete()
       }
+      pruneOldApks(dir, keep = target)
       target
     }
+  }
+
+  /**
+   * Checks that [file] is a valid APK for this app, not the TV receiver or an
+   * unrelated package, and that its signer matches the installed app. A failed
+   * check must abort installation.
+   */
+  fun verifyApkFile(file: File): Result<Unit> = runCatching {
+    if (!file.exists()) throw IOException("Downloaded update file is missing")
+    val pm = appContext.packageManager
+    @Suppress("DEPRECATION")
+    val archive = pm.getPackageArchiveInfo(file.absolutePath, signingFlags())
+      ?: error("Downloaded file is not a valid Android package")
+    if (archive.packageName != appContext.packageName) {
+      error("Downloaded APK is ${archive.packageName}, not ${appContext.packageName}")
+    }
+    val installedDigests = installedSignerDigests()
+    val candidateDigests = signerDigests(archive)
+    if (candidateDigests.isEmpty()) {
+      error("Downloaded APK has no signing certificate")
+    }
+    if (installedDigests.isNotEmpty() && candidateDigests.intersect(installedDigests).isEmpty()) {
+      error("Downloaded APK is signed by a different developer certificate")
+    }
+  }
+
+  private fun signingFlags(): Int =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      PackageManager.GET_SIGNING_CERTIFICATES
+    } else {
+      @Suppress("DEPRECATION")
+      PackageManager.GET_SIGNATURES
+    }
+
+  private fun installedSignerDigests(): Set<String> {
+    val pm = appContext.packageManager
+    @Suppress("DEPRECATION")
+    val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      pm.getPackageInfo(appContext.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+    } else {
+      pm.getPackageInfo(appContext.packageName, PackageManager.GET_SIGNATURES)
+    }
+    return signerDigests(info)
+  }
+
+  private fun signerDigests(info: PackageInfo): Set<String> {
+    val signatures: Array<Signature> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      info.signingInfo?.apkContentsSigners ?: emptyArray()
+    } else {
+      @Suppress("DEPRECATION")
+      info.signatures ?: emptyArray()
+    }
+    return signatures.map { digest(it.toByteArray()) }.toSet()
+  }
+
+  private fun digest(bytes: ByteArray): String =
+    MessageDigest.getInstance("SHA-256")
+      .digest(bytes)
+      .joinToString("") { "%02x".format(it) }
+
+  /** Drops the oldest downloaded APKs but keeps the new one and the last one. */
+  private fun pruneOldApks(dir: File, keep: File) {
+    val apks = dir.listFiles { file ->
+      file.isFile && file.name.endsWith(".apk", ignoreCase = true)
+    }?.sortedByDescending { it.lastModified() } ?: return
+    apks
+      .filter { it.absolutePath != keep.absolutePath }
+      .drop(1)
+      .forEach { it.delete() }
+    dir.listFiles { file ->
+      file.isFile && file.name.endsWith(".part", ignoreCase = true)
+    }?.forEach { it.delete() }
   }
 
   /** True when the system allows this app to install packages (always true below API 26). */
@@ -225,6 +305,7 @@ class AppUpdateManager(
   /** Hands the downloaded APK to the system package installer. */
   fun installApk(file: File): Result<Unit> = runCatching {
     if (!file.exists()) throw IOException("Downloaded update file is missing")
+    verifyApkFile(file).getOrThrow()
     val uri = FileProvider.getUriForFile(
       appContext,
       "${appContext.packageName}.fileprovider",

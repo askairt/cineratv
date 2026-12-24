@@ -1030,6 +1030,30 @@ private fun SettingsContentPane(
               )
             }
 
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              if (info.apkSizeBytes > 0L) {
+                Text(
+                  text = "APK size: ${formatBytes(info.apkSizeBytes)}",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+              }
+              Text(
+                text = "• Package and signing certificate checked before install",
+                style = MaterialTheme.typography.labelSmall,
+                color = ProjectorAmber
+              )
+            }
+            Text(
+              text = "The previous APK is kept until the new download is verified.",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
             if (uiState.isDownloadingUpdate) {
               val fraction = if (uiState.updateBytesTotal > 0L) {
                 (uiState.updateBytesDone.toFloat() / uiState.updateBytesTotal).coerceIn(0f, 1f)

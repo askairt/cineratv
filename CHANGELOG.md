@@ -4,6 +4,21 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [261224-61] - 2026-12-24
+
+### Security & Reliability
+
+- **In-app updater verification.** A downloaded update is now validated before
+  it can replace anything or start the installer: the APK must be
+  `io.github.askairt.cineratv` and signed by the same certificate as the
+  installed app. The TV receiver APK and unrelated packages are rejected.
+- **Safe staging.** Downloads go to a temporary `.part` file and are verified
+  before replacing the existing file. The newest previous APK is retained, and
+  old downloads are pruned only after a verified update is in place.
+- **Pre-download details.** Settings → Storage & Updates → App Update now shows
+  the APK size, release changelog, and a note that the package and signing
+  certificate are checked before installing.
+
 ## [261224-16] - 2026-12-24
 
 ### Added
