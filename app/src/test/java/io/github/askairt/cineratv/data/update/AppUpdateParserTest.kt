@@ -21,6 +21,41 @@ class AppUpdateParserTest {
   }
 
   @Test
+  fun `newer date-based version including same-day suffix is detected`() {
+    assertTrue(AppUpdateParser.isNewer("261224-11", "261224-10"))
+    assertTrue(AppUpdateParser.isNewer("261224-10", "1.9.2"))
+    assertFalse(AppUpdateParser.isNewer("261224-10", "261224-10"))
+    assertFalse(AppUpdateParser.isNewer("261223-99", "261224-10"))
+  }
+
+  @Test
+  fun `receiver apk is never chosen as the phone update`() {
+    val json = """
+      {
+        "tag_name": "v261224-10",
+        "name": "Cinera TV v261224-10",
+        "assets": [
+          {
+            "name": "CineraTV-Receiver-v261224-10-release.apk",
+            "size": 111,
+            "browser_download_url": "https://example.test/CineraTV-Receiver-v261224-10-release.apk"
+          },
+          {
+            "name": "CineraTV-v261224-10-release.apk",
+            "size": 222,
+            "browser_download_url": "https://example.test/CineraTV-v261224-10-release.apk"
+          }
+        ]
+      }
+    """.trimIndent()
+
+    val info = AppUpdateParser.parseRelease(json)
+    assertNotNull(info)
+    assertEquals("https://example.test/CineraTV-v261224-10-release.apk", info!!.apkUrl)
+    assertEquals(222L, info.apkSizeBytes)
+  }
+
+  @Test
   fun `release json is parsed with apk asset and changelog`() {
     val json = """
       {

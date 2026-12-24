@@ -16,8 +16,8 @@ android {
     minSdk = 23
     targetSdk = 36
     // CI overrides these with YYMMDD-XX / YYMMDDXX for each release.
-    versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 26122410
-    versionName = (project.findProperty("versionName") as String?) ?: "261224-10"
+    versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 26122434
+    versionName = (project.findProperty("versionName") as String?) ?: "261224-34"
 
     // Optional build-time Simkl client_id. Empty by default: users can paste
     // their own free Simkl developer key in Settings > Sync & Accounts.

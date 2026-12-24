@@ -4,6 +4,15 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [261224-34] - 2026-12-24
+
+### Fixed
+
+- **In-app updater downloaded the TV receiver APK.** Update parsing now skips
+  receiver APKs and prefers the phone `CineraTV-v<version>-release.apk` asset.
+  Date-based versions also compare their `-XX` suffix, so same-day updates are
+  detected correctly.
+
 ## [261224-10] - 2026-12-24
 
 ### Fixed

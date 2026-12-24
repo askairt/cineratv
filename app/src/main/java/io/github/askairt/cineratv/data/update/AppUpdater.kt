@@ -51,17 +51,28 @@ object AppUpdateParser {
 
     var apkUrl: String? = null
     var apkSize = 0L
+    var bestScore = -1
     val assets = runCatching { root["assets"]?.jsonArray }.getOrNull()
     if (assets != null) {
       for (asset in assets) {
         val obj = runCatching { asset.jsonObject }.getOrNull() ?: continue
         val name = obj.string("name")
         if (!name.endsWith(".apk", ignoreCase = true)) continue
+        // The release also ships a TV receiver APK. Its name can sort before
+        // the phone APK, so never simply take the first .apk asset.
+        if (name.contains("receiver", ignoreCase = true)) continue
         val url = obj.string("browser_download_url")
-        if (url.isNotBlank()) {
+        if (url.isBlank()) continue
+        val score = when {
+          name.startsWith("CineraTV-", ignoreCase = true) &&
+            name.contains(version, ignoreCase = true) -> 3
+          name.startsWith("CineraTV-", ignoreCase = true) -> 2
+          else -> 1
+        }
+        if (score > bestScore) {
+          bestScore = score
           apkUrl = url
           apkSize = obj.string("size").toLongOrNull() ?: 0L
-          break
         }
       }
     }
@@ -85,11 +96,23 @@ object AppUpdateParser {
 
   /** Numeric parts of a semantic version; suffixes like "-beta.1" are ignored. */
   internal fun versionParts(version: String): List<Int> =
-    normalizeVersion(version)
-      .substringBefore('-')
-      .substringBefore('+')
-      .split('.')
-      .map { part -> part.takeWhile { it.isDigit() }.toIntOrNull() ?: 0 }
+    normalizeVersion(version).let { normalized ->
+      val dateRelease = DATE_RELEASE.matchEntire(normalized)
+      if (dateRelease != null) {
+        listOf(
+          dateRelease.groupValues[1].toInt(),
+          dateRelease.groupValues[2].toInt()
+        )
+      } else {
+        normalized
+          .substringBefore('-')
+          .substringBefore('+')
+          .split('.')
+          .map { part -> part.takeWhile { it.isDigit() }.toIntOrNull() ?: 0 }
+      }
+    }
+
+  private val DATE_RELEASE = Regex("""^(\d{6})-(\d{2})$""")
 
   /** True when [candidate] is a strictly higher version than [current]. */
   fun isNewer(candidate: String, current: String): Boolean {
