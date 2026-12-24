@@ -4,6 +4,16 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [261225-0022] - 2026-12-25
+
+### Changed
+
+- **Monotonic `YYMMDD-HHMM` versioning.** Updated `AppUpdateParser` to accept
+  2–4 digit suffixes (`^(\d{6})-(\d{2,4})$`) so time-based releases compare
+  cleanly against earlier `YYMMDD-XX` builds.
+- **Re-release of Kids Mode (`261224-42`).** Uses `versionCode = 612250022`
+  (`(YY-20)MMDDHHMM`) so devices on `261224-73` can detect and install the update.
+
 ## [261224-42] - 2026-12-24
 
 ### Added

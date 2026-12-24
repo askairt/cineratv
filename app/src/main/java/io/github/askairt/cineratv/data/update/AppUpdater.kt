@@ -116,7 +116,7 @@ object AppUpdateParser {
       }
     }
 
-  private val DATE_RELEASE = Regex("""^(\d{6})-(\d{2})$""")
+  private val DATE_RELEASE = Regex("""^(\d{6})-(\d{2,4})$""")
 
   /** True when [candidate] is a strictly higher version than [current]. */
   fun isNewer(candidate: String, current: String): Boolean {
