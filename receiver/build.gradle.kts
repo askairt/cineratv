@@ -12,8 +12,8 @@ android {
     applicationId = "io.github.askairt.cineratv.receiver"
     minSdk = 23
     targetSdk = 36
-    versionCode = (project.findProperty("receiverVersionCode") as String?)?.toIntOrNull() ?: 26122474
-    versionName = (project.findProperty("receiverVersionName") as String?) ?: "261224-74"
+    versionCode = (project.findProperty("receiverVersionCode") as String?)?.toIntOrNull() ?: 26122473
+    versionName = (project.findProperty("receiverVersionName") as String?) ?: "261224-73"
   }
 
   signingConfigs {
@@ -72,6 +72,7 @@ dependencies {
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.media3.exoplayer)
   implementation(libs.androidx.media3.exoplayer.hls)
+  implementation(libs.androidx.media3.exoplayer.dash)
   implementation(libs.androidx.media3.ui)
   implementation(libs.androidx.media3.common)
   implementation(libs.java.websocket)

@@ -67,8 +67,20 @@ class CastProtocolTest {
       volume = 0.6f,
       muted = false,
       aspect = AspectMode.STRETCH,
-      subtitleUrl = "http://phone/sub/0"
+      subtitleUrl = "http://phone/sub/0",
+      isLive = true
     )
     assertEquals(state, CastProtocol.decode(CastProtocol.encode(state)))
+  }
+
+  @Test
+  fun dashPlayRoundTrips() {
+    val play = Play(
+      sessionId = "s1",
+      url = "http://192.168.1.10:4321/c/token/manifest.mpd",
+      title = "DASH example",
+      format = CastFormat.DASH
+    )
+    assertEquals(play, CastProtocol.decode(CastProtocol.encode(play)))
   }
 }

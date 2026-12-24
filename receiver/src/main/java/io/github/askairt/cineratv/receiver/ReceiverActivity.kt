@@ -720,7 +720,8 @@ class ReceiverActivity : Activity(), CastServer.Listener {
         volume = volume,
         muted = muted,
         aspect = aspect,
-        subtitleUrl = selectedSubtitleUrl
+        subtitleUrl = selectedSubtitleUrl,
+        isLive = player.isCurrentMediaItemLive
       )
     )
   }
@@ -849,10 +850,10 @@ class ReceiverActivity : Activity(), CastServer.Listener {
     val builder = MediaItem.Builder()
       .setUri(Uri.parse(play.url))
       .setMediaId(play.mediaId)
-    if (play.format == CastFormat.HLS) {
-      builder.setMimeType(MimeTypes.APPLICATION_M3U8)
-    } else {
-      builder.setMimeType(MimeTypes.VIDEO_MP4)
+    when (play.format) {
+      CastFormat.HLS -> builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+      CastFormat.DASH -> builder.setMimeType(MimeTypes.APPLICATION_MPD)
+      CastFormat.PROGRESSIVE -> builder.setMimeType(MimeTypes.VIDEO_MP4)
     }
     subtitleUrl?.takeIf { it.isNotBlank() }?.let { url ->
       val config = MediaItem.SubtitleConfiguration.Builder(Uri.parse(url))
@@ -983,7 +984,11 @@ class ReceiverActivity : Activity(), CastServer.Listener {
     val position = player.currentPosition.coerceAtLeast(0L)
     osdTitle.text = currentPlay?.title.orEmpty()
     osdStateText.text = playbackStatusText(player)
-    osdTimeText.text = "${formatClock(position)} / ${formatClock(duration)}"
+    osdTimeText.text = if (player.isCurrentMediaItemLive) {
+      "LIVE"
+    } else {
+      "${formatClock(position)} / ${formatClock(duration)}"
+    }
     osdSeek.progress = if (duration > 0L) {
       ((position.toDouble() / duration.toDouble()) * 1000.0).toInt().coerceIn(0, 1000)
     } else {

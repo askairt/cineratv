@@ -476,7 +476,7 @@ class CastController(
     when (container) {
       StreamContainer.HLS -> CastFormat.HLS
       StreamContainer.PROGRESSIVE -> CastFormat.PROGRESSIVE
-      StreamContainer.DASH -> error("DASH casting is not supported yet")
+      StreamContainer.DASH -> CastFormat.DASH
       StreamContainer.AUTO -> {
         val lower = url.lowercase()
         val path = runCatching { Uri.parse(url).path }.getOrNull()?.lowercase().orEmpty()
@@ -484,7 +484,7 @@ class CastController(
           path.endsWith(".m3u8") || path.endsWith(".m3u") || lower.contains(".m3u8") ->
             CastFormat.HLS
           path.endsWith(".mpd") || lower.contains(".mpd") ->
-            error("DASH casting is not supported yet")
+            CastFormat.DASH
           else -> CastFormat.PROGRESSIVE
         }
       }
@@ -825,7 +825,8 @@ class CastController(
           volume = state.volume,
           muted = state.muted,
           aspect = state.aspect,
-          selectedSubtitleUrl = state.subtitleUrl
+          selectedSubtitleUrl = state.subtitleUrl,
+          isLive = state.isLive
         )
       }
       saveProgressIfNeeded()

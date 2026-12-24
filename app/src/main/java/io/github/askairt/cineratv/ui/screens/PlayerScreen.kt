@@ -554,6 +554,15 @@ fun PlayerScreen(
           playerError == null
 
       if (waitingDirect) {
+        if (exoPlayer.isCurrentMediaItemLive) {
+          // A live playlist has no fixed duration to pre-buffer; start as soon
+          // as the player has a live window instead of waiting for a target.
+          directBufferProgress = 1f
+          directBufferReady = true
+          exoPlayer.playWhenReady = true
+          delay(DIRECT_BUFFER_POLL_MS)
+          continue
+        }
         val targetMs = computeDirectBufferTargetMs(durationMs)
         directBufferTargetMs = targetMs
         val bufferedAheadMs = (exoPlayer.bufferedPosition - currentPositionMs).coerceAtLeast(0L)

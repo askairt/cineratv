@@ -4,6 +4,20 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [261224-73] - 2026-12-24
+
+### Added
+
+- **DASH casting.** The phone media relay now proxies DASH manifests and
+  segments: relative MPD URLs, absolute BaseURL directories, absolute file
+  URLs, and segment templates with `$Number$`/`$RepresentationID$` placeholders
+  all stay on the phone. The receiver bundles Media3 DASH playback. Update both
+  the phone and receiver APKs to use it.
+- **Live HLS improvements.** The phone player skips the fixed pre-buffer wait
+  when a live HLS window is detected. The receiver reports a new `isLive`
+  playback flag; the phone cast remote and TV OSD show **LIVE** instead of a
+  seek bar/total time.
+
 ## [261224-74] - 2026-12-24
 
 ### Added

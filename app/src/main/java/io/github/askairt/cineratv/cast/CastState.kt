@@ -36,6 +36,7 @@ data class CastSessionState(
   val subtitleOptions: List<CastSubtitleOption> = emptyList(),
   val selectedSubtitleUrl: String? = null,
   val audioTracks: List<CastAudioTrack> = emptyList(),
+  val isLive: Boolean = false,
   val nextTitle: String? = null,
   val episodeLabel: String = ""
 )

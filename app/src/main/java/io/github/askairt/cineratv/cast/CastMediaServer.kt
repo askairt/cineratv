@@ -18,6 +18,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.OkHttpClient
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import okhttp3.Response
 
@@ -39,6 +40,7 @@ class CastMediaServer(
   private val running = AtomicBoolean(false)
   private val executor: ExecutorService = Executors.newCachedThreadPool()
   private val resources = HlsResourceStore()
+  private val dashResources = DashResourceStore()
 
   @Volatile private var serverSocket: ServerSocket? = null
   @Volatile private var baseUrl: String = ""
@@ -49,6 +51,7 @@ class CastMediaServer(
   val streamUrl: String
     get() = when (format) {
       CastFormat.HLS -> "$baseUrl/master.m3u8"
+      CastFormat.DASH -> "$baseUrl/manifest.mpd"
       CastFormat.PROGRESSIVE -> "$baseUrl/media"
     }
 
@@ -120,6 +123,7 @@ class CastMediaServer(
         when (format) {
           CastFormat.HLS -> routeHls(rest, request, out)
           CastFormat.PROGRESSIVE -> routeProgressive(rest, request, out)
+          CastFormat.DASH -> routeDash(rest, request, out)
         }
         out.flush()
       } catch (_: Throwable) {
@@ -161,6 +165,118 @@ class CastMediaServer(
     proxyStream(source.url, subtitleHeaders, request, out)
     return true
   }
+
+  private fun routeDash(rest: String, request: HttpRequest, out: OutputStream) {
+    when {
+      rest == "manifest.mpd" -> serveDashManifest(sourceUrl, sourceHeaders, request, out)
+      rest.startsWith("dash-abs/") -> {
+        val remainder = rest.removePrefix("dash-abs/")
+        val id = remainder.substringBefore('/')
+        val tail = remainder.substringAfter('/', "")
+        val resource = dashResources.get(id)
+        if (resource == null || resource.kind != DashResourceKind.DIRECTORY) {
+          writeError(out, 404, "Unknown DASH directory")
+          return
+        }
+        val target = resolveAgainst(resource.url, tail + querySuffix(request))
+        if (target == null) {
+          writeError(out, 404, "Invalid DASH path")
+          return
+        }
+        proxyStream(target, sourceHeaders, request, out)
+      }
+      rest.startsWith("dash-file/") -> {
+        val id = rest.removePrefix("dash-file/").substringBefore('/')
+        val resource = dashResources.get(id)
+        if (resource == null || resource.kind != DashResourceKind.FILE) {
+          writeError(out, 404, "Unknown DASH file")
+          return
+        }
+        proxyStream(resource.url, sourceHeaders, request, out)
+      }
+      rest.startsWith("dash-tpl/") -> {
+        val remainder = rest.removePrefix("dash-tpl/")
+        val id = remainder.substringBefore('/')
+        val tail = remainder.substringAfter('/', "")
+        val resource = dashResources.get(id)
+        val target = if (resource != null && resource.kind == DashResourceKind.TEMPLATE) {
+          DashManifestRewriter(baseUrl, dashResources)
+            .resolveTemplate(resource.url, tail + querySuffix(request))
+        } else {
+          null
+        }
+        if (target == null) {
+          writeError(out, 404, "Unknown DASH segment")
+          return
+        }
+        proxyStream(target, sourceHeaders, request, out)
+      }
+      else -> {
+        // Relative URL from the MPD, resolved against the upstream manifest.
+        val target = resolveAgainst(sourceUrl, rest + querySuffix(request))
+        if (target == null) {
+          writeError(out, 404, "Invalid DASH path")
+          return
+        }
+        proxyStream(target, sourceHeaders, request, out)
+      }
+    }
+  }
+
+  private fun serveDashManifest(
+    url: String,
+    headers: Map<String, String>,
+    request: HttpRequest,
+    out: OutputStream
+  ) {
+    val builder = Request.Builder().url(url)
+    applyUpstreamHeaders(builder, headers)
+    builder.header("Accept-Encoding", "identity")
+    builder.get()
+    val response = try {
+      httpClient.newCall(builder.build()).execute()
+    } catch (_: IOException) {
+      writeError(out, 502, "Upstream unavailable")
+      return
+    }
+    response.use {
+      if (!it.isSuccessful) {
+        writeError(out, it.code, it.message.ifBlank { reason(it.code) })
+        return
+      }
+      val bytes = it.body?.bytes() ?: ByteArray(0)
+      val text = bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF")
+      if (!text.contains("<MPD", ignoreCase = true)) {
+        writeBytes(
+          out,
+          200,
+          "OK",
+          it.header("Content-Type") ?: "application/octet-stream",
+          bytes,
+          request.method == "HEAD"
+        )
+        return
+      }
+      val rewritten = DashManifestRewriter(baseUrl, dashResources)
+        .rewrite(text)
+        .toByteArray(Charsets.UTF_8)
+      writeBytes(
+        out,
+        200,
+        "OK",
+        "application/dash+xml",
+        rewritten,
+        request.method == "HEAD",
+        mapOf("Cache-Control" to "no-cache")
+      )
+    }
+  }
+
+  private fun resolveAgainst(base: String, relative: String): String? =
+    base.toHttpUrlOrNull()?.resolve(relative)?.toString()
+
+  private fun querySuffix(request: HttpRequest): String =
+    request.query?.takeIf { it.isNotEmpty() }?.let { "?$it" }.orEmpty()
 
   private fun proxyStream(
     url: String,
@@ -311,8 +427,9 @@ class CastMediaServer(
     if (parts.size < 2) return null
     val method = parts[0].uppercase()
     val target = parts[1]
-    val path = runCatching { URI(target).path }.getOrNull()
-      ?: target.substringBefore('?')
+    val uri = runCatching { URI(target) }.getOrNull()
+    val path = uri?.path ?: target.substringBefore('?')
+    val query = uri?.rawQuery ?: target.substringAfter('?', "").takeIf { it.isNotEmpty() }
     val headers = mutableMapOf<String, String>()
     while (true) {
       val line = readLine(input) ?: break
@@ -323,7 +440,7 @@ class CastMediaServer(
           line.substring(separator + 1).trim()
       }
     }
-    return HttpRequest(method, path, headers)
+    return HttpRequest(method, path, headers, query)
   }
 
   private fun readLine(input: InputStream): String? {
@@ -359,7 +476,8 @@ class CastMediaServer(
   private data class HttpRequest(
     val method: String,
     val path: String,
-    val headers: Map<String, String>
+    val headers: Map<String, String>,
+    val query: String? = null
   )
 
   data class SubtitleSource(

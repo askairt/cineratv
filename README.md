@@ -84,8 +84,9 @@ The receiver does not contain CloudStream providers, a torrent engine, a
 catalogue or accounts. A provider that is incompatible with the phone (or a link
 that cannot be resolved) still cannot be cast — the phone is the resolver.
 Casting is direct-play: there is no transcode, so a TV decoder that rejects
-HEVC/DTS/AC3 can fail even when the phone plays the same source. VOD HLS and
-progressive HTTP are supported; DASH, DRM and live HLS are not yet supported.
+HEVC/DTS/AC3 can fail even when the phone plays the same source. VOD HLS, live
+HLS, DASH and progressive HTTP are supported (the phone relays the manifest and
+segments); DRM-protected streams are not supported.
 Casting a series queues upcoming episodes and auto-advances when an episode
 ends; the remote also has a **Next episode** action. A short network drop
 reconnects while the TV keeps playing and waits up to 20 seconds for the phone.

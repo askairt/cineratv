@@ -638,7 +638,16 @@ private fun RemoteControls(
         }
       }
 
-      if (duration > 0L) {
+      if (session.isLive) {
+        Text(
+          text = "LIVE",
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.error,
+          modifier = Modifier
+            .align(Alignment.Start)
+            .testTag("cast_remote_live")
+        )
+      } else if (duration > 0L) {
         Slider(
           value = displayPosition.coerceIn(0L, duration).toFloat(),
           onValueChange = {

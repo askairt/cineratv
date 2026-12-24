@@ -154,6 +154,76 @@ class CastMediaServerTest {
     }
   }
 
+  @Test
+  fun dashManifestAndChildrenStayOnThePhone() {
+    val upstream = MockWebServer()
+    upstream.start()
+    try {
+      val upstreamBase = "http://${upstream.hostName}:${upstream.port}/dash"
+      val mpd = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <MPD type="static">
+          <Period>
+            <AdaptationSet mimeType="video/mp4">
+              <Representation id="rel">
+                <BaseURL>video/</BaseURL>
+                <SegmentTemplate media="seg-${'$'}Number${'$'}.m4s" />
+              </Representation>
+              <Representation id="abs">
+                <BaseURL>$upstreamBase/abs/</BaseURL>
+                <SegmentTemplate media="$upstreamBase/abs/seg-${'$'}Number${'$'}.m4s" />
+              </Representation>
+            </AdaptationSet>
+          </Period>
+        </MPD>
+      """.trimIndent()
+      upstream.dispatcher = object : Dispatcher() {
+        override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+          "/dash/manifest.mpd" -> MockResponse()
+            .setHeader("Content-Type", "application/dash+xml")
+            .setBody(mpd)
+          "/dash/video/seg-1.m4s" -> MockResponse().setBody("RELSEG")
+          "/dash/abs/init.mp4" -> MockResponse().setBody("ABSINIT")
+          "/dash/abs/seg-1.m4s" -> MockResponse().setBody("ABSSEG")
+          else -> MockResponse().setResponseCode(404)
+        }
+      }
+      val server = CastMediaServer(
+        bindAddress = loopback,
+        token = "token",
+        sourceUrl = "$upstreamBase/manifest.mpd",
+        sourceHeaders = emptyMap(),
+        format = CastFormat.DASH
+      )
+      val manifestUrl = server.start()
+      try {
+        assertTrue(manifestUrl.endsWith("/manifest.mpd"))
+        val manifest = get(manifestUrl)
+        assertFalse(manifest.contains(upstreamBase))
+        assertTrue(manifest.contains("/c/token/dash-abs/"))
+        assertTrue(manifest.contains("/c/token/dash-tpl/"))
+
+        val absBase = Regex(
+          """<BaseURL>(http://127\.0\.0\.1:\d+/c/token/dash-abs/[0-9a-f]+/)</BaseURL>"""
+        ).find(manifest)?.groupValues?.get(1) ?: error("missing localized directory BaseURL")
+        assertEquals("ABSINIT", get(absBase + "init.mp4"))
+
+        val mediaUrl = Regex("""media="(http://127\.0\.0\.1:\d+/c/token/dash-tpl/[^"]+)"""")
+          .find(manifest)?.groupValues?.get(1) ?: error("missing localized template")
+        assertEquals("ABSSEG", get(mediaUrl.replace("\$Number\$", "1")))
+
+        assertEquals(
+          "RELSEG",
+          get(manifestUrl.replace("manifest.mpd", "video/seg-1.m4s"))
+        )
+      } finally {
+        server.stop()
+      }
+    } finally {
+      upstream.shutdown()
+    }
+  }
+
   private fun get(url: String): String =
     client.newCall(Request.Builder().url(url).build()).execute().use { response ->
       assertEquals(200, response.code)

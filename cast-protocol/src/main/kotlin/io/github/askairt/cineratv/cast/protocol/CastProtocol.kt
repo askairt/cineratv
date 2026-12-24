@@ -35,7 +35,8 @@ sealed interface CastMessage
 @Serializable
 enum class CastFormat {
   PROGRESSIVE,
-  HLS
+  HLS,
+  DASH
 }
 
 @Serializable
@@ -191,7 +192,8 @@ data class PlaybackState(
   val volume: Float = 1f,
   val muted: Boolean = false,
   val aspect: AspectMode = AspectMode.FIT,
-  val subtitleUrl: String? = null
+  val subtitleUrl: String? = null,
+  val isLive: Boolean = false
 ) : CastMessage
 
 /** Audio renditions the TV currently exposes, sent after tracks change. */
