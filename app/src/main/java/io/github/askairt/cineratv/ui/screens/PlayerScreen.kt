@@ -233,6 +233,7 @@ fun PlayerScreen(
   // default so playback starts without P2P badges or peer traffic chrome.
   var telemetryEnabled by remember { mutableStateOf(false) }
   var screenMode by remember { mutableStateOf(PlayerScreenMode.FIT) }
+  var exiting by remember { mutableStateOf(false) }
   val playerViewRef = remember { mutableStateOf<PlayerView?>(null) }
   val inPip = PipMode.isActive
 
@@ -315,6 +316,25 @@ fun PlayerScreen(
           }
         })
       }
+  }
+
+  // Detach the video surface before navigating away. Navigation Compose keeps
+  // the outgoing screen composed for its exit transition; without this the
+  // PlayerView's SurfaceView keeps drawing the last decoded frame over the
+  // destination until onDispose runs at the end of that transition.
+  val hidePlayerForExit: () -> Unit = {
+    if (!exiting) {
+      exiting = true
+      runCatching { exoPlayer.pause() }
+      playerViewRef.value?.let { view ->
+        runCatching { view.player = null }
+        view.visibility = View.GONE
+      }
+    }
+  }
+  val exitPlayer: () -> Unit = {
+    hidePlayerForExit()
+    onExit()
   }
 
   // Forward TorrentStreamState.Ready loopback URL to PlayerViewModel
@@ -803,7 +823,7 @@ fun PlayerScreen(
         showSubtitlePicker = false
         bumpControls()
       }
-      else -> onExit()
+      else -> exitPlayer()
     }
   }
 
@@ -904,7 +924,7 @@ fun PlayerScreen(
         directBufferedAheadMs = directBufferedAheadMs,
         directBufferTargetMs = directBufferTargetMs,
         showBufferInfo = playerSettings.showBufferInfo,
-        onCancel = onExit
+        onCancel = exitPlayer
       )
     } else if (playerError != null) {
       // 3. Playback Error Card
@@ -997,7 +1017,7 @@ fun PlayerScreen(
               TvActionButton(
                 label = "Close Player",
                 icon = Icons.Filled.Close,
-                onClick = onExit,
+                onClick = exitPlayer,
                 primary = false,
                 tag = "player_error_close"
               )
@@ -1068,7 +1088,7 @@ fun PlayerScreen(
           isSeries = isSeries,
           audioTrackCount = audioTracks.size,
           subtitleLabel = uiState.selectedSubtitle?.displayLanguage,
-          onBack = onExit,
+          onBack = exitPlayer,
           onCast = ::openCastDialog,
           onPictureInPicture = ::enterPictureInPicture,
           onTogglePlay = { togglePlayPause() },
@@ -1332,9 +1352,20 @@ fun PlayerScreen(
             showCastDialog = false
             bumpControls()
           },
-          onCastStarted = onCastStarted
+          onCastStarted = {
+            hidePlayerForExit()
+            onCastStarted()
+          }
         )
       }
+    }
+
+    if (exiting) {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .background(Color.Black)
+      )
     }
   }
 }
