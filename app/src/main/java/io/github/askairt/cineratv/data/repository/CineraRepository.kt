@@ -310,7 +310,9 @@ class CineraRepository(
     type: MediaType,
     query: String = "",
     genre: String? = null,
-    provider: String? = null
+    provider: String? = null,
+    skip: Int = 0,
+    providerPage: Int = 1
   ): Result<List<MediaItem>> {
     val cleanQuery = query.trim()
     val selectedGenre = genre?.takeIf { it.isNotBlank() && it != "All" }
@@ -318,7 +320,8 @@ class CineraRepository(
       return CloudStreamResolver.providerCatalog(
         providerName = provider,
         query = cleanQuery,
-        wantSeries = type == MediaType.SERIES
+        wantSeries = type == MediaType.SERIES,
+        page = providerPage
       )
     }
     if (cleanQuery.isBlank() && selectedGenre == "Kids") {
@@ -327,13 +330,15 @@ class CineraRepository(
           CINEMETA_BASE_URL,
           type,
           "top",
-          genre = "Family"
+          genre = "Family",
+          skip = skip
         ).getOrDefault(emptyList())
         val animation = protocolClient.fetchCatalog(
           CINEMETA_BASE_URL,
           type,
           "top",
-          genre = "Animation"
+          genre = "Animation",
+          skip = skip
         ).getOrDefault(emptyList())
         val combined = (family + animation)
           .distinctBy { it.id }
@@ -353,7 +358,8 @@ class CineraRepository(
       type = type,
       catalogId = "top",
       searchQuery = cleanQuery.takeIf { it.isNotBlank() },
-      genre = selectedGenre
+      genre = selectedGenre,
+      skip = skip.takeIf { cleanQuery.isBlank() }
     )
 
     val baseResult = remoteResult.map { remote ->

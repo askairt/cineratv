@@ -321,6 +321,9 @@ data class DiscoverUiState(
   val selectedProvider: String? = null,
   val providerFilters: List<String> = emptyList(),
   val isLoading: Boolean = true,
+  val isLoadingMore: Boolean = false,
+  val canLoadMore: Boolean = true,
+  val providerPage: Int = 1,
   val items: List<MediaItem> = emptyList(),
   val errorMessage: String? = null
 )
@@ -338,6 +341,7 @@ class DiscoverViewModel(
   val uiState: StateFlow<DiscoverUiState> = _uiState.asStateFlow()
 
   private var searchJob: Job? = null
+  private var loadMoreJob: Job? = null
 
   init {
     refreshProviderFilters()
@@ -393,17 +397,34 @@ class DiscoverViewModel(
 
   fun loadCatalog() {
     searchJob?.cancel()
+    loadMoreJob?.cancel()
+    loadMoreJob = null
     searchJob = viewModelScope.launch {
       val state = _uiState.value
-      _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+      _uiState.update {
+        it.copy(
+          isLoading = true,
+          isLoadingMore = false,
+          canLoadMore = true,
+          errorMessage = null
+        )
+      }
       val result = repository.discoverCatalog(
         type = state.selectedType,
         query = state.query,
         genre = state.selectedGenre.takeIf { it != "All" },
-        provider = state.selectedProvider
+        provider = state.selectedProvider,
+        providerPage = 1
       )
       result.onSuccess { items ->
-        _uiState.update { it.copy(isLoading = false, items = items) }
+        _uiState.update {
+          it.copy(
+            isLoading = false,
+            items = items,
+            providerPage = 1,
+            canLoadMore = items.isNotEmpty()
+          )
+        }
       }.onFailure { err ->
         _uiState.update {
           it.copy(isLoading = false, errorMessage = err.message ?: "Unable to fetch catalog")
@@ -411,6 +432,53 @@ class DiscoverViewModel(
       }
     }
   }
+
+  /** Loads the next Cinemeta/provider page and appends new titles to the grid. */
+  fun loadMore() {
+    val state = _uiState.value
+    if (state.isLoading || state.isLoadingMore || !state.canLoadMore) return
+    loadMoreJob?.cancel()
+    val nextProviderPage = state.providerPage + 1
+    loadMoreJob = viewModelScope.launch {
+      _uiState.update { it.copy(isLoadingMore = true) }
+      val result = repository.discoverCatalog(
+        type = state.selectedType,
+        query = state.query,
+        genre = state.selectedGenre.takeIf { it != "All" },
+        provider = state.selectedProvider,
+        skip = state.items.size,
+        providerPage = nextProviderPage
+      )
+      result.onSuccess { more ->
+        _uiState.update { current ->
+          if (current.selectedType != state.selectedType ||
+            current.selectedProvider != state.selectedProvider ||
+            current.selectedGenre != state.selectedGenre ||
+            current.query != state.query
+          ) {
+            current.copy(isLoadingMore = false)
+          } else {
+            val merged = (current.items + more).distinctBy { it.id }
+            current.copy(
+              isLoadingMore = false,
+              items = merged,
+              providerPage = nextProviderPage,
+              canLoadMore = more.isNotEmpty() && merged.size > current.items.size
+            )
+          }
+        }
+      }.onFailure { err ->
+        _uiState.update {
+          it.copy(
+            isLoadingMore = false,
+            canLoadMore = false,
+            errorMessage = it.errorMessage ?: (err.message ?: "Unable to load more")
+          )
+        }
+      }
+    }
+  }
+
 }
 
 data class DetailUiState(

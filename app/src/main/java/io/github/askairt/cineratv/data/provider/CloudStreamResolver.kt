@@ -149,10 +149,14 @@ object CloudStreamResolver {
   }
 
   /** Provider search results, or its main-page rows when [query] is blank. */
-  private suspend fun providerHits(api: MainAPI, query: String): List<SearchResponse> {
+  private suspend fun providerHits(
+    api: MainAPI,
+    query: String,
+    page: Int = 1
+  ): List<SearchResponse> {
     if (query.isNotBlank()) {
       val paged = runCatching {
-        withTimeoutOrNull(SEARCH_TIMEOUT_MS) { api.search(query, 1) }
+        withTimeoutOrNull(SEARCH_TIMEOUT_MS) { api.search(query, page.coerceAtLeast(1)) }
       }
       if (paged.isSuccess) return paged.getOrNull()?.items.orEmpty()
       return withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
@@ -161,12 +165,16 @@ object CloudStreamResolver {
     }
     val pages = api.mainPage.filter { it.data.isNotBlank() || it.name.isNotBlank() }.take(8)
     if (pages.isEmpty()) return emptyList()
+    val pageNumber = page.coerceAtLeast(1)
     return coroutineScope {
-      pages.map { page ->
+      pages.map { pageData ->
         async {
           withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
             runCatching {
-              api.getMainPage(1, MainPageRequest(page.name, page.data, page.horizontalImages))
+              api.getMainPage(
+                pageNumber,
+                MainPageRequest(pageData.name, pageData.data, pageData.horizontalImages)
+              )
             }.getOrNull()
           }?.items?.flatMap { it.list }.orEmpty()
         }
@@ -181,12 +189,13 @@ object CloudStreamResolver {
   suspend fun providerCatalog(
     providerName: String,
     query: String,
-    wantSeries: Boolean
+    wantSeries: Boolean,
+    page: Int = 1
   ): Result<List<MediaItem>> = withContext(Dispatchers.IO) {
     runCatching {
       val api = enabledProviders().firstOrNull { it.name == providerName }
         ?: error("$providerName is not installed or is disabled")
-      providerHits(api, query)
+      providerHits(api, query, page)
         .mapNotNull { it.toProviderItem(api.name, wantSeries) }
         .distinctBy { it.providerUrl }
     }

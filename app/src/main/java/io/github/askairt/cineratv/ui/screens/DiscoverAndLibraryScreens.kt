@@ -70,6 +70,8 @@ import io.github.askairt.cineratv.data.local.decodeHeadersJson
 import io.github.askairt.cineratv.model.MediaItem
 import io.github.askairt.cineratv.model.MediaType
 import io.github.askairt.cineratv.model.PlaybackRequest
+import io.github.askairt.cineratv.model.DiscoverFilters
+import io.github.askairt.cineratv.model.DiscoverSort
 import io.github.askairt.cineratv.ui.components.CinemaChip
 import io.github.askairt.cineratv.ui.components.ContinueWatchingCard
 import io.github.askairt.cineratv.ui.components.MediaPosterCard
@@ -89,10 +91,24 @@ import io.github.askairt.cineratv.ui.theme.StreamReadyEmerald
 import io.github.askairt.cineratv.ui.viewmodel.DiscoverViewModel
 import io.github.askairt.cineratv.ui.viewmodel.HomeViewModel
 
-private enum class DiscoverSort(val label: String) {
-  POPULAR("Popular"),
-  RATING("Rating"),
-  TITLE("A-Z")
+private enum class DiscoverYearRange(
+  val label: String,
+  val start: Int?,
+  val end: Int?
+) {
+  ANY("Any", null, null),
+  Y2020S("2020s", 2020, 2029),
+  Y2010S("2010s", 2010, 2019),
+  Y2000S("2000s", 2000, 2009),
+  Y1990S("1990s", 1990, 1999),
+  Y1980S("1980s", 1980, 1989)
+}
+
+private enum class DiscoverMinRating(val label: String, val min: Float?) {
+  ANY("Any", null),
+  R6("6+", 6f),
+  R7("7+", 7f),
+  R8("8+", 8f)
 }
 
 @Composable
@@ -110,13 +126,21 @@ fun DiscoverScreen(
   var providerMenuExpanded by remember { mutableStateOf(false) }
   var sortMode by rememberSaveable { mutableStateOf(DiscoverSort.POPULAR.name) }
   val sort = DiscoverSort.entries.firstOrNull { it.name == sortMode } ?: DiscoverSort.POPULAR
+  var yearRangeName by rememberSaveable { mutableStateOf(DiscoverYearRange.ANY.name) }
+  val yearRange = DiscoverYearRange.entries.firstOrNull { it.name == yearRangeName }
+    ?: DiscoverYearRange.ANY
+  var minRatingName by rememberSaveable { mutableStateOf(DiscoverMinRating.ANY.name) }
+  val minRating = DiscoverMinRating.entries.firstOrNull { it.name == minRatingName }
+    ?: DiscoverMinRating.ANY
 
-  val sortedItems = remember(state.items, sort) {
-    when (sort) {
-      DiscoverSort.POPULAR -> state.items
-      DiscoverSort.RATING -> state.items.sortedByDescending { it.imdbRating.toFloatOrNull() ?: 0f }
-      DiscoverSort.TITLE -> state.items.sortedBy { it.title.lowercase() }
-    }
+  val sortedItems = remember(state.items, sort, yearRange, minRating) {
+    DiscoverFilters.apply(
+      items = state.items,
+      yearStart = yearRange.start,
+      yearEnd = yearRange.end,
+      minRating = minRating.min,
+      sort = sort
+    )
   }
 
   val openItem: (MediaItem) -> Unit = { media ->
@@ -378,6 +402,34 @@ fun DiscoverScreen(
           dense = true
         )
       }
+      item(key = "year_cycle") {
+        CinemaChip(
+          label = "Year: ${yearRange.label}",
+          selected = yearRange != DiscoverYearRange.ANY,
+          onClick = {
+            yearRangeName = DiscoverYearRange.entries[
+              (yearRange.ordinal + 1) % DiscoverYearRange.entries.size
+            ].name
+          },
+          tag = "discover_year_filter",
+          compact = true,
+          dense = true
+        )
+      }
+      item(key = "rating_cycle") {
+        CinemaChip(
+          label = "Rating: ${minRating.label}",
+          selected = minRating != DiscoverMinRating.ANY,
+          onClick = {
+            minRatingName = DiscoverMinRating.entries[
+              (minRating.ordinal + 1) % DiscoverMinRating.entries.size
+            ].name
+          },
+          tag = "discover_rating_filter",
+          compact = true,
+          dense = true
+        )
+      }
       item(key = "sort_cycle") {
         CinemaChip(
           label = "Sort: ${sort.label}",
@@ -426,6 +478,32 @@ fun DiscoverScreen(
           )
         }
       }
+      sortedItems.isEmpty() -> {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+          Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+              text = "No titles match these filters.",
+              style = MaterialTheme.typography.titleMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+              text = "Try another year range or rating threshold.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (state.canLoadMore) {
+              Spacer(Modifier.height(12.dp))
+              TvActionButton(
+                label = "Show more results",
+                onClick = viewModel::loadMore,
+                primary = false,
+                tag = "discover_load_more_filtered"
+              )
+            }
+          }
+        }
+      }
       else -> {
         LazyVerticalGrid(
           columns = if (isWideLayout) GridCells.Adaptive(minSize = 132.dp) else GridCells.Fixed(3),
@@ -439,10 +517,12 @@ fun DiscoverScreen(
           // Compact 92dp spotlight strip for the leading result
           if (state.query.isBlank()) {
             item(key = "discover_spotlight", span = { GridItemSpan(maxLineSpan) }) {
-              DiscoverSpotlight(
-                item = sortedItems.firstOrNull() ?: state.items.first(),
-                onClick = { sortedItems.firstOrNull()?.let(openItem) }
-              )
+              sortedItems.firstOrNull()?.let { spotlight ->
+                DiscoverSpotlight(
+                  item = spotlight,
+                  onClick = { openItem(spotlight) }
+                )
+              }
             }
           }
           items(sortedItems, key = { "${it.type.apiValue}_${it.id}" }) { media ->
@@ -455,6 +535,31 @@ fun DiscoverScreen(
               onOpenDetails = { openItem(media) },
               onToggleLibrary = onToggleLibrary?.let { toggle -> { toggle(media) } }
             )
+          }
+          if (state.canLoadMore) {
+            item(key = "discover_load_more", span = { GridItemSpan(maxLineSpan) }) {
+              Box(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
+              ) {
+                if (state.isLoadingMore) {
+                  CircularProgressIndicator(
+                    color = ProjectorAmber,
+                    modifier = Modifier.size(26.dp),
+                    strokeWidth = 3.dp
+                  )
+                } else {
+                  TvActionButton(
+                    label = "Show more",
+                    onClick = viewModel::loadMore,
+                    primary = false,
+                    tag = "discover_load_more"
+                  )
+                }
+              }
+            }
           }
         }
       }

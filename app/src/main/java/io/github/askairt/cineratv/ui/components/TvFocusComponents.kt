@@ -445,6 +445,10 @@ fun MediaPosterCard(
               append(" · ")
               append(item.releaseInfo.take(4))
             }
+            item.providerName?.takeIf { it.isNotBlank() }?.let { provider ->
+              append(" · ")
+              append(provider)
+            }
           },
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -4,6 +4,20 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [261224-74] - 2026-12-24
+
+### Added
+
+- **Discover year and rating filters.** A cycling Year chip offers Any, 2020s,
+  2010s, 2000s, 1990s and 1980s; a Rating chip offers Any, 6+, 7+ and 8+.
+  Filters apply instantly to loaded results.
+- **Newest sort.** The sort chip now cycles Popular, Rating, Newest and A-Z.
+- **Show more pagination.** Discover appends the next Cinemeta (`skip=`) or
+  CloudStream provider page instead of stopping at the first page. If filters
+  hide the currently loaded titles, Show more remains available to fetch more.
+- **Provider badge.** Poster cards for CS3 plugin results show the plugin name
+  next to the title metadata.
+
 ## [261224-61] - 2026-12-24
 
 ### Security & Reliability

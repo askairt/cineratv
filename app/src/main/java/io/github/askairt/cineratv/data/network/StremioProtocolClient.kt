@@ -64,17 +64,21 @@ class StremioProtocolClient(
     type: MediaType,
     catalogId: String = "top",
     searchQuery: String? = null,
-    genre: String? = null
+    genre: String? = null,
+    skip: Int? = null
   ): Result<List<MediaItem>> = withContext(Dispatchers.IO) {
     runCatching {
       val cleanBase = baseUrl.trimEnd('/')
-      val extraSegment = when {
-        !searchQuery.isNullOrBlank() ->
-          "/search=${URLEncoder.encode(searchQuery.trim(), "UTF-8").replace("+", "%20")}"
-        !genre.isNullOrBlank() ->
-          "/genre=${URLEncoder.encode(genre.trim(), "UTF-8").replace("+", "%20")}"
-        else -> ""
+      val extras = buildList {
+        when {
+          !searchQuery.isNullOrBlank() ->
+            add("search=${URLEncoder.encode(searchQuery.trim(), "UTF-8").replace("+", "%20")}")
+          !genre.isNullOrBlank() ->
+            add("genre=${URLEncoder.encode(genre.trim(), "UTF-8").replace("+", "%20")}")
+        }
+        if (skip != null && skip > 0) add("skip=$skip")
       }
+      val extraSegment = if (extras.isEmpty()) "" else "/" + extras.joinToString("&")
       val url = "$cleanBase/catalog/${type.apiValue}/$catalogId$extraSegment.json"
       val jsonText = executeGet(url)
       val root = JSONObject(jsonText)
