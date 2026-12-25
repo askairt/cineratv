@@ -4,6 +4,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import io.github.askairt.cineratv.BuildConfig
+import io.github.askairt.cineratv.CineraApplication
+import io.github.askairt.cineratv.data.backup.BackupFormatException
+import io.github.askairt.cineratv.data.backup.BackupImportPreview
+import io.github.askairt.cineratv.data.backup.BackupManager
+import io.github.askairt.cineratv.data.backup.BackupRestoreException
+import io.github.askairt.cineratv.data.backup.BackupSnapshot
+import io.github.askairt.cineratv.data.backup.toPreview
+import io.github.askairt.cineratv.data.local.CineraDatabase
 import io.github.askairt.cineratv.data.local.InstalledAddonEntity
 import io.github.askairt.cineratv.data.local.RecentStreamEntity
 import io.github.askairt.cineratv.data.local.WatchHistoryEntity
@@ -985,7 +993,15 @@ data class AddonsUiState(
   val simklPolling: Boolean = false,
   val simklSyncing: Boolean = false,
   val simklMessage: String? = null,
-  val simklError: Boolean = false
+  val simklError: Boolean = false,
+  // Backup & restore (Settings > Storage & Updates)
+  val isBackupBusy: Boolean = false,
+  val backupMessage: String? = null,
+  val backupError: Boolean = false,
+  /** Set after a file is read and validated; the UI shows a confirmation dialog. */
+  val pendingBackupImport: BackupImportPreview? = null,
+  /** Bumped after each successful restore so the Settings pane reloads local state. */
+  val backupRestoreRevision: Int = 0
 )
 
 class AddonsAndMagnetViewModel(
@@ -1406,6 +1422,231 @@ class AddonsAndMagnetViewModel(
       }
     }
   }
+
+  // --- Backup & restore ---
+
+  private val backupManager: BackupManager by lazy {
+    val app = appContext.applicationContext
+    val container = (app as? CineraApplication)?.container
+    BackupManager(
+      context = app,
+      database = container?.database ?: CineraDatabase.getInstance(app),
+      onSettingsRestored = { container?.reloadAfterRestore() }
+    )
+  }
+
+  /** Snapshot whose preview is currently waiting for confirmation. */
+  private var pendingBackupSnapshot: BackupSnapshot? = null
+
+  fun onBackupExportCancelled() {
+    _uiState.update {
+      it.copy(backupMessage = "Export cancelled. No file was written.", backupError = false)
+    }
+  }
+
+  fun onBackupImportCancelled() {
+    _uiState.update {
+      it.copy(backupMessage = "Import cancelled. Nothing was changed.", backupError = false)
+    }
+  }
+
+  /**
+   * Writes a snapshot to the document URI returned by the system "save as"
+   * picker. Uses the app's ContentResolver, so no storage permission is needed.
+   */
+  fun exportBackup(uri: android.net.Uri) {
+    if (_uiState.value.isBackupBusy) return
+    viewModelScope.launch {
+      _uiState.update {
+        it.copy(isBackupBusy = true, backupMessage = "Writing backup…", backupError = false)
+      }
+      val result = runCatching {
+        withContext(Dispatchers.IO) {
+          // Encode before opening the destination so a failure cannot truncate
+          // a file the user chose to overwrite.
+          val bytes = backupManager.exportBytes(BuildConfig.VERSION_NAME)
+          val output = appContext.contentResolver.openOutputStream(uri, "wt")
+            ?: throw java.io.IOException("Could not open the selected file for writing.")
+          output.use {
+            it.write(bytes)
+            it.flush()
+          }
+        }
+      }
+      _uiState.update { state ->
+        if (result.isSuccess) {
+          state.copy(
+            isBackupBusy = false,
+            backupMessage = "Backup saved. It includes settings, library, watch history, " +
+              "add-ons, recent streams and cast pairings; Kids Mode and Simkl were not included.",
+            backupError = false
+          )
+        } else {
+          state.copy(
+            isBackupBusy = false,
+            backupMessage = "Export failed: ${backupErrorMessage(result.exceptionOrNull())}",
+            backupError = true
+          )
+        }
+      }
+    }
+  }
+
+  /**
+   * Reads and validates the document URI returned by the system file picker and
+   * exposes a preview for confirmation. Malformed or incompatible files are
+   * rejected here, before anything on the device is touched.
+   */
+  fun prepareBackupImport(uri: android.net.Uri) {
+    if (_uiState.value.isBackupBusy) return
+    pendingBackupSnapshot = null
+    viewModelScope.launch {
+      _uiState.update {
+        it.copy(
+          isBackupBusy = true,
+          backupMessage = "Reading backup…",
+          backupError = false,
+          pendingBackupImport = null
+        )
+      }
+      val result = runCatching {
+        withContext(Dispatchers.IO) {
+          val displayName = queryBackupDisplayName(uri)
+          val input = appContext.contentResolver.openInputStream(uri)
+            ?: throw java.io.IOException("Could not open the selected file.")
+          val snapshot = input.use { backupManager.readImport(it) }
+          snapshot to displayName
+        }
+      }
+      result.onSuccess { (snapshot, displayName) ->
+        pendingBackupSnapshot = snapshot
+        _uiState.update {
+          it.copy(
+            isBackupBusy = false,
+            backupMessage = null,
+            backupError = false,
+            pendingBackupImport = snapshot.toPreview(displayName)
+          )
+        }
+      }.onFailure { error ->
+        pendingBackupSnapshot = null
+        _uiState.update {
+          it.copy(
+            isBackupBusy = false,
+            backupMessage = if (error is BackupFormatException) {
+              backupErrorMessage(error)
+            } else {
+              "Import failed: ${backupErrorMessage(error)}"
+            },
+            backupError = true,
+            pendingBackupImport = null
+          )
+        }
+      }
+    }
+  }
+
+  /** Applies the validated snapshot from the confirmation dialog. */
+  fun confirmBackupImport() {
+    if (_uiState.value.isBackupBusy) return
+    val snapshot = pendingBackupSnapshot
+    if (snapshot == null) {
+      _uiState.update {
+        it.copy(
+          pendingBackupImport = null,
+          backupMessage = "No backup is waiting to be restored. Pick the file again.",
+          backupError = true
+        )
+      }
+      return
+    }
+    viewModelScope.launch {
+      _uiState.update {
+        it.copy(
+          isBackupBusy = true,
+          pendingBackupImport = null,
+          backupMessage = "Restoring backup…",
+          backupError = false
+        )
+      }
+      val result = runCatching { backupManager.applyRestore(snapshot) }
+      pendingBackupSnapshot = null
+      result.onSuccess {
+        refreshAfterRestore()
+        _uiState.update {
+          it.copy(
+            isBackupBusy = false,
+            backupMessage = "Backup restored. Settings, library, watch history, add-ons, " +
+              "recent streams and cast pairings were replaced.",
+            backupError = false,
+            backupRestoreRevision = it.backupRestoreRevision + 1
+          )
+        }
+      }.onFailure { error ->
+        _uiState.update {
+          it.copy(
+            isBackupBusy = false,
+            backupMessage = if (error is BackupRestoreException) {
+              backupErrorMessage(error)
+            } else {
+              "Restore failed: ${backupErrorMessage(error)}"
+            },
+            backupError = true
+          )
+        }
+      }
+    }
+  }
+
+  fun cancelBackupImport() {
+    if (_uiState.value.isBackupBusy) return
+    pendingBackupSnapshot = null
+    _uiState.update { it.copy(pendingBackupImport = null) }
+  }
+
+  /**
+   * Refreshes ViewModel-held copies of restored settings. Theme/Home/Player/
+   * provider state is reattached by `AppContainer.reloadAfterRestore()`; Room
+   * flows (library, history, add-ons, recent streams) invalidate on commit.
+   */
+  private fun refreshAfterRestore() {
+    _uiState.update { state ->
+      state.copy(
+        allowedQualities = StreamPrefs.allowedQualities() ?: emptySet(),
+        maxPerQuality = StreamPrefs.maxPerQuality(),
+        streamSortOrder = StreamPrefs.sortOrder(),
+        providers = state.providers.map {
+          it.copy(enabled = ProviderPrefs.isEnabledByName(it.displayName))
+        },
+        activeProviderCount = CloudStreamResolver.enabledProviders().size
+      )
+    }
+    refreshLinkCacheStats()
+    refreshCacheSize()
+  }
+
+  private fun backupErrorMessage(error: Throwable?): String = when (error) {
+    is BackupFormatException ->
+      error.message ?: "This file is not a valid Cinera TV backup."
+    is BackupRestoreException ->
+      error.message ?: "Restore failed."
+    else ->
+      error?.message?.takeIf { it.isNotBlank() } ?: "Unexpected error."
+  }
+
+  private fun queryBackupDisplayName(uri: android.net.Uri): String? = runCatching {
+    appContext.contentResolver.query(
+      uri,
+      arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+      null,
+      null,
+      null
+    )?.use { cursor ->
+      if (!cursor.moveToFirst()) return@use null
+      val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+      if (index < 0) null else cursor.getString(index)?.takeIf { it.isNotBlank() }
+    }
+  }.getOrNull()
 
   // --- In-app update from GitHub releases ---
 

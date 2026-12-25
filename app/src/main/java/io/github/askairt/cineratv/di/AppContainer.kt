@@ -65,4 +65,24 @@ class AppContainer(context: Context) {
   val simklSyncManager: SimklSyncManager by lazy {
     SimklSyncManager(repository, simklClient)
   }
+
+  /**
+   * Re-reads every SharedPreferences-backed setting after a backup restore.
+   *
+   * Room flows refresh themselves when a transaction commits; the preference
+   * singletons are plain objects/StateFlows that only re-read on attach, so
+   * Theme, Home, Player, StreamLens, provider toggles and the onboarding gate
+   * need this to repaint with the restored values. Kids Mode and Simkl are
+   * reattached from their untouched files, so their state does not change.
+   */
+  fun reloadAfterRestore() {
+    ProviderPrefs.attach(appContext)
+    StreamPrefs.attach(appContext)
+    ThemePrefs.attach(appContext)
+    HomePrefs.attach(appContext)
+    KidsModePrefs.attach(appContext)
+    PlayerPrefs.attach(appContext)
+    OnboardingPrefs.attach(appContext)
+    SimklPrefs.attach(appContext)
+  }
 }

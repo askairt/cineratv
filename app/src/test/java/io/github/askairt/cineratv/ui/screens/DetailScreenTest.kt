@@ -437,6 +437,8 @@ private object EmptyLibraryDao : LibraryDao {
   override suspend fun getAll(): List<LibraryItemEntity> = emptyList()
   override suspend fun upsert(item: LibraryItemEntity) = Unit
   override suspend fun deleteById(id: String) = Unit
+  override suspend fun insertAll(items: List<LibraryItemEntity>) = Unit
+  override suspend fun clearAll() = Unit
 }
 
 private object EmptyWatchHistoryDao : WatchHistoryDao {
@@ -446,6 +448,7 @@ private object EmptyWatchHistoryDao : WatchHistoryDao {
   override suspend fun upsert(entry: WatchHistoryEntity) = Unit
   override suspend fun deleteByKey(key: String) = Unit
   override suspend fun clearAll() = Unit
+  override suspend fun insertAll(entries: List<WatchHistoryEntity>) = Unit
 }
 
 private object EmptyAddonDao : AddonDao {
@@ -454,6 +457,9 @@ private object EmptyAddonDao : AddonDao {
   override suspend fun upsert(addon: InstalledAddonEntity) = Unit
   override suspend fun setEnabled(id: String, enabled: Boolean) = Unit
   override suspend fun deleteById(id: String) = Unit
+  override suspend fun getAll(): List<InstalledAddonEntity> = emptyList()
+  override suspend fun insertAll(addons: List<InstalledAddonEntity>) = Unit
+  override suspend fun clearAll() = Unit
 }
 
 private object EmptyRecentStreamDao : RecentStreamDao {
@@ -461,4 +467,7 @@ private object EmptyRecentStreamDao : RecentStreamDao {
   override suspend fun insert(entry: RecentStreamEntity) = Unit
   override suspend fun deleteByUri(uri: String) = Unit
   override suspend fun deleteById(id: Long) = Unit
+  override suspend fun getAll(): List<RecentStreamEntity> = emptyList()
+  override suspend fun insertAll(entries: List<RecentStreamEntity>) = Unit
+  override suspend fun clearAll() = Unit
 }

@@ -22,6 +22,12 @@ interface LibraryDao {
 
   @Query("DELETE FROM library_items WHERE id = :id")
   suspend fun deleteById(id: String)
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertAll(items: List<LibraryItemEntity>)
+
+  @Query("DELETE FROM library_items")
+  suspend fun clearAll()
 }
 
 @Dao
@@ -43,6 +49,9 @@ interface WatchHistoryDao {
 
   @Query("DELETE FROM watch_history")
   suspend fun clearAll()
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertAll(entries: List<WatchHistoryEntity>)
 }
 
 @Dao
@@ -61,10 +70,20 @@ interface AddonDao {
 
   @Query("DELETE FROM installed_addons WHERE id = :id")
   suspend fun deleteById(id: String)
+
+  @Query("SELECT * FROM installed_addons ORDER BY installedAt ASC")
+  suspend fun getAll(): List<InstalledAddonEntity>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertAll(addons: List<InstalledAddonEntity>)
+
+  @Query("DELETE FROM installed_addons")
+  suspend fun clearAll()
 }
 
 @Dao
-interface RecentStreamDao {  @Query("SELECT * FROM recent_streams ORDER BY playedAt DESC LIMIT 15")
+interface RecentStreamDao {
+  @Query("SELECT * FROM recent_streams ORDER BY playedAt DESC LIMIT 15")
   fun observeRecentStreams(): Flow<List<RecentStreamEntity>>
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -75,4 +94,13 @@ interface RecentStreamDao {  @Query("SELECT * FROM recent_streams ORDER BY playe
 
   @Query("DELETE FROM recent_streams WHERE id = :id")
   suspend fun deleteById(id: Long)
+
+  @Query("SELECT * FROM recent_streams ORDER BY playedAt DESC")
+  suspend fun getAll(): List<RecentStreamEntity>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertAll(entries: List<RecentStreamEntity>)
+
+  @Query("DELETE FROM recent_streams")
+  suspend fun clearAll()
 }

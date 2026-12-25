@@ -3,6 +3,8 @@
 package io.github.askairt.cineratv.ui.screens
 
 import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,15 +34,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -74,6 +79,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.askairt.cineratv.BuildConfig
 import io.github.askairt.cineratv.cast.CastUiState
+import io.github.askairt.cineratv.data.backup.BackupImportPreview
+import io.github.askairt.cineratv.data.backup.defaultBackupFileName
 import io.github.askairt.cineratv.data.provider.LinkCache
 import io.github.askairt.cineratv.data.settings.HeroMode
 import io.github.askairt.cineratv.data.settings.HomePrefs
@@ -151,6 +158,36 @@ fun AppSettingsScreen(
   val selected = SettingsCategory.entries.firstOrNull { it.name == selectedName }
     ?: SettingsCategory.APPEARANCE_HOME
 
+  // SAF document pickers: CreateDocument writes the export, OpenDocument reads
+  // an import. Both return null when the user backs out of the system picker.
+  val exportBackupLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("application/json")
+  ) { uri ->
+    if (uri == null) {
+      viewModel.onBackupExportCancelled()
+    } else {
+      viewModel.exportBackup(uri)
+    }
+  }
+  val importBackupLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument()
+  ) { uri ->
+    if (uri == null) {
+      viewModel.onBackupImportCancelled()
+    } else {
+      viewModel.prepareBackupImport(uri)
+    }
+  }
+
+  // A restore rewrites cinera_prefs and the cast receiver file directly; reload
+  // the Settings preview from disk and refresh the Cast state once it succeeds.
+  LaunchedEffect(uiState.backupRestoreRevision) {
+    if (uiState.backupRestoreRevision > 0) {
+      subtitleStyle = SubtitleStyle.load(prefs)
+      castViewModel.refreshReceivers()
+    }
+  }
+
   LaunchedEffect(Unit) {
     viewModel.refreshLinkCacheStats()
     viewModel.refreshCacheSize()
@@ -175,6 +212,10 @@ fun AppSettingsScreen(
       onOpenCastControls = onOpenCastControls,
       onOpenCastDialog = { showCastDialog = true },
       onRunSetupWizard = onRunSetupWizard,
+      onExportBackup = { exportBackupLauncher.launch(defaultBackupFileName()) },
+      onImportBackup = {
+        importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+      },
       horizontalPadding = horizontalPad,
       modifier = paneModifier
     )
@@ -310,6 +351,8 @@ private fun SettingsContentPane(
   onOpenCastControls: () -> Unit,
   onOpenCastDialog: () -> Unit,
   onRunSetupWizard: (() -> Unit)?,
+  onExportBackup: () -> Unit,
+  onImportBackup: () -> Unit,
   horizontalPadding: Dp,
   modifier: Modifier = Modifier
 ) {
@@ -815,6 +858,13 @@ private fun SettingsContentPane(
           onDisconnect = viewModel::disconnectSimkl
         )
 
+        BackupRestoreCard(
+          uiState = uiState,
+          viewModel = viewModel,
+          onExport = onExportBackup,
+          onImport = onImportBackup
+        )
+
         if (onRunSetupWizard != null) {
           SettingsCard(title = "Setup Wizard", tag = "settings_setup_wizard_card") {
             Row(
@@ -1298,6 +1348,220 @@ private fun PaletteCard(
       }
     }
   }
+}
+
+/**
+ * Export/import card for settings, library, history, add-ons and recent streams.
+ * Uses the system document picker (SAF), so the app never asks for storage
+ * permissions. Kids Mode (PIN) and Simkl (tokens) stay out of the file and are
+ * left untouched by a restore; the confirmation dialog spells out the replace
+ * semantics before anything is written.
+ */
+@Composable
+private fun BackupRestoreCard(
+  uiState: AddonsUiState,
+  viewModel: AddonsAndMagnetViewModel,
+  onExport: () -> Unit,
+  onImport: () -> Unit
+) {
+  val busy = uiState.isBackupBusy
+  SettingsCard(title = "Backup & Restore", tag = "settings_backup_card") {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.Top,
+      horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+      Icon(
+        imageVector = Icons.Filled.Backup,
+        contentDescription = null,
+        tint = ProjectorAmber,
+        modifier = Modifier.size(26.dp)
+      )
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+      ) {
+        Text(
+          text = "Keep a copy of your Cinera TV setup or move it to another device",
+          style = MaterialTheme.typography.titleMedium,
+          color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+          text = "The backup is a JSON file saved through Android's file picker, so no storage " +
+            "permission is needed. It contains your settings, library, watch history, installed " +
+            "add-ons, recent streams and paired cast receivers. Kids Mode (PIN lock) and Simkl " +
+            "account tokens are excluded: they are never written to the backup and stay " +
+            "untouched when you restore.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+          text = "Restoring replaces this device's current settings, library, watch history, " +
+            "add-ons, recent streams and cast pairings with the backup's contents.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+      }
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+      TvActionButton(
+        label = "Export Backup",
+        icon = Icons.Filled.Backup,
+        onClick = { if (!busy) onExport() },
+        primary = false,
+        tag = "settings_export_backup"
+      )
+      TvActionButton(
+        label = "Import Backup",
+        icon = Icons.Filled.Restore,
+        onClick = { if (!busy) onImport() },
+        primary = false,
+        tag = "settings_import_backup"
+      )
+      if (busy) {
+        CircularProgressIndicator(
+          color = ProjectorAmber,
+          strokeWidth = 2.dp,
+          modifier = Modifier
+            .size(20.dp)
+            .testTag("settings_backup_progress")
+        )
+        Text(
+          text = "Working…",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+      }
+    }
+
+    if (busy) {
+      LinearProgressIndicator(
+        color = ProjectorAmber,
+        trackColor = CinemaSurfaceHigh,
+        modifier = Modifier.fillMaxWidth()
+      )
+    }
+
+    if (!uiState.backupMessage.isNullOrBlank()) {
+      Text(
+        text = uiState.backupMessage,
+        style = MaterialTheme.typography.bodySmall,
+        color = if (uiState.backupError) {
+          MaterialTheme.colorScheme.error
+        } else {
+          StreamReadyEmerald
+        },
+        modifier = Modifier.testTag("settings_backup_message")
+      )
+    }
+  }
+
+  val pending = uiState.pendingBackupImport
+  if (pending != null) {
+    BackupImportConfirmDialog(
+      preview = pending,
+      busy = busy,
+      onConfirm = viewModel::confirmBackupImport,
+      onDismiss = viewModel::cancelBackupImport
+    )
+  }
+}
+
+@Composable
+private fun BackupImportConfirmDialog(
+  preview: BackupImportPreview,
+  busy: Boolean,
+  onConfirm: () -> Unit,
+  onDismiss: () -> Unit
+) {
+  AlertDialog(
+    onDismissRequest = { if (!busy) onDismiss() },
+    modifier = Modifier.testTag("settings_backup_confirm_dialog"),
+    containerColor = CinemaSurface,
+    title = {
+      Text(
+        text = "Restore this backup?",
+        style = MaterialTheme.typography.titleLarge,
+        fontFamily = OutfitFontFamily,
+        color = MaterialTheme.colorScheme.onBackground
+      )
+    },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+          text = "This overwrites your current library, watch history, installed add-ons, " +
+            "recent streams, cast pairings and settings with the contents of this backup. " +
+            "Anything added after the backup was made will be lost.",
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurface
+        )
+        Surface(
+          modifier = Modifier.fillMaxWidth(),
+          shape = RoundedCornerShape(10.dp),
+          color = CinemaSurfaceHigh
+        ) {
+          Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+          ) {
+            Text(
+              text = preview.fileName ?: "Selected backup file",
+              style = MaterialTheme.typography.titleSmall,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis
+            )
+            Text(
+              text = "Cinera TV ${preview.appVersion} · exported " +
+                preview.exportedAt.ifBlank { "at an unknown time" },
+              style = MaterialTheme.typography.labelSmall,
+              fontFamily = JetBrainsMonoFontFamily,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+              text = "${preview.libraryCount} library items · ${preview.historyCount} history " +
+                "entries · ${preview.addonCount} add-ons · ${preview.recentStreamCount} recent " +
+                "streams · ${preview.prefFileCount} settings files",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+        }
+        Text(
+          text = "Kids Mode and the Simkl account are not in the backup and will not change.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+          text = "This cannot be undone.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.error
+        )
+      }
+    },
+    confirmButton = {
+      TvActionButton(
+        label = if (busy) "Restoring…" else "Replace & Restore",
+        icon = Icons.Filled.Restore,
+        onClick = { if (!busy) onConfirm() },
+        primary = true,
+        tag = "settings_backup_confirm"
+      )
+    },
+    dismissButton = {
+      TvActionButton(
+        label = "Cancel",
+        onClick = { if (!busy) onDismiss() },
+        primary = false,
+        tag = "settings_backup_cancel"
+      )
+    }
+  )
 }
 
 @Composable
