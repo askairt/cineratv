@@ -14,6 +14,19 @@ val defaultVersionCode = (project.findProperty("cineratv.versionCode") as String
 val defaultVersionName = (project.findProperty("cineratv.versionName") as String?)
   ?: error("cineratv.versionName is missing from gradle.properties")
 
+// AGP's splits DSL is project-wide and AGP 9 forbids ABI splits together with
+// bundle packaging in one invocation ("Multiple shrunk-resources files found").
+// Enable ABI splits only for release APK assembly without a bundle task, so:
+//   :app:assembleRelease ...            -> per-ABI APKs + universal APK
+//   :app:bundleRelease / ...bundleRelease -> single AAB
+//   :app:assembleDebug ...              -> single app-debug.apk (CI/debug copy)
+val releaseTasks = gradle.startParameter.taskNames
+val assembleReleaseRequested = releaseTasks.any {
+  it.contains("assemble", ignoreCase = true) && it.contains("release", ignoreCase = true)
+}
+val bundleRequested = releaseTasks.any { it.contains("bundle", ignoreCase = true) }
+val releaseAbiSplitsRequested = assembleReleaseRequested && !bundleRequested
+
 android {
   namespace = "io.github.askairt.cineratv"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -35,6 +48,15 @@ android {
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+  }
+
+  splits {
+    abi {
+      isEnable = releaseAbiSplitsRequested
+      reset()
+      include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+      isUniversalApk = true
+    }
   }
 
   // Release signing is opt-in. It resolves from, in priority order:
@@ -68,6 +90,12 @@ android {
       isCrunchPngs = false
       isMinifyEnabled = true
       isShrinkResources = true
+      // Releases are distributed as APKs/AAB from GitHub, not via Play, so the
+      // native debug-symbol blob (~23.7 MB compressed under BUNDLE-METADATA) is
+      // dead weight in the AAB. Skip stripping/symbol extraction for release.
+      ndk {
+        debugSymbolLevel = "NONE"
+      }
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       val releaseSigning = signingConfigs.getByName("release")
       if (releaseSigning.storeFile != null && releaseSigning.storePassword != null && releaseSigning.keyPassword != null) {
@@ -249,10 +277,15 @@ val copyReleaseApkToRoot by tasks.registering {
   val rootDirFile = rootProject.layout.projectDirectory.asFile
   doLast {
     val dir = apkDir.get().asFile
-    dir.listFiles()?.firstOrNull { it.extension == "apk" }?.let { apk ->
+    val apks = dir.listFiles().orEmpty().filter { it.isFile && it.extension == "apk" }
+    // ABI splits also produce per-ABI APKs; the root copy is always the
+    // universal APK (falling back to the single APK when splits are off).
+    val universal = apks.firstOrNull { it.name.startsWith("app-universal-release") }
+      ?: apks.firstOrNull { it.name.startsWith("app-release") }
+    universal?.let { apk ->
       val target = File(rootDirFile, "CineraTV-release.apk")
       apk.copyTo(target, overwrite = true)
-      logger.lifecycle("Copied release APK to ${target.absolutePath}")
+      logger.lifecycle("Copied universal release APK ${apk.name} to ${target.absolutePath}")
     }
   }
 }
