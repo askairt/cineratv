@@ -21,18 +21,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Determine version
         id: version
@@ -41,50 +41,19 @@ jobs:
           INPUT_VERSION: ${{ github.event.inputs.custom_version }}
           REF_NAME: ${{ github.ref_name }}
           EVENT_NAME: ${{ github.event_name }}
+        run: ./scripts/release-version.sh
+
+      - name: Verify changelog entry
+        if: github.event_name != 'workflow_dispatch'
+        shell: bash
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          VERSION_RE='^[0-9]{6}-[0-9]{4}$'
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            VERSION="${INPUT_VERSION:-}"
-            if [ -z "$VERSION" ]; then
-              # Start from the current UTC minute, then bump past the newest
-              # YYMMDD-HHMM tag so back-to-back manual runs stay monotonic.
-              EPOCH="$(date -u +%s)"
-              LATEST="$(git tag -l 'v[0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]' |
-                sed 's/^v//' | sort | tail -n 1)"
-              if [ -n "$LATEST" ]; then
-                LATEST_EPOCH="$(date -u -d "20${LATEST:0:6} ${LATEST:7:2}:${LATEST:9:2}" +%s)"
-                if [ "$EPOCH" -le "$LATEST_EPOCH" ]; then
-                  EPOCH=$((LATEST_EPOCH + 60))
-                fi
-              fi
-              VERSION="$(date -u -d "@$EPOCH" +%y%m%d-%H%M)"
-            fi
-          else
-            VERSION="${REF_NAME#v}"
-          fi
-          VERSION="${VERSION#v}"
-          if ! [[ "$VERSION" =~ $VERSION_RE ]]; then
-            echo "::error::Version '$VERSION' must be YYMMDD-HHMM (for example 261225-0022)"
+          if ! grep -Fq "## [${VERSION_NAME}]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## [${VERSION_NAME}]' section; add release notes before pushing tag v${VERSION_NAME}" >&2
             exit 1
           fi
-          YY="${VERSION:0:2}"
-          MMDD="${VERSION:2:4}"
-          HHMM="${VERSION:7:4}"
-          if [ "$((10#$YY))" -lt 20 ]; then
-            echo "::error::Version '$VERSION' must use a two-digit year of 20 or later"
-            exit 1
-          fi
-          VERSION_CODE="$(( (10#$YY - 20) * 100000000 + 10#$MMDD * 10000 + 10#$HHMM ))"
-          TAG="v${VERSION}"
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] &&
-            git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-            echo "::error::Tag $TAG already exists; use another custom_version"
-            exit 1
-          fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Decode release keystore
         shell: bash
@@ -122,27 +91,95 @@ jobs:
           "$BT/apksigner" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
           "$BT/apksigner" verify --verbose --print-certs receiver/build/outputs/apk/release/receiver-release.apk
 
+      - name: Verify release metadata
+        shell: bash
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          APP_PACKAGE: io.github.askairt.cineratv
+          RECEIVER_PACKAGE: io.github.askairt.cineratv.receiver
+        run: |
+          set -euo pipefail
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          AAPT2="$BT/aapt2"
+          if [ ! -x "$AAPT2" ]; then
+            echo "::error::aapt2 not found at $AAPT2; cannot verify release metadata" >&2
+            exit 1
+          fi
+          verify_apk() {
+            local label="$1" apk="$2" expected_pkg="$3"
+            local badging package_line got_pkg got_name got_code
+            if [ ! -f "$apk" ]; then
+              echo "::error::$label APK not found: $apk" >&2
+              exit 1
+            fi
+            badging="$("$AAPT2" dump badging "$apk")"
+            package_line="$(printf '%s\n' "$badging" | grep -m 1 '^package: ' || true)"
+            if [ -z "$package_line" ]; then
+              echo "::error::Could not read package metadata from $label APK ($apk)" >&2
+              exit 1
+            fi
+            got_pkg="$(printf '%s\n' "$package_line" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+            got_code="$(printf '%s\n' "$package_line" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")"
+            got_name="$(printf '%s\n' "$package_line" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+            echo "$label: package=$got_pkg versionName=$got_name versionCode=$got_code"
+            if [ "$got_pkg" != "$expected_pkg" ]; then
+              echo "::error::$label packageName '$got_pkg' does not match expected '$expected_pkg'" >&2
+              exit 1
+            fi
+            if [ "$got_name" != "$VERSION_NAME" ]; then
+              echo "::error::$label versionName '$got_name' does not match expected '$VERSION_NAME'" >&2
+              exit 1
+            fi
+            if [ "$got_code" != "$VERSION_CODE" ]; then
+              echo "::error::$label versionCode '$got_code' does not match expected '$VERSION_CODE'" >&2
+              exit 1
+            fi
+          }
+          verify_apk "App" app/build/outputs/apk/release/app-release.apk "$APP_PACKAGE"
+          verify_apk "Receiver" receiver/build/outputs/apk/release/receiver-release.apk "$RECEIVER_PACKAGE"
+
       - name: Prepare release assets and notes
         shell: bash
         env:
           VERSION_NAME: ${{ steps.version.outputs.version }}
         run: |
           set -euxo pipefail
-          cp app/build/outputs/apk/release/app-release.apk \
-            "CineraTV-v${VERSION_NAME}-release.apk"
-          cp app/build/outputs/bundle/release/app-release.aab \
-            "CineraTV-v${VERSION_NAME}-release.aab" || true
-          cp receiver/build/outputs/apk/release/receiver-release.apk \
-            "CineraTV-Receiver-v${VERSION_NAME}-release.apk"
+          APP_APK="CineraTV-v${VERSION_NAME}-release.apk"
+          APP_AAB="CineraTV-v${VERSION_NAME}-release.aab"
+          RECEIVER_APK="CineraTV-Receiver-v${VERSION_NAME}-release.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APP_APK"
+          if [ ! -f app/build/outputs/bundle/release/app-release.aab ]; then
+            echo "::error::Release AAB was not produced at app/build/outputs/bundle/release/app-release.aab" >&2
+            exit 1
+          fi
+          cp app/build/outputs/bundle/release/app-release.aab "$APP_AAB"
+          cp receiver/build/outputs/apk/release/receiver-release.apk "$RECEIVER_APK"
+          sha256sum "$APP_APK" "$APP_AAB" "$RECEIVER_APK" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
           awk -v ver="$VERSION_NAME" '
             $0 ~ ("^## \\[" ver "\\]") {flag=1; next}
             flag && /^## \[/ {exit}
             flag {print}
           ' CHANGELOG.md > release-notes.md
-          if [ ! -s release-notes.md ]; then
+          # Append the asset list only when changelog notes exist, so a manual run
+          # without a changelog section can still fall back to --generate-notes.
+          if [ -s release-notes.md ]; then
+            cat >> release-notes.md <<EOF
+
+          ## Release assets
+
+          - \`${APP_APK}\`: Cinera TV app APK (Android 6+)
+          - \`${APP_AAB}\`: Android App Bundle
+          - \`${RECEIVER_APK}\`: Android 6+ TV Receiver APK
+          - \`SHA256SUMS.txt\`: SHA-256 checksums for the three assets
+
+          Verify downloads with \`sha256sum -c SHA256SUMS.txt\`.
+          EOF
+          else
             : > release-notes.md
           fi
-          ls -la CineraTV-*
+          ls -la CineraTV-* SHA256SUMS.txt release-notes.md
 
       - name: Publish GitHub release
         shell: bash
@@ -157,14 +194,19 @@ jobs:
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             TARGET_ARGS=(--target "$GITHUB_SHA")
           fi
+          ASSETS=(
+            "CineraTV-v${VERSION_NAME}-release.apk#Cinera TV APK"
+            "CineraTV-v${VERSION_NAME}-release.aab#Android App Bundle"
+            "CineraTV-Receiver-v${VERSION_NAME}-release.apk#Android 6+ TV Receiver APK"
+            "SHA256SUMS.txt#SHA-256 checksums"
+          )
           if [ -s release-notes.md ]; then
-            gh release create "$TAG" "CineraTV-v${VERSION_NAME}-release.apk#Cinera TV APK" \
-              "CineraTV-v${VERSION_NAME}-release.aab#Android App Bundle" \
-              "CineraTV-Receiver-v${VERSION_NAME}-release.apk#Android 6+ TV Receiver APK" \
+            gh release create "$TAG" "${ASSETS[@]}" \
               --title "Cinera TV $TAG" --notes-file release-notes.md "${TARGET_ARGS[@]}"
-          else
-            gh release create "$TAG" "CineraTV-v${VERSION_NAME}-release.apk#Cinera TV APK" \
-              "CineraTV-v${VERSION_NAME}-release.aab#Android App Bundle" \
-              "CineraTV-Receiver-v${VERSION_NAME}-release.apk#Android 6+ TV Receiver APK" \
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            gh release create "$TAG" "${ASSETS[@]}" \
               --title "Cinera TV $TAG" --generate-notes "${TARGET_ARGS[@]}"
+          else
+            echo "::error::Release notes for $TAG are missing; add a '## [$VERSION_NAME]' section to CHANGELOG.md" >&2
+            exit 1
           fi

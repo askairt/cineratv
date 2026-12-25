@@ -127,15 +127,30 @@ platform 36.
 Release builds are signed from either:
 
 1. **GitHub Actions** — run **Android Release CI** from the Actions tab (optionally
-   passing `custom_version` as `YYMMDD-HHMM`) or push a `v*` tag. The workflow
-   computes `versionName` as `YYMMDD-HHMM` (current UTC date and minute when
-   triggered manually, bumped past the newest tag so repeated runs stay
-   monotonic) and `versionCode` as `(YY-20)MMDDHHMM`, decodes the
-   `KEYSTORE_BASE64` secret into a temporary keystore, and signs with the
-   `STORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD` secrets. It publishes
-   `CineraTV-v<version>-release.apk`, `CineraTV-v<version>-release.aab` and
-   `CineraTV-Receiver-v<version>-release.apk` and uses the matching
-   `## [YYMMDD-HHMM]` section from `CHANGELOG.md` as release notes.
+   passing `custom_version` as `YYMMDD-HHMM`) or push a `v*` tag. Version
+   resolution lives in `scripts/release-version.sh`:
+   - A tag push uses the tag name without the leading `v` (`v261225-0022` →
+     `261225-0022`). Tags must be `YYMMDD-HHMM`, and `CHANGELOG.md` must have a
+     matching `## [YYMMDD-HHMM]` section; a tag push without one fails before
+     the build starts.
+   - A manual run uses `custom_version` when given; otherwise it starts at the
+     current UTC minute and bumps one minute past the newest `vYYMMDD-HHMM` tag,
+     so back-to-back runs stay monotonic. Manual runs do not require a changelog
+     section and fall back to GitHub's generated notes when one is missing.
+   - `versionName` is `YYMMDD-HHMM` and `versionCode` is `(YY-20)MMDDHHMM`
+     (`261225-0022` → `612250022`); two-digit years before `20` are rejected.
+     Run `scripts/test-release-version.sh` to exercise these rules locally; CI
+     runs the same suite.
+
+   The workflow decodes the `KEYSTORE_BASE64` secret into a temporary keystore
+   and signs with the `STORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD` secrets.
+   It verifies the APK signatures, then checks the app and receiver APKs'
+   package name, `versionName` and `versionCode` with `aapt2` before publishing
+   `CineraTV-v<version>-release.apk`, `CineraTV-v<version>-release.aab`,
+   `CineraTV-Receiver-v<version>-release.apk` and `SHA256SUMS.txt` (SHA-256
+   checksums for the three builds; verify downloads with
+   `sha256sum -c SHA256SUMS.txt`). Release notes come from the matching
+   `## [YYMMDD-HHMM]` section in `CHANGELOG.md`.
 2. **Locally** — put a `release-keystore.jks` in the project root and a
    `keystore.properties` next to it (both gitignored):
 
@@ -149,6 +164,11 @@ Release builds are signed from either:
    Back up the keystore and passwords: losing them means a future update can't be
    installed over an existing install. The same values go into the GitHub
    Actions secrets (`KEYSTORE_BASE64` is the base64 of the `.jks`).
+
+CI (`.github/workflows/ci.yml`) runs the release version tests, unit tests,
+Android Lint (`:app:lintDebug :receiver:lintDebug`) and debug APK builds on
+every push and pull request to `main`. Dependabot checks Gradle and GitHub
+Actions dependencies weekly against `main` (`.github/dependabot.yml`).
 
 ## Changelog
 

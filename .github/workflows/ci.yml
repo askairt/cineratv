@@ -11,37 +11,50 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    name: Build & unit test
+  release-version:
+    name: Release version script
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - name: Test release version script
+        run: ./scripts/test-release-version.sh
+
+  build:
+    name: Build, lint & unit test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Unit tests
         run: ./gradlew :app:testDebugUnitTest :receiver:testDebugUnitTest :cast-protocol:test --stacktrace
+
+      - name: Android Lint
+        run: ./gradlew :app:lintDebug :receiver:lintDebug --stacktrace
 
       - name: Assemble debug APKs
         run: ./gradlew :app:assembleDebug :receiver:assembleDebug --stacktrace
 
       - name: Upload debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cineratv-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
 
       - name: Upload receiver debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cineratv-receiver-debug
           path: receiver/build/outputs/apk/debug/receiver-debug.apk
