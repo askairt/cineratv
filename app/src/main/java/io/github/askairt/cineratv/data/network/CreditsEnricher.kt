@@ -86,7 +86,7 @@ object CreditsEnricher {
       .build()
     client.newCall(request).execute().use { response ->
       if (!response.isSuccessful) return@use null
-      response.body?.string()?.takeIf { it.isNotBlank() }
+      response.body.string().takeIf { it.isNotBlank() }
     }
   }.getOrNull()
 

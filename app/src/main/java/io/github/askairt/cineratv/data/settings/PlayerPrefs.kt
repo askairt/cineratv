@@ -52,6 +52,16 @@ enum class XRayDisplayMode(val label: String) {
   }
 }
 
+enum class DecoderMode(val label: String) {
+  AUTO("Auto (HW preferred)"),
+  SOFTWARE("Force Software (FFmpeg)");
+
+  companion object {
+    fun fromName(name: String?): DecoderMode =
+      entries.firstOrNull { it.name == name } ?: AUTO
+  }
+}
+
 data class PlayerLanguageSettings(
   val audioLanguage: String = AudioLanguageOption.AUTO.name,
   val subtitleLanguage: String = SubtitleLanguageOption.OFF.name,
@@ -65,11 +75,13 @@ data class PlayerLanguageSettings(
    * Controls when the inline X-Ray trivia snippet appears during playback:
    * alongside the player UI (pause, seek, tap, D-pad) or only when paused.
    */
-  val xrayDisplayMode: String = XRayDisplayMode.WITH_CONTROLS.name
+  val xrayDisplayMode: String = XRayDisplayMode.WITH_CONTROLS.name,
+  val decoderMode: String = DecoderMode.AUTO.name
 ) {
   val audioOption: AudioLanguageOption get() = AudioLanguageOption.fromName(audioLanguage)
   val subtitleOption: SubtitleLanguageOption get() = SubtitleLanguageOption.fromName(subtitleLanguage)
   val xrayMode: XRayDisplayMode get() = XRayDisplayMode.fromName(xrayDisplayMode)
+  val activeDecoderMode: DecoderMode get() = DecoderMode.fromName(decoderMode)
 
   val audioCode: String? get() = audioOption.code
   val subtitleCode: String? get() = subtitleOption.code
@@ -81,6 +93,7 @@ object PlayerPrefs {
   private const val KEY_SUBTITLE_LANGUAGE = "default_subtitle_language"
   private const val KEY_SHOW_BUFFER_INFO = "show_buffer_info"
   private const val KEY_XRAY_DISPLAY_MODE = "xray_display_mode"
+  private const val KEY_DECODER_MODE = "decoder_mode"
 
   const val SUBTITLE_OFF_CODE = "off"
 
@@ -97,7 +110,8 @@ object PlayerPrefs {
         store.getString(KEY_SUBTITLE_LANGUAGE, null)
       ).name,
       showBufferInfo = store.getBoolean(KEY_SHOW_BUFFER_INFO, true),
-      xrayDisplayMode = XRayDisplayMode.fromName(store.getString(KEY_XRAY_DISPLAY_MODE, null)).name
+      xrayDisplayMode = XRayDisplayMode.fromName(store.getString(KEY_XRAY_DISPLAY_MODE, null)).name,
+      decoderMode = DecoderMode.fromName(store.getString(KEY_DECODER_MODE, null)).name
     )
   }
 
@@ -117,6 +131,10 @@ object PlayerPrefs {
     update { it.copy(xrayDisplayMode = mode.name) }
   }
 
+  fun setDecoderMode(mode: DecoderMode) {
+    update { it.copy(decoderMode = mode.name) }
+  }
+
   private fun update(transform: (PlayerLanguageSettings) -> PlayerLanguageSettings) {
     val next = transform(_settings.value)
     _settings.value = next
@@ -125,6 +143,7 @@ object PlayerPrefs {
       ?.putString(KEY_SUBTITLE_LANGUAGE, next.subtitleLanguage)
       ?.putBoolean(KEY_SHOW_BUFFER_INFO, next.showBufferInfo)
       ?.putString(KEY_XRAY_DISPLAY_MODE, next.xrayDisplayMode)
+      ?.putString(KEY_DECODER_MODE, next.decoderMode)
       ?.apply()
   }
 

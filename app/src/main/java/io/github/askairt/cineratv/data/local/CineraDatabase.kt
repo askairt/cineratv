@@ -14,7 +14,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     InstalledAddonEntity::class,
     RecentStreamEntity::class
   ],
-  version = 2,
+  version = 3,
   exportSchema = false
 )
 abstract class CineraDatabase : RoomDatabase() {
@@ -30,6 +30,12 @@ abstract class CineraDatabase : RoomDatabase() {
       }
     }
 
+    val MIGRATION_2_3 = object : Migration(2, 3) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE installed_addons ADD COLUMN catalogsJson TEXT")
+      }
+    }
+
     @Volatile
     private var INSTANCE: CineraDatabase? = null
 
@@ -39,7 +45,7 @@ abstract class CineraDatabase : RoomDatabase() {
           context.applicationContext,
           CineraDatabase::class.java,
           "cinera_tv.db"
-        ).addMigrations(MIGRATION_1_2)
+        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
           .fallbackToDestructiveMigration(dropAllTables = true)
           .build()
           .also { INSTANCE = it }

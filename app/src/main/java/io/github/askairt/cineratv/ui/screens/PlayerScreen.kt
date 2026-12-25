@@ -141,6 +141,7 @@ import io.github.askairt.cineratv.cast.buildCastQueue
 import io.github.askairt.cineratv.model.StreamKind
 import io.github.askairt.cineratv.model.StreamSource
 import io.github.askairt.cineratv.model.SubtitleTrack
+import io.github.askairt.cineratv.data.settings.DecoderMode
 import io.github.askairt.cineratv.data.settings.PlayerPrefs
 import io.github.askairt.cineratv.data.settings.XRayDisplayMode
 import io.github.askairt.cineratv.player.TorrentStreamState
@@ -268,7 +269,19 @@ fun PlayerScreen(
   val headerHolder = remember {
     java.util.concurrent.atomic.AtomicReference<Map<String, String>>(emptyMap())
   }
-  val exoPlayer = remember(context) {
+  val switchingDecoderRef = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+  var pendingDecoderSwitchPosMs by remember { mutableStateOf<Long?>(null) }
+  var pendingDecoderSwitchWasPlaying by remember { mutableStateOf(true) }
+  var activeVideoDecoderName by remember { mutableStateOf<String?>(null) }
+  val isSoftwareVideoDecoder = activeVideoDecoderName?.let { name ->
+    name.contains("ffmpeg", ignoreCase = true) ||
+      name.contains("c2.android.", ignoreCase = true) ||
+      name.contains("OMX.google.", ignoreCase = true)
+  } ?: false
+  val decoderBadge = activeVideoDecoderName?.let { if (isSoftwareVideoDecoder) "SW" else "HW" }
+    ?: if (playerSettings.activeDecoderMode == DecoderMode.SOFTWARE) "SW" else null
+
+  val exoPlayer = remember(context, playerSettings.decoderMode) {
     val httpFactory = object : DataSource.Factory {
       override fun createDataSource(): DataSource =
         DefaultHttpDataSource.Factory()
@@ -295,14 +308,19 @@ fun PlayerScreen(
       .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
       .setSpatializationBehavior(C.SPATIALIZATION_BEHAVIOR_NEVER)
       .build()
+    val extMode = if (playerSettings.activeDecoderMode == DecoderMode.SOFTWARE) {
+      DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+    } else {
+      DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+    }
     val renderersFactory = NextRenderersFactory(context)
-      // Prefer hardware MediaCodec; automatically fall back to bundled FFmpeg
-      // software decode (e.g., 10-bit HEVC) only when hardware cannot handle it.
-      .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+      // Prefer hardware MediaCodec in AUTO mode; automatically fall back to bundled FFmpeg
+      // software decode (e.g., 10-bit HEVC) when hardware cannot handle it.
+      .setExtensionRendererMode(extMode)
       .setEnableDecoderFallback(true)
     android.util.Log.i(
       "CineraPlayer",
-      "NextLib FFmpeg available=${FfmpegLibrary.isAvailable()} version=${FfmpegLibrary.getVersion()}"
+      "NextLib FFmpeg available=${FfmpegLibrary.isAvailable()} version=${FfmpegLibrary.getVersion()} mode=${playerSettings.activeDecoderMode.name}"
     )
     ExoPlayer.Builder(context, renderersFactory)
       .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
@@ -321,6 +339,7 @@ fun PlayerScreen(
             initializedTimestampMs: Long,
             initializationDurationMs: Long
           ) {
+            activeVideoDecoderName = decoderName
             android.util.Log.i(
               "CineraPlayer",
               "Video decoder initialized: $decoderName (${initializationDurationMs}ms)"
@@ -390,26 +409,37 @@ fun PlayerScreen(
   }
 
   // Load media URL (and seamlessly attach/update selected online subtitle track)
-  LaunchedEffect(uiState.resolvedStreamUrl, uiState.selectedSubtitle, uiState.request?.headers) {
+  LaunchedEffect(exoPlayer, uiState.resolvedStreamUrl, uiState.selectedSubtitle, uiState.request?.headers) {
     val url = uiState.resolvedStreamUrl ?: return@LaunchedEffect
     // Set before prepare(): the data source factory is consulted when the media
     // source is built, which happens on the line below.
     headerHolder.set(uiState.request?.headers.orEmpty())
+    val decoderSwitchPos = pendingDecoderSwitchPosMs
+    val isDecoderSwitch = decoderSwitchPos != null
     val isSameVideo = loadedUrlKey == url
-    val preservePos = if (isSameVideo) {
-      exoPlayer.currentPosition.coerceAtLeast(0L)
-    } else {
-      uiState.resumePositionMs
+    val preservePos = when {
+      isDecoderSwitch -> decoderSwitchPos
+      isSameVideo -> exoPlayer.currentPosition.coerceAtLeast(0L)
+      else -> uiState.resumePositionMs
     }
-    val wasPlaying = if (isSameVideo) exoPlayer.playWhenReady else true
+    val wasPlaying = when {
+      isDecoderSwitch -> pendingDecoderSwitchWasPlaying
+      isSameVideo -> exoPlayer.playWhenReady
+      else -> true
+    }
+    if (isDecoderSwitch) {
+      pendingDecoderSwitchPosMs = null
+      activeVideoDecoderName = null
+    }
 
     playerError = null
     playerErrorHttpCode = null
     playerErrorIsCodecUnsupported = false
-    if (!isSameVideo) {
+    if (!isSameVideo && !isDecoderSwitch) {
       externalCompleted = false
       lastExternalPositionMs = null
       lastExternalDurationMs = 0L
+      activeVideoDecoderName = null
     }
     isBuffering = true
 
@@ -446,9 +476,9 @@ fun PlayerScreen(
     // Direct / CloudStream streams hold playback until ~3% (clamped 10s–45s) is
     // buffered so the Logo-Fill loader finishes cleanly before the film starts.
     // Magnet streams already pre-buffer inside TorrentStreamEngine.
-    val waitForDirectBuffer = !uiState.isMagnetPlayback && !isSameVideo
+    val waitForDirectBuffer = !uiState.isMagnetPlayback && !isSameVideo && !isDecoderSwitch
     exoPlayer.playWhenReady = if (waitForDirectBuffer) false else wasPlaying
-    if (!isSameVideo && uiState.isMagnetPlayback) {
+    if (!isSameVideo && (uiState.isMagnetPlayback || isDecoderSwitch)) {
       directBufferReady = true
       directOverlayReleased = true
     } else if (!isSameVideo) {
@@ -567,6 +597,7 @@ fun PlayerScreen(
     }
     exoPlayer.addListener(listener)
     onDispose {
+      val isDecoderSwitch = switchingDecoderRef.getAndSet(false)
       if (!externalCompleted) {
         val exoPos = exoPlayer.currentPosition.coerceAtLeast(0L)
         val extPos = lastExternalPositionMs ?: 0L
@@ -576,7 +607,9 @@ fun PlayerScreen(
       }
       exoPlayer.removeListener(listener)
       exoPlayer.release()
-      viewModel.stopPlayback()
+      if (!isDecoderSwitch) {
+        viewModel.stopPlayback()
+      }
     }
   }
 
@@ -992,6 +1025,12 @@ fun PlayerScreen(
           playerViewRef.value = this
         }
       },
+      update = { view ->
+        if (view.player !== exoPlayer) {
+          view.player = exoPlayer
+        }
+        view.resizeMode = screenMode.resizeMode
+      },
       modifier = Modifier.fillMaxSize()
     )
 
@@ -1227,8 +1266,52 @@ fun PlayerScreen(
             showXRay = true
             bumpControls()
           },
-          onOpenExternalPlayer = if (!uiState.resolvedStreamUrl.isNullOrBlank()) ::openExternalPlayer else null
+          onOpenExternalPlayer = if (!uiState.resolvedStreamUrl.isNullOrBlank()) ::openExternalPlayer else null,
+          decoderBadge = decoderBadge,
+          decoderMode = playerSettings.activeDecoderMode,
+          onSelectDecoderMode = { mode ->
+            if (mode != playerSettings.activeDecoderMode) {
+              pendingDecoderSwitchPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+              pendingDecoderSwitchWasPlaying = exoPlayer.playWhenReady
+              switchingDecoderRef.set(true)
+              loadedUrlKey = null
+              PlayerPrefs.setDecoderMode(mode)
+              Toast.makeText(context, "Decoder: ${mode.label}", Toast.LENGTH_SHORT).show()
+            }
+          }
         )
+      }
+
+      // Skip Intro / Recap / Outro CTA pill (IntroDB + AniSkip)
+      val activeSkipSegment = remember(uiState.skipSegments, currentPositionMs) {
+        uiState.skipSegments.firstOrNull { seg ->
+          currentPositionMs in seg.startMs until (seg.endMs - 1_000L)
+        }
+      }
+      AnimatedVisibility(
+        visible = activeSkipSegment != null && !anyModalOpen && !inPip,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = Modifier
+          .align(Alignment.BottomEnd)
+          .padding(
+            end = 24.dp,
+            bottom = if (showControls) 118.dp else 32.dp
+          )
+      ) {
+        activeSkipSegment?.let { seg ->
+          TvActionButton(
+            label = seg.type.label,
+            icon = Icons.Filled.SkipNext,
+            onClick = {
+              val target = if (durationMs > 0L) seg.endMs.coerceAtMost(durationMs) else seg.endMs
+              exoPlayer.seekTo(target)
+              currentPositionMs = target
+            },
+            primary = true,
+            tag = "player_skip_segment_button"
+          )
+        }
       }
 
       // Inline X-Ray trivia snippet aligned beneath Title & Subtitle in the left

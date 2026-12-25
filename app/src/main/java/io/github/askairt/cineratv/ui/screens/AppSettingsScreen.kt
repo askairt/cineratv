@@ -544,6 +544,18 @@ private fun SettingsContentPane(
               tag = "settings_home_hide_watched",
               onChange = HomePrefs::setHideWatched
             )
+            HomeShelfToggle(
+              label = "Addon catalogs",
+              selected = homeSettings.showAddonCatalogs,
+              tag = "settings_home_addon_catalogs",
+              onChange = HomePrefs::setShowAddonCatalogs
+            )
+            HomeShelfToggle(
+              label = "Replace Cinemeta with addons",
+              selected = homeSettings.replaceCinemetaCatalogs,
+              tag = "settings_home_replace_cinemeta",
+              onChange = HomePrefs::setReplaceCinemetaCatalogs
+            )
           }
           Spacer(Modifier.height(2.dp))
           Text(

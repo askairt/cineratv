@@ -20,7 +20,9 @@ data class HomeSettings(
   val showOpenCinema: Boolean = true,
   val showPersonalized: Boolean = true,
   val hideWatched: Boolean = true,
-  val autoPlayTrailers: Boolean = true
+  val autoPlayTrailers: Boolean = true,
+  val showAddonCatalogs: Boolean = true,
+  val replaceCinemetaCatalogs: Boolean = false
 )
 
 /**
@@ -40,6 +42,8 @@ object HomePrefs {
   private const val KEY_PERSONALIZED = "show_personalized"
   private const val KEY_HIDE_WATCHED = "hide_watched"
   private const val KEY_AUTO_PLAY_TRAILERS = "auto_play_trailers"
+  private const val KEY_SHOW_ADDON_CATALOGS = "show_addon_catalogs"
+  private const val KEY_REPLACE_CINEMETA = "replace_cinemeta_catalogs"
 
   private var appContext: Context? = null
   private val _settings = MutableStateFlow(HomeSettings())
@@ -60,7 +64,9 @@ object HomePrefs {
       showOpenCinema = store.getBoolean(KEY_OPEN_CINEMA, true),
       showPersonalized = store.getBoolean(KEY_PERSONALIZED, true),
       hideWatched = store.getBoolean(KEY_HIDE_WATCHED, true),
-      autoPlayTrailers = store.getBoolean(KEY_AUTO_PLAY_TRAILERS, true)
+      autoPlayTrailers = store.getBoolean(KEY_AUTO_PLAY_TRAILERS, true),
+      showAddonCatalogs = store.getBoolean(KEY_SHOW_ADDON_CATALOGS, true),
+      replaceCinemetaCatalogs = store.getBoolean(KEY_REPLACE_CINEMETA, false)
     )
   }
 
@@ -104,6 +110,14 @@ object HomePrefs {
     update { it.copy(autoPlayTrailers = enabled) }
   }
 
+  fun setShowAddonCatalogs(show: Boolean) {
+    update { it.copy(showAddonCatalogs = show) }
+  }
+
+  fun setReplaceCinemetaCatalogs(replace: Boolean) {
+    update { it.copy(replaceCinemetaCatalogs = replace) }
+  }
+
   private fun update(transform: (HomeSettings) -> HomeSettings) {
     val next = transform(_settings.value)
     _settings.value = next
@@ -118,6 +132,8 @@ object HomePrefs {
       ?.putBoolean(KEY_PERSONALIZED, next.showPersonalized)
       ?.putBoolean(KEY_HIDE_WATCHED, next.hideWatched)
       ?.putBoolean(KEY_AUTO_PLAY_TRAILERS, next.autoPlayTrailers)
+      ?.putBoolean(KEY_SHOW_ADDON_CATALOGS, next.showAddonCatalogs)
+      ?.putBoolean(KEY_REPLACE_CINEMETA, next.replaceCinemetaCatalogs)
       ?.apply()
   }
 

@@ -90,11 +90,13 @@ import io.github.askairt.cineratv.cast.buildCastQueue
 import io.github.askairt.cineratv.model.CastMember
 import io.github.askairt.cineratv.model.EpisodeItem
 import io.github.askairt.cineratv.model.MediaDetail
+import io.github.askairt.cineratv.model.MediaItem
 import io.github.askairt.cineratv.model.MediaType
 import io.github.askairt.cineratv.model.PlaybackRequest
 import io.github.askairt.cineratv.model.StreamKind
 import io.github.askairt.cineratv.model.StreamSource
 import io.github.askairt.cineratv.ui.components.CinemaChip
+import io.github.askairt.cineratv.ui.components.MediaPosterCard
 import io.github.askairt.cineratv.ui.components.TrailerHeroBackdrop
 import io.github.askairt.cineratv.ui.components.TrailerPreviewAudioPill
 import io.github.askairt.cineratv.ui.components.TvActionButton
@@ -153,11 +155,13 @@ fun DetailScreen(
   onOpenAddons: () -> Unit,
   providerName: String? = null,
   providerUrl: String? = null,
+  onOpenDetail: ((MediaType, String) -> Unit)? = null,
   modifier: Modifier = Modifier
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val isInLibrary by viewModel.isInLibrary.collectAsStateWithLifecycle()
   val watchedEpisodeIds by viewModel.watchedEpisodeIds.collectAsStateWithLifecycle()
+  val episodeProgress by viewModel.episodeProgress.collectAsStateWithLifecycle()
   val context = LocalContext.current
   var castRequest by remember { mutableStateOf<PlaybackRequest?>(null) }
   var castQueue by remember { mutableStateOf<List<CastQueueItem>>(emptyList()) }
@@ -429,15 +433,29 @@ fun DetailScreen(
               }
             } else {
               items(seasonEpisodes, key = { it.id }) { ep ->
+                val isEpWatched = ep.id in watchedEpisodeIds
                 EpisodeCardRow(
                   episode = ep,
-                  isWatched = ep.id in watchedEpisodeIds,
+                  isWatched = isEpWatched,
+                  progress = if (isEpWatched) 1f else episodeProgress[ep.id],
                   onClick = { viewModel.openStreamPickerForEpisode(ep) },
                   onMarkWatched = { viewModel.markEpisodeWatched(ep) },
                   onUnsetWatched = { viewModel.unmarkEpisodeWatched(ep.id) },
                   modifier = Modifier.padding(horizontal = pad)
                 )
               }
+            }
+          }
+
+          // Similar Movies / Series matching primary genres
+          if (uiState.similarItems.isNotEmpty() && onOpenDetail != null) {
+            item(key = "detail_similar_titles") {
+              SimilarTitlesSection(
+                isSeries = detail.type == MediaType.SERIES,
+                items = uiState.similarItems,
+                horizontalPad = pad,
+                onOpenDetail = onOpenDetail
+              )
             }
           }
         }
@@ -1045,9 +1063,48 @@ private fun initialsOf(name: String): String {
 }
 
 @Composable
+private fun SimilarTitlesSection(
+  isSeries: Boolean,
+  items: List<MediaItem>,
+  horizontalPad: Dp,
+  onOpenDetail: (MediaType, String) -> Unit
+) {
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(top = 8.dp)
+      .testTag("detail_similar_section"),
+    verticalArrangement = Arrangement.spacedBy(10.dp)
+  ) {
+    Text(
+      text = if (isSeries) "Similar Series" else "Similar Movies",
+      style = MaterialTheme.typography.titleLarge,
+      color = MaterialTheme.colorScheme.onBackground,
+      modifier = Modifier.padding(horizontal = horizontalPad)
+    )
+    LazyRow(
+      contentPadding = PaddingValues(horizontal = horizontalPad),
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+      modifier = Modifier
+        .fillMaxWidth()
+        .testTag("detail_similar_row")
+    ) {
+      items(items, key = { "similar_${it.id}" }) { item ->
+        MediaPosterCard(
+          item = item,
+          onClick = { onOpenDetail(item.type, item.id) },
+          onFocused = {}
+        )
+      }
+    }
+  }
+}
+
+@Composable
 private fun EpisodeCardRow(
   episode: EpisodeItem,
   isWatched: Boolean,
+  progress: Float? = null,
   onClick: () -> Unit,
   onMarkWatched: () -> Unit,
   onUnsetWatched: () -> Unit,
@@ -1107,6 +1164,23 @@ private fun EpisodeCardRow(
               style = MaterialTheme.typography.labelSmall,
               color = ProjectorAmber
             )
+          }
+          if (progress != null && progress > 0f) {
+            Box(
+              modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(3.dp)
+                .background(AlabasterText.copy(alpha = 0.16f))
+                .testTag("episode_progress_bar_${episode.id}")
+            ) {
+              Box(
+                modifier = Modifier
+                  .fillMaxWidth(progress.coerceIn(0f, 1f))
+                  .height(3.dp)
+                  .background(if (isWatched) StreamReadyEmerald else ProjectorAmber)
+              )
+            }
           }
         }
 

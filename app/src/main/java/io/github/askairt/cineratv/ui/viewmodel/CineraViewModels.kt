@@ -20,6 +20,8 @@ import io.github.askairt.cineratv.data.network.CreditsEnricher
 import io.github.askairt.cineratv.data.network.SimklClient
 import io.github.askairt.cineratv.data.network.SimklPinChallenge
 import io.github.askairt.cineratv.data.network.SimklPinPollResult
+import io.github.askairt.cineratv.data.network.SkipSegment
+import io.github.askairt.cineratv.data.network.SkipSegmentsResolver
 import io.github.askairt.cineratv.data.network.TrailerStreamResolver
 import io.github.askairt.cineratv.data.network.TriviaFact
 import io.github.askairt.cineratv.data.network.TriviaResolver
@@ -135,6 +137,13 @@ class HomeViewModel(
     viewModelScope.launch {
       KidsModePrefs.settings.drop(1).collect { refresh() }
     }
+    viewModelScope.launch {
+      repository.installedAddons
+        .map { list -> list.map { "${it.id}:${it.enabled}:${it.catalogsJson.hashCode()}" } }
+        .distinctUntilChanged()
+        .drop(1)
+        .collect { refresh() }
+    }
   }
 
   fun refresh() {
@@ -145,7 +154,7 @@ class HomeViewModel(
         val shelves = repository.loadHomeShelves()
         val settings = HomePrefs.settings.value
         trendingCandidates = shelves
-          .filter { it.id == "popular_movies" || it.id == "popular_series" }
+          .filter { it.id == "popular_movies" || it.id == "popular_series" || it.id.startsWith("addon_") }
           .flatMap { it.items }
           .distinctBy { it.id }
         allCandidates = shelves
@@ -156,7 +165,7 @@ class HomeViewModel(
         val initialFeatured = heroes.firstOrNull() ?: pickHero(settings.heroMode)
         val anyShelfEnabled = settings.showTrending || settings.showTopRated ||
           settings.showNewReleases || settings.showGenreShelves ||
-          settings.showKids || settings.showOpenCinema
+          settings.showKids || settings.showOpenCinema || settings.showAddonCatalogs
         _uiState.update {
           it.copy(
             isLoading = false,
@@ -514,7 +523,9 @@ data class DetailUiState(
   val watchLinks: List<StreamSource> = emptyList(),
   val isLoadingWatchLinks: Boolean = false,
   /** Direct progressive trailer URL resolved from [MediaDetail.trailerYoutubeId]. */
-  val trailerStreamUrl: String? = null
+  val trailerStreamUrl: String? = null,
+  /** Similar movies/series matching the current title's genres. */
+  val similarItems: List<MediaItem> = emptyList()
 ) {
   val isLoadingStreams: Boolean get() = streamQuery.isSearching && streamQuery.streams.isEmpty()
 }
@@ -536,25 +547,32 @@ open class DetailViewModel(
   private val _watchedEpisodeIds = MutableStateFlow<Set<String>>(emptySet())
   open val watchedEpisodeIds: StateFlow<Set<String>> = _watchedEpisodeIds.asStateFlow()
 
+  private val _episodeProgress = MutableStateFlow<Map<String, Float>>(emptyMap())
+  open val episodeProgress: StateFlow<Map<String, Float>> = _episodeProgress.asStateFlow()
+
   private var libraryCollectJob: Job? = null
   private var watchedCollectJob: Job? = null
   private var watchLinksJob: Job? = null
   private var trailerJob: Job? = null
   private var castPortraitsJob: Job? = null
+  private var similarJob: Job? = null
   private var providerName: String? = null
 
   private fun observeWatchedEpisodes(mediaId: String) {
     watchedCollectJob?.cancel()
     watchedCollectJob = viewModelScope.launch {
       repository.continueWatching.collect { entries ->
-        _watchedEpisodeIds.value = entries
-          .filter { entry ->
-            entry.mediaId == mediaId &&
-              !entry.episodeId.isNullOrBlank() &&
-              entry.isFinished()
-          }
+        val matching = entries.filter { it.mediaId == mediaId && !it.episodeId.isNullOrBlank() }
+        _watchedEpisodeIds.value = matching
+          .filter { it.isFinished() }
           .mapNotNull { it.episodeId }
           .toSet()
+        _episodeProgress.value = matching
+          .filter { !it.isFinished() && it.positionMs > 3_000L && it.durationMs > 0L }
+          .associate { entry ->
+            entry.episodeId!! to (entry.positionMs.toFloat() / entry.durationMs.toFloat())
+              .coerceIn(0.02f, 0.99f)
+          }
       }
     }
   }
@@ -582,6 +600,7 @@ open class DetailViewModel(
           loadWatchLinks(detail)
           loadTrailer(detail)
           loadCastPortraits(detail)
+          loadSimilarTitles(detail)
         }
         .onFailure { err ->
           _uiState.update {
@@ -599,6 +618,7 @@ open class DetailViewModel(
     watchLinksJob?.cancel()
     _isInLibrary.value = false
     _watchedEpisodeIds.value = emptySet()
+    _episodeProgress.value = emptyMap()
     viewModelScope.launch {
       _uiState.value = DetailUiState(isLoading = true)
       repository.loadProviderDetail(provider, url)
@@ -769,12 +789,39 @@ open class DetailViewModel(
     }
   }
 
+  private fun loadSimilarTitles(detail: MediaDetail) {
+    similarJob?.cancel()
+    if (detail.genres.isEmpty()) return
+    similarJob = viewModelScope.launch {
+      val items = try {
+        repository.loadSimilarTitles(
+          type = detail.type,
+          genres = detail.genres,
+          excludeId = detail.id
+        )
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Throwable) {
+        emptyList()
+      }
+      _uiState.update { state ->
+        val current = state.detail
+        if (current != null && current.id == detail.id) {
+          state.copy(similarItems = items)
+        } else {
+          state
+        }
+      }
+    }
+  }
+
   override fun onCleared() {
     super.onCleared()
     watchedCollectJob?.cancel()
     watchLinksJob?.cancel()
     trailerJob?.cancel()
     castPortraitsJob?.cancel()
+    similarJob?.cancel()
   }
 
   open fun selectSeason(season: Int) {
@@ -2045,7 +2092,9 @@ data class PlayerUiState(
   val xrayCastLoading: Boolean = false,
   val xrayTriviaLoading: Boolean = false,
   /** Title key the X-Ray payload belongs to, so stale loads are dropped. */
-  val xrayKey: String? = null
+  val xrayKey: String? = null,
+  /** Intro / recap / outro skip intervals from IntroDB / AniSkip. */
+  val skipSegments: List<SkipSegment> = emptyList()
 )
 
 class PlayerViewModel(
@@ -2078,6 +2127,7 @@ class PlayerViewModel(
   private var episodeStreamsJob: Job? = null
   private var watchStreamsJob: Job? = null
   private var xrayJob: Job? = null
+  private var skipSegmentsJob: Job? = null
 
   /**
    * Starts playback of [request]. [activeStreamId] identifies the picker row
@@ -2091,6 +2141,7 @@ class PlayerViewModel(
     subtitleJob?.cancel()
     episodeStreamsJob?.cancel()
     xrayJob?.cancel()
+    skipSegmentsJob?.cancel()
 
     val previous = _uiState.value
     val existingSeriesEpisodes = if (
@@ -2164,6 +2215,41 @@ class PlayerViewModel(
         loadSeriesEpisodes(request)
       }
       loadXRay(request, reuseExisting = sameTarget)
+      loadSkipSegments(request)
+    }
+  }
+
+  private fun loadSkipSegments(request: PlaybackRequest) {
+    skipSegmentsJob?.cancel()
+    if (request.mediaType != MediaType.SERIES || !request.mediaId.startsWith("tt")) {
+      _uiState.update { it.copy(skipSegments = emptyList()) }
+      return
+    }
+    val season = seasonFromEpisodeId(request.episodeId)
+      ?: Regex("""S(\d+)E\d+""", RegexOption.IGNORE_CASE).find(request.subtitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
+    val episode = episodeNumberFromEpisodeId(request.episodeId)
+      ?: Regex("""S\d+E(\d+)""", RegexOption.IGNORE_CASE).find(request.subtitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
+    if (season == null || episode == null || season <= 0 || episode <= 0) {
+      _uiState.update { it.copy(skipSegments = emptyList()) }
+      return
+    }
+    val targetKey = "${request.mediaId}:${request.episodeId}"
+    skipSegmentsJob = viewModelScope.launch {
+      val segments = try {
+        SkipSegmentsResolver.fetchSegments(
+          imdbId = request.mediaId,
+          season = season,
+          episode = episode
+        )
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Throwable) {
+        emptyList()
+      }
+      _uiState.update { state ->
+        val currentKey = "${state.request?.mediaId}:${state.request?.episodeId}"
+        if (currentKey == targetKey) state.copy(skipSegments = segments) else state
+      }
     }
   }
 
@@ -2636,6 +2722,7 @@ class PlayerViewModel(
     episodeStreamsJob?.cancel()
     watchStreamsJob?.cancel()
     xrayJob?.cancel()
+    skipSegmentsJob?.cancel()
     torrentEngine.stopStream()
     _uiState.value = PlayerUiState()
   }
@@ -2647,6 +2734,7 @@ class PlayerViewModel(
     episodeStreamsJob?.cancel()
     watchStreamsJob?.cancel()
     xrayJob?.cancel()
+    skipSegmentsJob?.cancel()
     torrentEngine.stopStream()
   }
 }

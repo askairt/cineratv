@@ -73,8 +73,54 @@ data class InstalledAddonEntity(
   val resourcesCsv: String,
   val typesCsv: String,
   val enabled: Boolean = true,
-  val installedAt: Long = System.currentTimeMillis()
+  val installedAt: Long = System.currentTimeMillis(),
+  /** Serialized list of [io.github.askairt.cineratv.model.AddonCatalogDef] from the addon manifest. */
+  val catalogsJson: String? = null
 )
+
+fun encodeCatalogDefsJson(catalogs: List<io.github.askairt.cineratv.model.AddonCatalogDef>): String? {
+  if (catalogs.isEmpty()) return null
+  val arr = org.json.JSONArray()
+  catalogs.forEach { def ->
+    if (def.type.isNotBlank() && def.id.isNotBlank()) {
+      arr.put(
+        org.json.JSONObject().apply {
+          put("type", def.type)
+          put("id", def.id)
+          put("name", def.name)
+          put("hasRequiredExtra", def.hasRequiredExtra)
+        }
+      )
+    }
+  }
+  return if (arr.length() == 0) null else arr.toString()
+}
+
+fun decodeCatalogDefsJson(json: String?): List<io.github.askairt.cineratv.model.AddonCatalogDef> {
+  if (json.isNullOrBlank()) return emptyList()
+  return runCatching {
+    val arr = org.json.JSONArray(json)
+    buildList {
+      for (i in 0 until arr.length()) {
+        val obj = arr.optJSONObject(i) ?: continue
+        val type = obj.optString("type").trim()
+        val id = obj.optString("id").trim()
+        val name = obj.optString("name", id).trim().ifBlank { id }
+        val hasRequiredExtra = obj.optBoolean("hasRequiredExtra", false)
+        if (type.isNotBlank() && id.isNotBlank()) {
+          add(
+            io.github.askairt.cineratv.model.AddonCatalogDef(
+              type = type,
+              id = id,
+              name = name,
+              hasRequiredExtra = hasRequiredExtra
+            )
+          )
+        }
+      }
+    }
+  }.getOrDefault(emptyList())
+}
 
 @Entity(tableName = "recent_streams")
 data class RecentStreamEntity(

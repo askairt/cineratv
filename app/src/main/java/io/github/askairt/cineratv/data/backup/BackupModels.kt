@@ -118,7 +118,8 @@ data class BackupInstalledAddon(
   val resourcesCsv: String,
   val typesCsv: String,
   val enabled: Boolean,
-  val installedAt: Long
+  val installedAt: Long,
+  val catalogsJson: String? = null
 )
 
 data class BackupRecentStream(
@@ -229,7 +230,8 @@ fun InstalledAddonEntity.toBackup(): BackupInstalledAddon = BackupInstalledAddon
   resourcesCsv = resourcesCsv,
   typesCsv = typesCsv,
   enabled = enabled,
-  installedAt = installedAt
+  installedAt = installedAt,
+  catalogsJson = catalogsJson
 )
 
 fun BackupInstalledAddon.toEntity(): InstalledAddonEntity = InstalledAddonEntity(
@@ -243,7 +245,8 @@ fun BackupInstalledAddon.toEntity(): InstalledAddonEntity = InstalledAddonEntity
   resourcesCsv = resourcesCsv,
   typesCsv = typesCsv,
   enabled = enabled,
-  installedAt = installedAt
+  installedAt = installedAt,
+  catalogsJson = catalogsJson
 )
 
 fun RecentStreamEntity.toBackup(): BackupRecentStream = BackupRecentStream(

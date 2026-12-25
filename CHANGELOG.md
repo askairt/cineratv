@@ -4,6 +4,35 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [261225-1012] - 2026-12-25
+
+### Added
+
+- **Stremio-compatible catalog addons on Home (AIOmetadata).** Persisted addon
+  catalog definitions in Room (`installed_addons.catalogsJson`, `MIGRATION_2_3`)
+  with backup/restore support, automatic one-time manifest backfill for existing
+  installs, `extra[].isRequired` filtering, custom catalog type fetching, and
+  **Addon catalogs** / **Replace Cinemeta with addons** toggles in Settings → Home.
+- **HW / SW decoder badge & toggle.** Added a clickable `HW` / `SW` pill in the
+  player top bar with **Auto (HW preferred)**, **Force Software (FFmpeg)**, and
+  **Open External Player** options. Switching modes rebuilds ExoPlayer cleanly
+  while preserving position and active torrent streams.
+- **Skip Intro / Recap / Outro.** Added `SkipSegmentsResolver` (IntroDB primary
+  with `api.ani.zip` → AniSkip fallback for anime) and a floating, D-pad
+  focusable skip CTA button in `PlayerScreen`.
+- **Episode progress bars.** Partially watched series episodes now show a
+  `3.dp` amber progress bar on `EpisodeCardRow` (emerald when watched).
+- **Similar Movies / Series.** Detail screens now load and display a horizontal
+  genre-matched **Similar Movies / Similar Series** shelf linking straight into
+  the selected title's detail screen.
+
+### Changed
+
+- Cleared deprecated `AutoMirrored` icon warnings (`VolumeOff`, `VolumeUp`,
+  `OpenInNew`) and unnecessary safe-calls on non-null OkHttp 5 `Response.body`.
+- Skipped Cinemeta catalog requests early when **Replace Cinemeta with addons**
+  is enabled and addon shelves are returned.
+
 ## [261225-0830] - 2026-12-25
 
 ### Added

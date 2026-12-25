@@ -67,7 +67,7 @@ object CastPortraitResolver {
 
       client.newCall(request).execute().use { response ->
         if (!response.isSuccessful) return@use null
-        val body = response.body?.string().orEmpty()
+        val body = response.body.string()
         if (body.isBlank()) return@use null
         val json = JSONObject(body)
         if (json.optString("type") == "disambiguation") return@use null

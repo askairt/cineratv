@@ -66,6 +66,22 @@ class StremioProtocolClient(
     searchQuery: String? = null,
     genre: String? = null,
     skip: Int? = null
+  ): Result<List<MediaItem>> = fetchCatalogByType(
+    baseUrl = baseUrl,
+    typeApiValue = type.apiValue,
+    catalogId = catalogId,
+    searchQuery = searchQuery,
+    genre = genre,
+    skip = skip
+  )
+
+  suspend fun fetchCatalogByType(
+    baseUrl: String = CINEMETA_BASE_URL,
+    typeApiValue: String,
+    catalogId: String = "top",
+    searchQuery: String? = null,
+    genre: String? = null,
+    skip: Int? = null
   ): Result<List<MediaItem>> = withContext(Dispatchers.IO) {
     runCatching {
       val cleanBase = baseUrl.trimEnd('/')
@@ -79,7 +95,7 @@ class StremioProtocolClient(
         if (skip != null && skip > 0) add("skip=$skip")
       }
       val extraSegment = if (extras.isEmpty()) "" else "/" + extras.joinToString("&")
-      val url = "$cleanBase/catalog/${type.apiValue}/$catalogId$extraSegment.json"
+      val url = "$cleanBase/catalog/$typeApiValue/$catalogId$extraSegment.json"
       val jsonText = executeGet(url)
       val root = JSONObject(jsonText)
       val metas = root.optJSONArray("metas") ?: JSONArray()
@@ -92,7 +108,7 @@ class StremioProtocolClient(
         items.add(
           MediaItem(
             id = itemId,
-            type = MediaType.fromApi(m.optString("type", type.apiValue)),
+            type = MediaType.fromApi(m.optString("type", typeApiValue)),
             title = title,
             posterUrl = m.optString("poster").takeIf { it.isNotBlank() },
             backdropUrl = m.optString("background").takeIf { it.isNotBlank() }
@@ -419,7 +435,9 @@ class StremioProtocolClient(
       if (!response.isSuccessful) {
         throw IOException("HTTP ${response.code} from $url")
       }
-      return response.body?.string() ?: throw IOException("Empty response body")
+      val body = response.body.string()
+    if (body.isBlank()) throw IOException("Empty response body")
+    return body
     }
   }
 
@@ -580,8 +598,26 @@ class StremioProtocolClient(
       val type = obj.optString("type")
       val id = obj.optString("id")
       val name = obj.optString("name", id)
+      val extraArr = obj.optJSONArray("extra")
+      var hasRequiredExtra = false
+      if (extraArr != null) {
+        for (j in 0 until extraArr.length()) {
+          val extraObj = extraArr.optJSONObject(j) ?: continue
+          if (extraObj.optBoolean("isRequired", false)) {
+            hasRequiredExtra = true
+            break
+          }
+        }
+      }
       if (type.isNotBlank() && id.isNotBlank()) {
-        out.add(AddonCatalogDef(type = type, id = id, name = name))
+        out.add(
+          AddonCatalogDef(
+            type = type,
+            id = id,
+            name = name,
+            hasRequiredExtra = hasRequiredExtra
+          )
+        )
       }
     }
     return out

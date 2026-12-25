@@ -32,8 +32,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Tv
-import androidx.compose.material.icons.filled.VolumeOff
-import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -720,9 +720,9 @@ private fun RemoteControls(
         ) {
           Icon(
             if (session.muted || session.volume <= 0f) {
-              Icons.Filled.VolumeOff
+              Icons.AutoMirrored.Filled.VolumeOff
             } else {
-              Icons.Filled.VolumeUp
+              Icons.AutoMirrored.Filled.VolumeUp
             },
             contentDescription = if (session.muted) "Unmute" else "Mute"
           )

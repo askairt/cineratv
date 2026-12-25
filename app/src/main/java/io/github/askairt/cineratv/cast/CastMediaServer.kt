@@ -244,7 +244,7 @@ class CastMediaServer(
         writeError(out, it.code, it.message.ifBlank { reason(it.code) })
         return
       }
-      val bytes = it.body?.bytes() ?: ByteArray(0)
+      val bytes = it.body.bytes()
       val text = bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF")
       if (!text.contains("<MPD", ignoreCase = true)) {
         writeBytes(
@@ -301,7 +301,7 @@ class CastMediaServer(
 
   private fun serveResponse(response: Response, head: Boolean, out: OutputStream) {
     val body = response.body
-    val length = body?.contentLength()?.takeIf { it >= 0L }
+    val length = body.contentLength().takeIf { it >= 0L }
       ?: response.header("Content-Length")?.toLongOrNull()
     val headers = buildString {
       append("HTTP/1.1 ${response.code} ${response.message.ifBlank { reason(response.code) }}\r\n")
@@ -317,7 +317,7 @@ class CastMediaServer(
     }
     out.write(headers.toByteArray(Charsets.US_ASCII))
     if (head) return
-    val stream = body?.byteStream() ?: return
+    val stream = body.byteStream()
     stream.use { copy(it, out) }
   }
 
@@ -342,7 +342,7 @@ class CastMediaServer(
         writeError(out, it.code, it.message.ifBlank { reason(it.code) })
         return
       }
-      val text = it.body?.string().orEmpty().removePrefix("\uFEFF")
+      val text = it.body.string().removePrefix("\uFEFF")
       if (!text.trimStart().startsWith("#EXTM3U")) {
         writeBytes(
           out,

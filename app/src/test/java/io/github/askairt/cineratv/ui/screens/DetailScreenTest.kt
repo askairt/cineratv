@@ -333,6 +333,74 @@ class DetailScreenTest {
     composeRule.onNodeWithTag("cast_card_Actor 4").assertExists()
   }
 
+  @Test
+  @Config(qualifiers = "w960dp-h540dp")
+  fun `series episode shows partial progress bar and similar titles row`() {
+    val ep = EpisodeItem(
+      id = "tt888:1:1",
+      season = 1,
+      episode = 1,
+      title = "Opening",
+      overview = "Partial progress test."
+    )
+    val similar = listOf(
+      io.github.askairt.cineratv.model.MediaItem(
+        id = "tt777",
+        type = MediaType.SERIES,
+        title = "Similar Show"
+      )
+    )
+    val state = DetailUiState(
+      isLoading = false,
+      selectedSeason = 1,
+      detail = MediaDetail(
+        id = "tt888",
+        type = MediaType.SERIES,
+        title = "Progress Test Series",
+        episodes = listOf(ep),
+        genres = listOf("Drama")
+      ),
+      similarItems = similar
+    )
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    TlsSupport.init(context)
+    val repository = emptyRepository()
+    val viewModel = FakeDetailViewModel(state).apply {
+      setEpisodeProgress(mapOf(ep.id to 0.45f))
+    }
+    val castViewModel = CastViewModel(repository, CastController(context, repository))
+
+    composeRule.setContent {
+      CineraTheme(darkTheme = true) {
+        DetailScreen(
+          mediaType = MediaType.SERIES,
+          mediaId = "tt888",
+          viewModel = viewModel,
+          isWideLayout = true,
+          castViewModel = castViewModel,
+          onBack = {},
+          onStartPlayback = {},
+          onCastStarted = {},
+          onOpenMagnetLauncher = {},
+          onOpenAddons = {},
+          onOpenDetail = { _, _ -> }
+        )
+      }
+    }
+    composeRule.waitForIdle()
+
+    val verticalList = hasScrollToKeyAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+    composeRule.onNode(verticalList).performScrollToKey(ep.id)
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("episode_progress_bar_${ep.id}", useUnmergedTree = true).assertExists()
+    composeRule.onNodeWithTag("episode_watched_icon_${ep.id}", useUnmergedTree = true).assertDoesNotExist()
+
+    composeRule.onNode(verticalList).performScrollToKey("detail_similar_titles")
+    composeRule.waitForIdle()
+    composeRule.onNodeWithText("Similar Series").assertExists()
+    composeRule.onNodeWithTag("detail_similar_row").assertExists()
+  }
+
   // ---- Helpers -------------------------------------------------------------
 
   private fun setPillHost(isPlaying: Boolean) {
@@ -403,9 +471,15 @@ private class FakeDetailViewModel(initial: DetailUiState) :
 
   private val state = MutableStateFlow(initial)
   private val watched = MutableStateFlow<Set<String>>(emptySet())
+  private val progress = MutableStateFlow<Map<String, Float>>(emptyMap())
   override val uiState: StateFlow<DetailUiState> = state
   override val isInLibrary: StateFlow<Boolean> = MutableStateFlow(false)
   override val watchedEpisodeIds: StateFlow<Set<String>> = watched
+  override val episodeProgress: StateFlow<Map<String, Float>> = progress
+
+  fun setEpisodeProgress(map: Map<String, Float>) {
+    progress.value = map
+  }
 
   override fun load(type: MediaType, id: String) = Unit
   override fun loadProvider(provider: String, url: String) = Unit

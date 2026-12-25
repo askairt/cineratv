@@ -60,6 +60,8 @@ import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -69,8 +71,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import io.github.askairt.cineratv.data.settings.DecoderMode
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -1174,7 +1178,10 @@ fun PlayerOverlay(
   onOpenSources: () -> Unit,
   xrayActive: Boolean = false,
   onOpenXRay: () -> Unit = {},
-  onOpenExternalPlayer: (() -> Unit)? = null
+  onOpenExternalPlayer: (() -> Unit)? = null,
+  decoderBadge: String? = null,
+  decoderMode: DecoderMode = DecoderMode.AUTO,
+  onSelectDecoderMode: (DecoderMode) -> Unit = {}
 ) {
   Box(
     modifier = Modifier
@@ -1235,6 +1242,89 @@ fun PlayerOverlay(
 
       if (telemetryEnabled && !isCompact) {
         TelemetryPill(torrentState)
+      }
+
+      if (!decoderBadge.isNullOrBlank()) {
+        var decoderMenuOpen by remember { mutableStateOf(false) }
+        val isSw = decoderBadge.equals("SW", ignoreCase = true) || decoderMode == DecoderMode.SOFTWARE
+        Box {
+          Surface(
+            modifier = Modifier
+              .testTag("player_decoder_badge")
+              .height(30.dp)
+              .clip(RoundedCornerShape(8.dp))
+              .clickable { decoderMenuOpen = true },
+            shape = RoundedCornerShape(8.dp),
+            color = if (isSw) ProjectorAmber.copy(alpha = 0.18f) else CinemaObsidian.copy(alpha = 0.55f),
+            border = BorderStroke(1.dp, if (isSw) ProjectorAmber else CinemaOutline.copy(alpha = 0.45f))
+          ) {
+            Box(
+              modifier = Modifier.padding(horizontal = 8.dp),
+              contentAlignment = Alignment.Center
+            ) {
+              Text(
+                text = decoderBadge,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isSw) ProjectorAmber else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
+              )
+            }
+          }
+          DropdownMenu(
+            expanded = decoderMenuOpen,
+            onDismissRequest = { decoderMenuOpen = false },
+            modifier = Modifier.background(CinemaSurface)
+          ) {
+            DecoderMode.entries.forEach { mode ->
+              val selected = mode == decoderMode
+              DropdownMenuItem(
+                text = {
+                  Text(
+                    text = mode.label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (selected) ProjectorAmber else MaterialTheme.colorScheme.onSurface
+                  )
+                },
+                leadingIcon = {
+                  if (selected) {
+                    Icon(
+                      imageVector = Icons.Filled.Check,
+                      contentDescription = null,
+                      tint = ProjectorAmber,
+                      modifier = Modifier.size(16.dp)
+                    )
+                  }
+                },
+                onClick = {
+                  decoderMenuOpen = false
+                  onSelectDecoderMode(mode)
+                }
+              )
+            }
+            if (onOpenExternalPlayer != null) {
+              DropdownMenuItem(
+                text = {
+                  Text(
+                    text = "Open External Player",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                  )
+                },
+                leadingIcon = {
+                  Icon(
+                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                  )
+                },
+                onClick = {
+                  decoderMenuOpen = false
+                  onOpenExternalPlayer()
+                }
+              )
+            }
+          }
+        }
       }
 
       RailChip(

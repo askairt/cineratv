@@ -160,7 +160,8 @@ data class StreamSource(
 data class AddonCatalogDef(
   val type: String,
   val id: String,
-  val name: String
+  val name: String,
+  val hasRequiredExtra: Boolean = false
 )
 
 /**

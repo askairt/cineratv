@@ -126,7 +126,7 @@ object TrailerStreamResolver {
         if (resp.code == 429) {
           throw ReCaptchaException("reCaptcha Challenge requested", request.url())
         }
-        val responseBody = resp.body?.string().orEmpty()
+        val responseBody = resp.body.string()
         return Response(
           resp.code,
           resp.message,

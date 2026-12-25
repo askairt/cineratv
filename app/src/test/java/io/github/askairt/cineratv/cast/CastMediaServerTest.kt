@@ -46,7 +46,7 @@ class CastMediaServerTest {
             .build()
         ).execute()
         assertEquals(206, response.code)
-        assertEquals("2345", response.body?.string())
+        assertEquals("2345", response.body.string())
         val recorded = upstream.takeRequest()
         assertEquals("bytes=2-5", recorded.getHeader("Range"))
         assertEquals("https://provider.example/", recorded.getHeader("Referer"))
@@ -227,7 +227,7 @@ class CastMediaServerTest {
   private fun get(url: String): String =
     client.newCall(Request.Builder().url(url).build()).execute().use { response ->
       assertEquals(200, response.code)
-      response.body?.string().orEmpty()
+      response.body.string()
     }
 
   private fun resources(playlist: String): List<String> =

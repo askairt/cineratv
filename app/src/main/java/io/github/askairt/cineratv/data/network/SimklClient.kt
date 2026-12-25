@@ -253,7 +253,7 @@ class SimklClient(
 
   private fun execute(request: Request): String {
     httpClient.newCall(request).execute().use { response ->
-      val text = response.body?.string().orEmpty()
+      val text = response.body.string()
       if (!response.isSuccessful) {
         throw IOException(
           "Simkl HTTP ${response.code}" + if (text.isNotBlank()) ": ${text.take(180)}" else ""

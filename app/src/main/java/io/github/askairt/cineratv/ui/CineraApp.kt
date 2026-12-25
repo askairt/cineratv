@@ -446,7 +446,8 @@ private fun CineraNavHost(
         onStartPlayback = onStartPlayback,
         onCastStarted = { navController.navigate(ROUTE_CAST) },
         onOpenMagnetLauncher = { navController.navigate(ROUTE_MAGNET) },
-        onOpenAddons = { onNavigateTopLevel(ROUTE_ADDONS) }
+        onOpenAddons = { onNavigateTopLevel(ROUTE_ADDONS) },
+        onOpenDetail = onOpenDetail
       )
     }
     composable(
@@ -470,7 +471,8 @@ private fun CineraNavHost(
         onOpenMagnetLauncher = { navController.navigate(ROUTE_MAGNET) },
         onOpenAddons = { onNavigateTopLevel(ROUTE_ADDONS) },
         providerName = provider,
-        providerUrl = providerUrl
+        providerUrl = providerUrl,
+        onOpenDetail = onOpenDetail
       )
     }
     composable(ROUTE_PLAYER) {

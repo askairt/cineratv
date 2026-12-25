@@ -35,7 +35,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
@@ -238,7 +238,7 @@ fun StreamSourceRow(
       Icon(
         imageVector = when {
           isActive -> Icons.Filled.Check
-          family == SourceFamily.OFFICIAL -> Icons.Filled.OpenInNew
+          family == SourceFamily.OFFICIAL -> Icons.AutoMirrored.Filled.OpenInNew
           else -> Icons.Filled.PlayArrow
         },
         contentDescription = when {

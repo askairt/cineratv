@@ -8,6 +8,8 @@ import io.github.askairt.cineratv.data.local.RecentStreamDao
 import io.github.askairt.cineratv.data.local.RecentStreamEntity
 import io.github.askairt.cineratv.data.local.WatchHistoryDao
 import io.github.askairt.cineratv.data.local.WatchHistoryEntity
+import io.github.askairt.cineratv.data.local.decodeCatalogDefsJson
+import io.github.askairt.cineratv.data.local.encodeCatalogDefsJson
 import io.github.askairt.cineratv.data.local.encodeHeadersJson
 import io.github.askairt.cineratv.data.network.OpenCinemaCatalog
 import io.github.askairt.cineratv.data.network.StremioProtocolClient
@@ -156,6 +158,18 @@ class CineraRepository(
       items = OpenCinemaCatalog.getMediaItems()
     )
 
+    val addonShelves = if (settings.showAddonCatalogs) {
+      loadAddonCatalogShelves()
+    } else {
+      emptyList()
+    }
+    if (settings.showAddonCatalogs && settings.replaceCinemetaCatalogs && addonShelves.isNotEmpty()) {
+      val replaced = mutableListOf<CatalogShelf>()
+      replaced.addAll(addonShelves)
+      if (settings.showOpenCinema) replaced.add(openCinemaShelf)
+      return@coroutineScope replaced
+    }
+
     val popularMoviesTask = if (settings.showTrending) {
       async {
         protocolClient.fetchCatalog(CINEMETA_BASE_URL, MediaType.MOVIE, "top")
@@ -231,6 +245,8 @@ class CineraRepository(
     }
 
     val shelves = mutableListOf<CatalogShelf>()
+    shelves.addAll(addonShelves)
+
     val popularMovies = popularMoviesTask?.await().orEmpty()
     val popularSeries = popularSeriesTask?.await().orEmpty()
     val ratedMovies = ratedMoviesTask?.await().orEmpty()
@@ -255,6 +271,76 @@ class CineraRepository(
     genreTasks.forEach { task -> task.await()?.let { shelves.add(it) } }
 
     shelves
+  }
+
+  /**
+   * Loads browsable catalog shelves from enabled Stremio-compatible addons
+   * (such as AIOmetadata, TMDB catalogs, Trakt lists, etc.).
+   *
+   * Existing installs that predate `catalogsJson` are backfilled lazily by
+   * re-fetching `manifest.json` once.
+   */
+  private suspend fun loadAddonCatalogShelves(): List<CatalogShelf> = coroutineScope {
+    val enabled = addonDao.getEnabledAddons().filter { addon ->
+      !addon.baseUrl.contains("v3-cinemeta.strem.io", ignoreCase = true)
+    }
+    if (enabled.isEmpty()) return@coroutineScope emptyList()
+
+    val candidates = mutableListOf<Pair<InstalledAddonEntity, io.github.askairt.cineratv.model.AddonCatalogDef>>()
+    for (addon in enabled) {
+      val resources = addon.resourcesCsv.split(",").map { it.trim().lowercase() }
+      var defs = decodeCatalogDefsJson(addon.catalogsJson)
+      val mayHaveCatalogs = resources.contains("catalog") || defs.isNotEmpty() || addon.catalogsJson == null
+      if (!mayHaveCatalogs) continue
+
+      if (addon.catalogsJson == null && addon.manifestUrl.isNotBlank()) {
+        val refreshed = withTimeoutOrNull(8_000L) {
+          protocolClient.fetchManifest(addon.manifestUrl).getOrNull()
+        }
+        if (refreshed != null) {
+          defs = refreshed.catalogs
+          addonDao.upsert(
+            addon.copy(
+              resourcesCsv = refreshed.resources.joinToString(","),
+              typesCsv = refreshed.types.joinToString(","),
+              catalogsJson = encodeCatalogDefsJson(refreshed.catalogs) ?: ""
+            )
+          )
+        }
+      }
+
+      defs
+        .filter { !it.hasRequiredExtra }
+        .forEach { def ->
+          candidates.add(addon to def)
+        }
+    }
+
+    if (candidates.isEmpty()) return@coroutineScope emptyList()
+
+    // Bound parallel addon catalog requests so Home stays snappy even with large AIOmetadata configs.
+    candidates.take(12).map { (addon, def) ->
+      async(Dispatchers.IO) {
+        val items = withTimeoutOrNull(10_000L) {
+          protocolClient.fetchCatalogByType(
+            baseUrl = addon.baseUrl,
+            typeApiValue = def.type,
+            catalogId = def.id
+          ).getOrDefault(emptyList())
+        }.orEmpty().take(24)
+        if (items.isEmpty()) {
+          null
+        } else {
+          val shelfTitle = def.name.ifBlank { def.id }
+          CatalogShelf(
+            id = "addon_${addon.id}_${def.type}_${def.id}",
+            title = shelfTitle,
+            subtitle = addon.name,
+            items = items
+          )
+        }
+      }
+    }.awaitAll().filterNotNull()
   }
 
   private suspend fun loadNewShelf(type: MediaType, year: Int): CatalogShelf? {
@@ -409,6 +495,26 @@ class CineraRepository(
     interleave(movies.await(), series.await())
       .filter { it.id !in excludeIds }
       .take(24)
+  }
+
+  /** Similar titles of the same [type] sharing up to two primary genres. */
+  suspend fun loadSimilarTitles(
+    type: MediaType,
+    genres: List<String>,
+    excludeId: String
+  ): List<MediaItem> = coroutineScope {
+    val cleanGenres = genres.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(2)
+    if (cleanGenres.isEmpty()) return@coroutineScope emptyList()
+    val lists = cleanGenres.map { genre ->
+      async(Dispatchers.IO) {
+        withTimeoutOrNull(8_000L) {
+          protocolClient.fetchCatalog(CINEMETA_BASE_URL, type, "top", genre = genre)
+            .getOrDefault(emptyList())
+        }.orEmpty()
+      }
+    }.awaitAll()
+    val merged = if (lists.size == 1) lists[0] else interleave(lists[0], lists[1])
+    merged.filter { it.id != excludeId }.distinctBy { it.id }.take(18)
   }
 
   suspend fun loadProviderDetail(providerName: String, url: String): Result<MediaDetail> =
@@ -772,7 +878,8 @@ class CineraRepository(
           logoUrl = manifest.logoUrl,
           resourcesCsv = manifest.resources.joinToString(","),
           typesCsv = manifest.types.joinToString(","),
-          enabled = true
+          enabled = true,
+          catalogsJson = encodeCatalogDefsJson(manifest.catalogs) ?: ""
         )
       )
     }
