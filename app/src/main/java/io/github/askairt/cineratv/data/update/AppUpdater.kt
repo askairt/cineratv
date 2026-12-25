@@ -45,7 +45,31 @@ object AppUpdateParser {
   const val RELEASES_API_URL =
     "https://api.github.com/repos/askairt/cineratv/releases/latest"
 
-  fun parseRelease(jsonText: String): UpdateInfo? {
+  /** ABIs a release may ship split APKs for, most specific first. */
+  private val SPLIT_ABIS = listOf(
+    "arm64-v8a",
+    "armeabi-v7a",
+    "armeabi",
+    "x86_64",
+    "x86",
+    "mips64",
+    "mips",
+    "riscv64"
+  )
+
+  private data class Asset(val name: String, val url: String, val size: Long)
+
+  /**
+   * Parses a GitHub release payload and picks the best phone APK for this device.
+   *
+   * When [supportedAbis] is non-empty the matching ABI split is preferred in the
+   * device's preference order, falling back to the universal APK and then to the
+   * legacy single-APK selection. The TV receiver APK is always ignored.
+   */
+  fun parseRelease(
+    jsonText: String,
+    supportedAbis: List<String> = emptyList()
+  ): UpdateInfo? {
     val root = runCatching {
       Json.parseToJsonElement(jsonText) as? JsonObject
     }.getOrNull() ?: return null
@@ -53,43 +77,78 @@ object AppUpdateParser {
     val version = normalizeVersion(tagName)
     if (version.isEmpty()) return null
 
-    var apkUrl: String? = null
-    var apkSize = 0L
-    var bestScore = -1
     val assets = runCatching { root["assets"]?.jsonArray }.getOrNull()
-    if (assets != null) {
-      for (asset in assets) {
-        val obj = runCatching { asset.jsonObject }.getOrNull() ?: continue
+      ?.mapNotNull { element ->
+        val obj = runCatching { element.jsonObject }.getOrNull() ?: return@mapNotNull null
         val name = obj.string("name")
-        if (!name.endsWith(".apk", ignoreCase = true)) continue
+        if (!name.endsWith(".apk", ignoreCase = true)) return@mapNotNull null
         // The release also ships a TV receiver APK. Its name can sort before
         // the phone APK, so never simply take the first .apk asset.
-        if (name.contains("receiver", ignoreCase = true)) continue
+        if (name.contains("receiver", ignoreCase = true)) return@mapNotNull null
         val url = obj.string("browser_download_url")
-        if (url.isBlank()) continue
-        val score = when {
-          name.startsWith("CineraTV-", ignoreCase = true) &&
-            name.contains(version, ignoreCase = true) -> 3
-          name.startsWith("CineraTV-", ignoreCase = true) -> 2
-          else -> 1
-        }
-        if (score > bestScore) {
-          bestScore = score
-          apkUrl = url
-          apkSize = obj.string("size").toLongOrNull() ?: 0L
-        }
+        if (url.isBlank()) return@mapNotNull null
+        Asset(name = name, url = url, size = obj.string("size").toLongOrNull() ?: 0L)
       }
-    }
+      .orEmpty()
+    val apk = selectApk(assets, version, supportedAbis)
 
     return UpdateInfo(
       version = version,
       tagName = tagName,
       title = root.string("name").trim().ifBlank { "Cinera TV $tagName" },
       changelog = root.string("body"),
-      apkUrl = apkUrl,
-      apkSizeBytes = apkSize,
+      apkUrl = apk?.url,
+      apkSizeBytes = apk?.size ?: 0L,
       htmlUrl = root.string("html_url")
     )
+  }
+
+  /**
+   * Picks the phone APK: ABI split matching [supportedAbis] in preference order,
+   * then the universal (non-ABI) APK for [version], then any non-receiver APK.
+   */
+  private fun selectApk(
+    assets: List<Asset>,
+    version: String,
+    supportedAbis: List<String>
+  ): Asset? {
+    val appAssets = assets.filter { it.name.startsWith("CineraTV-", ignoreCase = true) }
+
+    for (abi in supportedAbis) {
+      val normalized = abi.trim().lowercase()
+      if (normalized.isEmpty()) continue
+      val match = appAssets.firstOrNull { asset ->
+        asset.name.contains(version, ignoreCase = true) &&
+          hasAbiSuffix(asset.name, normalized)
+      }
+      if (match != null) return match
+    }
+
+    val universal = appAssets.firstOrNull { asset ->
+      asset.name.contains(version, ignoreCase = true) && !hasAnyAbiSuffix(asset.name)
+    }
+    if (universal != null) return universal
+
+    return assets.maxByOrNull { legacyScore(it.name, version) }
+  }
+
+  /**
+   * True when [name] ends with `-<abi>-release.apk` or `-<abi>.apk`. The trailing
+   * separator keeps `x86` from matching `x86_64`.
+   */
+  private fun hasAbiSuffix(name: String, abi: String): Boolean {
+    val lower = name.lowercase()
+    return lower.endsWith("-$abi-release.apk") || lower.endsWith("-$abi.apk")
+  }
+
+  private fun hasAnyAbiSuffix(name: String): Boolean =
+    SPLIT_ABIS.any { abi -> hasAbiSuffix(name, abi) }
+
+  private fun legacyScore(name: String, version: String): Int = when {
+    name.startsWith("CineraTV-", ignoreCase = true) &&
+      name.contains(version, ignoreCase = true) -> 3
+    name.startsWith("CineraTV-", ignoreCase = true) -> 2
+    else -> 1
   }
 
   private fun JsonObject.string(key: String): String =
@@ -151,7 +210,7 @@ class AppUpdateManager(
           throw IOException("GitHub answered HTTP ${response.code}")
         }
         val body = response.body.string()
-        AppUpdateParser.parseRelease(body)
+        AppUpdateParser.parseRelease(body, Build.SUPPORTED_ABIS.toList())
           ?: throw IOException("Latest release has no version tag")
       }
     }

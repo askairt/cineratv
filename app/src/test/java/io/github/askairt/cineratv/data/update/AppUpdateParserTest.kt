@@ -9,6 +9,46 @@ import org.junit.Test
 
 class AppUpdateParserTest {
 
+  private val version = "261225-0023"
+  private val tag = "v$version"
+
+  private fun releaseJson(vararg assets: Pair<String, Long>): String {
+    val assetJson = assets.joinToString(",") { (name, size) ->
+      """{"name":"$name","size":$size,"browser_download_url":"https://example.test/$name"}"""
+    }
+    return """
+      {
+        "tag_name": "$tag",
+        "name": "Cinera TV $tag",
+        "body": "",
+        "html_url": "https://github.com/askairt/cineratv/releases/tag/$tag",
+        "assets": [$assetJson]
+      }
+    """.trimIndent()
+  }
+
+  private fun url(name: String) = "https://example.test/$name"
+
+  private val receiverName = "CineraTV-Receiver-$tag-release.apk"
+  private val universalName = "CineraTV-$tag-release.apk"
+  private val arm64Name = "CineraTV-$tag-arm64-v8a-release.apk"
+  private val armv7Name = "CineraTV-$tag-armeabi-v7a-release.apk"
+  private val x86Name = "CineraTV-$tag-x86-release.apk"
+  private val x86_64Name = "CineraTV-$tag-x86_64-release.apk"
+
+  private fun splitReleaseJson(vararg extraNames: String): String {
+    val assets = buildList {
+      add(receiverName to 100L)
+      add(universalName to 200L)
+      add(arm64Name to 201L)
+      add(armv7Name to 202L)
+      add(x86Name to 203L)
+      add(x86_64Name to 204L)
+      extraNames.forEach { add(it to 300L) }
+    }
+    return releaseJson(*assets.toTypedArray())
+  }
+
   @Test
   fun `newer semantic version is detected`() {
     assertTrue(AppUpdateParser.isNewer("1.2.1", "1.2.0"))
@@ -121,5 +161,110 @@ class AppUpdateParserTest {
   fun `invalid payload yields null`() {
     assertNull(AppUpdateParser.parseRelease("not json"))
     assertNull(AppUpdateParser.parseRelease("{}"))
+  }
+
+  @Test
+  fun `arm64 device picks arm64 split over universal`() {
+    val info = AppUpdateParser.parseRelease(
+      splitReleaseJson(),
+      supportedAbis = listOf("arm64-v8a")
+    )
+    assertNotNull(info)
+    assertEquals(url(arm64Name), info!!.apkUrl)
+    assertEquals(201L, info.apkSizeBytes)
+  }
+
+  @Test
+  fun `device abi preference order wins over asset order`() {
+    val info = AppUpdateParser.parseRelease(
+      splitReleaseJson(),
+      supportedAbis = listOf("armeabi-v7a", "arm64-v8a")
+    )
+    assertNotNull(info)
+    assertEquals(url(armv7Name), info!!.apkUrl)
+    assertEquals(202L, info.apkSizeBytes)
+  }
+
+  @Test
+  fun `x86_64 device prefers x86_64 split and does not pick x86`() {
+    val info = AppUpdateParser.parseRelease(
+      splitReleaseJson(),
+      supportedAbis = listOf("x86_64", "x86")
+    )
+    assertNotNull(info)
+    assertEquals(url(x86_64Name), info!!.apkUrl)
+    assertEquals(204L, info.apkSizeBytes)
+  }
+
+  @Test
+  fun `x86_64 device falls back to universal instead of x86 split`() {
+    val json = releaseJson(
+      receiverName to 100L,
+      x86Name to 203L,
+      universalName to 200L
+    )
+    val info = AppUpdateParser.parseRelease(json, supportedAbis = listOf("x86_64"))
+    assertNotNull(info)
+    assertEquals(url(universalName), info!!.apkUrl)
+    assertEquals(200L, info.apkSizeBytes)
+  }
+
+  @Test
+  fun `falls back to universal when device abi has no split`() {
+    val info = AppUpdateParser.parseRelease(
+      splitReleaseJson(),
+      supportedAbis = listOf("riscv64")
+    )
+    assertNotNull(info)
+    assertEquals(url(universalName), info!!.apkUrl)
+    assertEquals(200L, info.apkSizeBytes)
+  }
+
+  @Test
+  fun `legacy single apk release still works with abi list`() {
+    val legacyName = "CineraTV-$tag-release.apk"
+    val json = releaseJson(
+      receiverName to 100L,
+      legacyName to 222L
+    )
+    val info = AppUpdateParser.parseRelease(json, supportedAbis = listOf("arm64-v8a"))
+    assertNotNull(info)
+    assertEquals(url(legacyName), info!!.apkUrl)
+    assertEquals(222L, info.apkSizeBytes)
+  }
+
+  @Test
+  fun `receiver apk is never selected even when it matches requested abi`() {
+    val json = releaseJson(
+      "CineraTV-Receiver-$tag-arm64-v8a-release.apk" to 100L,
+      arm64Name to 201L
+    )
+    val info = AppUpdateParser.parseRelease(json, supportedAbis = listOf("arm64-v8a"))
+    assertNotNull(info)
+    assertEquals(url(arm64Name), info!!.apkUrl)
+    assertEquals(201L, info.apkSizeBytes)
+  }
+
+  @Test
+  fun `receiver only release yields no apk`() {
+    val json = releaseJson(receiverName to 100L)
+    val info = AppUpdateParser.parseRelease(json, supportedAbis = listOf("arm64-v8a"))
+    assertNotNull(info)
+    assertNull(info!!.apkUrl)
+    assertEquals(0L, info.apkSizeBytes)
+  }
+
+  @Test
+  fun `empty or unknown supported abis picks universal over splits`() {
+    val json = splitReleaseJson()
+    assertEquals(url(universalName), AppUpdateParser.parseRelease(json)!!.apkUrl)
+    assertEquals(
+      url(universalName),
+      AppUpdateParser.parseRelease(json, supportedAbis = emptyList())!!.apkUrl
+    )
+    assertEquals(
+      url(universalName),
+      AppUpdateParser.parseRelease(json, supportedAbis = listOf("unknown-abi"))!!.apkUrl
+    )
   }
 }
