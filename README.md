@@ -53,7 +53,13 @@ streaming addons, and play — with a lean, gesture-driven player that works on 
 ## Download
 
 Grab the latest signed APK from the
-[Releases page](https://github.com/askairt/cineratv/releases).
+[Releases page](https://github.com/askairt/cineratv/releases). Releases publish
+ABI-specific split APKs (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`) plus a
+universal APK that runs on any device, the Android App Bundle and
+`SHA256SUMS.txt` checksums. The in-app updater downloads the split APK that
+matches your device's ABI automatically; the universal APK
+(`CineraTV-v<version>-release.apk`) is the manual fallback when sideloading or
+if your device's ABI has no split.
 
 The release also publishes **Cinera TV Receiver**, a separate small APK for the
 TV. Install it on the TV, keep it open, and pair it from the phone.
@@ -144,13 +150,17 @@ Release builds are signed from either:
 
    The workflow decodes the `KEYSTORE_BASE64` secret into a temporary keystore
    and signs with the `STORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD` secrets.
-   It verifies the APK signatures, then checks the app and receiver APKs'
-   package name, `versionName` and `versionCode` with `aapt2` before publishing
-   `CineraTV-v<version>-release.apk`, `CineraTV-v<version>-release.aab`,
-   `CineraTV-Receiver-v<version>-release.apk` and `SHA256SUMS.txt` (SHA-256
-   checksums for the three builds; verify downloads with
-   `sha256sum -c SHA256SUMS.txt`). Release notes come from the matching
-   `## [YYMMDD-HHMM]` section in `CHANGELOG.md`.
+   It copies the Gradle release outputs to the published asset names:
+   `CineraTV-v<version>-release.apk` (universal), the ABI splits
+   `CineraTV-v<version>-{arm64-v8a,armeabi-v7a,x86,x86_64}-release.apk`,
+   `CineraTV-v<version>-release.aab` and
+   `CineraTV-Receiver-v<version>-release.apk`, failing clearly if the universal
+   APK, any expected split, the AAB or the receiver APK is missing. Each app APK
+   (universal and all four splits) and the receiver APK is signature-verified
+   and checked with `aapt2` for package name, `versionName` and `versionCode`.
+   The release also attaches `SHA256SUMS.txt` covering all seven APK/AAB files
+   (verify downloads with `sha256sum -c SHA256SUMS.txt`). Release notes come
+   from the matching `## [YYMMDD-HHMM]` section in `CHANGELOG.md`.
 2. **Locally** — put a `release-keystore.jks` in the project root and a
    `keystore.properties` next to it (both gitignored):
 

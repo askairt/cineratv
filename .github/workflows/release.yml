@@ -83,13 +83,134 @@ jobs:
             -PreceiverVersionName="$VERSION_NAME" -PreceiverVersionCode="$VERSION_CODE" \
             --stacktrace
 
+      - name: Prepare release assets and notes
+        shell: bash
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          APK_DIR="app/build/outputs/apk/release"
+          ABI_SPLITS=(arm64-v8a armeabi-v7a x86 x86_64)
+          AAB_SRC="app/build/outputs/bundle/release/app-release.aab"
+          RECEIVER_SRC="receiver/build/outputs/apk/release/receiver-release.apk"
+          UNIVERSAL_ASSET="CineraTV-v${VERSION_NAME}-release.apk"
+          AAB_ASSET="CineraTV-v${VERSION_NAME}-release.aab"
+          RECEIVER_ASSET="CineraTV-Receiver-v${VERSION_NAME}-release.apk"
+
+          # AGP writes split APKs as app-<name>-release.apk (for example
+          # app-arm64-v8a-release.apk and app-universal-release.apk); also
+          # accept an unprefixed <name>-release.apk layout so the workflow does
+          # not depend on the exact output prefix.
+          find_app_apk() {
+            local stem="$1" candidate
+            for candidate in "$APK_DIR/app-${stem}-release.apk" "$APK_DIR/${stem}-release.apk"; do
+              if [ -f "$candidate" ]; then
+                printf '%s\n' "$candidate"
+                return 0
+              fi
+            done
+            return 1
+          }
+
+          UNIVERSAL_SRC="$(find_app_apk universal || true)"
+          if [ -z "$UNIVERSAL_SRC" ]; then
+            # Single-APK builds without splits name the universal APK app-release.apk.
+            for candidate in "$APK_DIR/app-release.apk" "$APK_DIR/release.apk"; do
+              if [ -f "$candidate" ]; then
+                UNIVERSAL_SRC="$candidate"
+                break
+              fi
+            done
+          fi
+          if [ -z "$UNIVERSAL_SRC" ]; then
+            echo "::error::Universal app APK not found in $APK_DIR (looked for app-universal-release.apk, universal-release.apk, app-release.apk, release.apk)" >&2
+            exit 1
+          fi
+
+          SPLIT_SRC=()
+          for abi in "${ABI_SPLITS[@]}"; do
+            split_src="$(find_app_apk "$abi" || true)"
+            if [ -z "$split_src" ]; then
+              echo "::error::ABI split APK for $abi not found in $APK_DIR (looked for app-${abi}-release.apk and ${abi}-release.apk)" >&2
+              exit 1
+            fi
+            SPLIT_SRC+=("$split_src")
+          done
+
+          if [ ! -f "$AAB_SRC" ]; then
+            echo "::error::Release AAB was not produced at $AAB_SRC" >&2
+            exit 1
+          fi
+          if [ ! -f "$RECEIVER_SRC" ]; then
+            echo "::error::Receiver APK not found at $RECEIVER_SRC" >&2
+            exit 1
+          fi
+
+          ASSET_FILES=()
+          echo "Universal APK: $UNIVERSAL_SRC -> $UNIVERSAL_ASSET"
+          cp "$UNIVERSAL_SRC" "$UNIVERSAL_ASSET"
+          ASSET_FILES+=("$UNIVERSAL_ASSET")
+          for i in "${!ABI_SPLITS[@]}"; do
+            abi="${ABI_SPLITS[$i]}"
+            split_asset="CineraTV-v${VERSION_NAME}-${abi}-release.apk"
+            echo "ABI split ($abi): ${SPLIT_SRC[$i]} -> $split_asset"
+            cp "${SPLIT_SRC[$i]}" "$split_asset"
+            ASSET_FILES+=("$split_asset")
+          done
+          cp "$AAB_SRC" "$AAB_ASSET"
+          ASSET_FILES+=("$AAB_ASSET")
+          cp "$RECEIVER_SRC" "$RECEIVER_ASSET"
+          ASSET_FILES+=("$RECEIVER_ASSET")
+
+          sha256sum "${ASSET_FILES[@]}" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+
+          awk -v ver="$VERSION_NAME" '
+            $0 ~ ("^## \\[" ver "\\]") {flag=1; next}
+            flag && /^## \[/ {exit}
+            flag {print}
+          ' CHANGELOG.md > release-notes.md
+          # Append the asset list only when changelog notes exist, so a manual run
+          # without a changelog section can still fall back to --generate-notes.
+          if [ -s release-notes.md ]; then
+            {
+              printf '\n## Release assets\n\n'
+              printf -- '- `%s`: Cinera TV APK (universal, all ABIs)\n' "$UNIVERSAL_ASSET"
+              for abi in "${ABI_SPLITS[@]}"; do
+                printf -- '- `CineraTV-v%s-%s-release.apk`: Cinera TV APK (%s)\n' "$VERSION_NAME" "$abi" "$abi"
+              done
+              printf -- '- `%s`: Android App Bundle\n' "$AAB_ASSET"
+              printf -- '- `%s`: Android 6+ TV Receiver APK\n' "$RECEIVER_ASSET"
+              printf -- '- `SHA256SUMS.txt`: SHA-256 checksums for all assets\n\n'
+              printf 'Verify downloads with `sha256sum -c SHA256SUMS.txt`.\n'
+            } >> release-notes.md
+          else
+            : > release-notes.md
+          fi
+          ls -la "${ASSET_FILES[@]}" SHA256SUMS.txt release-notes.md
+
+      # Signature and metadata checks run on the prepared assets so they cover
+      # exactly the universal APK, every ABI split and the receiver APK that get
+      # published, regardless of how Gradle names its output files.
       - name: Verify APK signature
         shell: bash
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version }}
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-          "$BT/apksigner" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
-          "$BT/apksigner" verify --verbose --print-certs receiver/build/outputs/apk/release/receiver-release.apk
+          APK_ASSETS=(
+            "CineraTV-v${VERSION_NAME}-release.apk"
+            "CineraTV-v${VERSION_NAME}-arm64-v8a-release.apk"
+            "CineraTV-v${VERSION_NAME}-armeabi-v7a-release.apk"
+            "CineraTV-v${VERSION_NAME}-x86-release.apk"
+            "CineraTV-v${VERSION_NAME}-x86_64-release.apk"
+            "CineraTV-Receiver-v${VERSION_NAME}-release.apk"
+          )
+          for apk in "${APK_ASSETS[@]}"; do
+            echo "Verifying signature: $apk"
+            "$BT/apksigner" verify --verbose --print-certs "$apk"
+          done
 
       - name: Verify release metadata
         shell: bash
@@ -136,50 +257,22 @@ jobs:
               exit 1
             fi
           }
-          verify_apk "App" app/build/outputs/apk/release/app-release.apk "$APP_PACKAGE"
-          verify_apk "Receiver" receiver/build/outputs/apk/release/receiver-release.apk "$RECEIVER_PACKAGE"
 
-      - name: Prepare release assets and notes
-        shell: bash
-        env:
-          VERSION_NAME: ${{ steps.version.outputs.version }}
-        run: |
-          set -euxo pipefail
-          APP_APK="CineraTV-v${VERSION_NAME}-release.apk"
-          APP_AAB="CineraTV-v${VERSION_NAME}-release.aab"
-          RECEIVER_APK="CineraTV-Receiver-v${VERSION_NAME}-release.apk"
-          cp app/build/outputs/apk/release/app-release.apk "$APP_APK"
-          if [ ! -f app/build/outputs/bundle/release/app-release.aab ]; then
-            echo "::error::Release AAB was not produced at app/build/outputs/bundle/release/app-release.aab" >&2
-            exit 1
-          fi
-          cp app/build/outputs/bundle/release/app-release.aab "$APP_AAB"
-          cp receiver/build/outputs/apk/release/receiver-release.apk "$RECEIVER_APK"
-          sha256sum "$APP_APK" "$APP_AAB" "$RECEIVER_APK" > SHA256SUMS.txt
-          sha256sum -c SHA256SUMS.txt
-          awk -v ver="$VERSION_NAME" '
-            $0 ~ ("^## \\[" ver "\\]") {flag=1; next}
-            flag && /^## \[/ {exit}
-            flag {print}
-          ' CHANGELOG.md > release-notes.md
-          # Append the asset list only when changelog notes exist, so a manual run
-          # without a changelog section can still fall back to --generate-notes.
-          if [ -s release-notes.md ]; then
-            cat >> release-notes.md <<EOF
+          APK_LABELS=("App (universal)")
+          APK_PATHS=("CineraTV-v${VERSION_NAME}-release.apk")
+          APK_PACKAGES=("$APP_PACKAGE")
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            APK_LABELS+=("App (${abi})")
+            APK_PATHS+=("CineraTV-v${VERSION_NAME}-${abi}-release.apk")
+            APK_PACKAGES+=("$APP_PACKAGE")
+          done
+          APK_LABELS+=("Receiver")
+          APK_PATHS+=("CineraTV-Receiver-v${VERSION_NAME}-release.apk")
+          APK_PACKAGES+=("$RECEIVER_PACKAGE")
 
-          ## Release assets
-
-          - \`${APP_APK}\`: Cinera TV app APK (Android 6+)
-          - \`${APP_AAB}\`: Android App Bundle
-          - \`${RECEIVER_APK}\`: Android 6+ TV Receiver APK
-          - \`SHA256SUMS.txt\`: SHA-256 checksums for the three assets
-
-          Verify downloads with \`sha256sum -c SHA256SUMS.txt\`.
-          EOF
-          else
-            : > release-notes.md
-          fi
-          ls -la CineraTV-* SHA256SUMS.txt release-notes.md
+          for i in "${!APK_PATHS[@]}"; do
+            verify_apk "${APK_LABELS[$i]}" "${APK_PATHS[$i]}" "${APK_PACKAGES[$i]}"
+          done
 
       - name: Publish GitHub release
         shell: bash
@@ -195,7 +288,11 @@ jobs:
             TARGET_ARGS=(--target "$GITHUB_SHA")
           fi
           ASSETS=(
-            "CineraTV-v${VERSION_NAME}-release.apk#Cinera TV APK"
+            "CineraTV-v${VERSION_NAME}-release.apk#Cinera TV APK (universal)"
+            "CineraTV-v${VERSION_NAME}-arm64-v8a-release.apk#Cinera TV APK (arm64-v8a)"
+            "CineraTV-v${VERSION_NAME}-armeabi-v7a-release.apk#Cinera TV APK (armeabi-v7a)"
+            "CineraTV-v${VERSION_NAME}-x86-release.apk#Cinera TV APK (x86)"
+            "CineraTV-v${VERSION_NAME}-x86_64-release.apk#Cinera TV APK (x86_64)"
             "CineraTV-v${VERSION_NAME}-release.aab#Android App Bundle"
             "CineraTV-Receiver-v${VERSION_NAME}-release.apk#Android 6+ TV Receiver APK"
             "SHA256SUMS.txt#SHA-256 checksums"
