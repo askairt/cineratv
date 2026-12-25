@@ -161,12 +161,14 @@ import io.github.askairt.cineratv.ui.player.PlayerScreenMode
 import io.github.askairt.cineratv.ui.player.PlayerSourcePanel
 import io.github.askairt.cineratv.ui.player.PlayerSubtitleOverlay
 import io.github.askairt.cineratv.ui.player.PlayerSubtitlePanel
+import io.github.askairt.cineratv.ui.player.SubtitleOffsetParserFactory
 import io.github.askairt.cineratv.ui.player.SubtitleStyle
 import io.github.askairt.cineratv.ui.components.CinemaChip
 import io.github.askairt.cineratv.ui.components.StreamSourceMetadataRow
 import io.github.askairt.cineratv.ui.components.TvActionButton
 import io.github.askairt.cineratv.ui.components.TvFocusableSurface
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 import io.github.askairt.cineratv.ui.components.formatBytes
 import io.github.askairt.cineratv.ui.components.formatDurationMs
 import io.github.askairt.cineratv.ui.theme.CinemaObsidian
@@ -244,6 +246,12 @@ fun PlayerScreen(
     context.getSharedPreferences("cinera_prefs", Context.MODE_PRIVATE)
   }
   var subtitleStyle by remember { mutableStateOf(SubtitleStyle.load(prefs)) }
+  // Read at parse time by SubtitleOffsetParserFactory; initialized from the
+  // persisted style before ExoPlayer builds its first media source.
+  val subtitleOffsetMs = remember { AtomicInteger(subtitleStyle.subtitleOffsetMs) }
+  val subtitleParserFactory = remember {
+    SubtitleOffsetParserFactory(subtitleOffsetMs)
+  }
   val playerSettings by PlayerPrefs.settings.collectAsStateWithLifecycle()
   var subtitleCues by remember { mutableStateOf<List<String>>(emptyList()) }
   val audioManager = remember(context) {
@@ -301,6 +309,7 @@ fun PlayerScreen(
       .setLoadControl(loadControl)
       .setMediaSourceFactory(
         DefaultMediaSourceFactory(DefaultDataSource.Factory(context, httpFactory))
+          .setSubtitleParserFactory(subtitleParserFactory)
       )
       .build()
       .apply {
@@ -338,6 +347,40 @@ fun PlayerScreen(
   val exitPlayer: () -> Unit = {
     hidePlayerForExit()
     onExit()
+  }
+
+  // Subtitle timing is baked into parsed cues, so a non-zero offset change
+  // re-prepares the current MediaItem at the same position. Re-setting the
+  // same item lets embedded and side-loaded text tracks run through the
+  // offset parser again while keeping play state, track selection, the
+  // torrent loopback source, cast state and PiP untouched.
+  fun applySubtitleStyleChange(next: SubtitleStyle) {
+    val clampedOffsetMs = SubtitleOffsetParserFactory.clampOffsetMs(next.subtitleOffsetMs)
+    val normalized = next.copy(subtitleOffsetMs = clampedOffsetMs)
+    val offsetChanged = clampedOffsetMs != subtitleOffsetMs.get()
+    subtitleStyle = normalized
+    normalized.save(prefs)
+    if (!offsetChanged) return
+    subtitleOffsetMs.set(clampedOffsetMs)
+
+    val currentItem = exoPlayer.currentMediaItem ?: return
+    if (loadedUrlKey == null) return
+    val positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+    val wasPlaying = exoPlayer.playWhenReady
+    val trackSelection = exoPlayer.trackSelectionParameters
+    val playbackParameters = exoPlayer.playbackParameters
+    subtitleCues = emptyList()
+    playerError = null
+    playerErrorHttpCode = null
+    playerErrorIsCodecUnsupported = false
+    // Let onTracksChanged resolve the preferred embedded track again for the
+    // fresh track groups, the same way the initial prepare does.
+    embeddedSubAutoAppliedForUrl = null
+    exoPlayer.setMediaItem(currentItem, positionMs)
+    exoPlayer.prepare()
+    exoPlayer.trackSelectionParameters = trackSelection
+    exoPlayer.setPlaybackParameters(playbackParameters)
+    exoPlayer.playWhenReady = wasPlaying
   }
 
   // Forward TorrentStreamState.Ready loopback URL to PlayerViewModel
@@ -1286,8 +1329,7 @@ fun PlayerScreen(
         isLoading = uiState.isLoadingSubtitles,
         style = subtitleStyle,
         onStyleChange = { next ->
-          subtitleStyle = next
-          next.save(prefs)
+          applySubtitleStyleChange(next)
         },
         onSelect = { track ->
           viewModel.selectSubtitle(track)

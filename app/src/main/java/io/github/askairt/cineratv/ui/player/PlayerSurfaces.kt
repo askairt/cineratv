@@ -749,6 +749,126 @@ private fun SubtitleStyleControls(
         }
       }
     }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+      Text(
+        text = "Timing",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.width(64.dp)
+      )
+      Text(
+        text = formatSubtitleOffsetLabel(style.subtitleOffsetMs),
+        style = MaterialTheme.typography.labelMedium,
+        color = if (style.subtitleOffsetMs == 0) {
+          MaterialTheme.colorScheme.onSurface
+        } else {
+          ProjectorAmber
+        },
+        modifier = Modifier.testTag("player_subtitle_timing_value")
+      )
+      Spacer(Modifier.weight(1f))
+      Text(
+        text = "Subtitle delay",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1
+      )
+    }
+
+    val offsetMs = style.subtitleOffsetMs
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+      SubtitleTimingButton(
+        label = "-0.5s",
+        onClick = {
+          onStyleChange(style.copy(subtitleOffsetMs = clampSubtitleOffsetMs(offsetMs - 500)))
+        },
+        tag = "player_subtitle_timing_minus_500",
+        modifier = Modifier.weight(1f)
+      )
+      SubtitleTimingButton(
+        label = "-0.1s",
+        onClick = {
+          onStyleChange(style.copy(subtitleOffsetMs = clampSubtitleOffsetMs(offsetMs - 100)))
+        },
+        tag = "player_subtitle_timing_minus_100",
+        modifier = Modifier.weight(1f)
+      )
+      SubtitleTimingButton(
+        label = "Reset",
+        onClick = { onStyleChange(style.copy(subtitleOffsetMs = 0)) },
+        tag = "player_subtitle_timing_reset",
+        modifier = Modifier.weight(1f),
+        active = offsetMs == 0
+      )
+      SubtitleTimingButton(
+        label = "+0.1s",
+        onClick = {
+          onStyleChange(style.copy(subtitleOffsetMs = clampSubtitleOffsetMs(offsetMs + 100)))
+        },
+        tag = "player_subtitle_timing_plus_100",
+        modifier = Modifier.weight(1f)
+      )
+      SubtitleTimingButton(
+        label = "+0.5s",
+        onClick = {
+          onStyleChange(style.copy(subtitleOffsetMs = clampSubtitleOffsetMs(offsetMs + 500)))
+        },
+        tag = "player_subtitle_timing_plus_500",
+        modifier = Modifier.weight(1f)
+      )
+    }
+  }
+}
+
+/** Compact D-pad-focusable button used by the subtitle timing row. */
+@Composable
+private fun SubtitleTimingButton(
+  label: String,
+  onClick: () -> Unit,
+  tag: String,
+  modifier: Modifier = Modifier,
+  active: Boolean = false
+) {
+  val interactionSource = remember { MutableInteractionSource() }
+  val isFocused by interactionSource.collectIsFocusedAsState()
+  Surface(
+    modifier = modifier
+      .testTag(tag)
+      .height(30.dp)
+      .clip(RoundedCornerShape(8.dp))
+      .focusable(interactionSource = interactionSource)
+      .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
+    shape = RoundedCornerShape(8.dp),
+    color = when {
+      isFocused -> CinemaSurfaceHigh
+      active -> ProjectorAmber.copy(alpha = 0.2f)
+      else -> CinemaObsidian.copy(alpha = 0.55f)
+    },
+    border = BorderStroke(
+      1.dp,
+      if (isFocused || active) ProjectorAmber else CinemaOutline.copy(alpha = 0.4f)
+    )
+  ) {
+    Box(
+      modifier = Modifier.fillMaxSize(),
+      contentAlignment = Alignment.Center
+    ) {
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium,
+        color = if (isFocused || active) ProjectorAmber else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+        maxLines = 1,
+        softWrap = false
+      )
+    }
   }
 }
 
