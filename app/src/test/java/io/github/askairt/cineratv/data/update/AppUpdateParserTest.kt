@@ -29,6 +29,15 @@ class AppUpdateParserTest {
   }
 
   @Test
+  fun `time-based YYMMDD-HHMM versions compare against earlier two-digit suffixes`() {
+    assertTrue(AppUpdateParser.isNewer("261225-0022", "261224-73"))
+    assertTrue(AppUpdateParser.isNewer("261225-0023", "261225-0022"))
+    assertTrue(AppUpdateParser.isNewer("261225-1230", "261225-0022"))
+    assertFalse(AppUpdateParser.isNewer("261225-0022", "261225-0022"))
+    assertFalse(AppUpdateParser.isNewer("261225-0022", "261225-0023"))
+  }
+
+  @Test
   fun `receiver apk is never chosen as the phone update`() {
     val json = """
       {

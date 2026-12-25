@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Re-release of Kids Mode (`261224-42`).** Uses `versionCode = 612250022`
   (`(YY-20)MMDDHHMM`) so devices on `261224-73` can detect and install the update.
 
+### Fixed
+
+- **Release CI version validation.** The workflow now accepts `YYMMDD-HHMM`
+  tags and derives the 9-digit `versionCode`, so the `v261225-0022` tag builds
+  instead of failing at "Determine version".
+
 ## [261224-42] - 2026-12-24
 
 ### Added
