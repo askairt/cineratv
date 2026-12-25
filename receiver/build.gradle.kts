@@ -99,7 +99,7 @@ dependencies {
 }
 
 configurations.configureEach {
-  resolutionStrategy.force("org.slf4j:slf4j-api:1.7.36")
+  resolutionStrategy.force("org.slf4j:slf4j-api:2.0.20")
 }
 
 val copyReceiverApkToRoot by tasks.registering {
