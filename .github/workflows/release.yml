@@ -66,7 +66,7 @@ jobs:
           fi
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
 
-      - name: Build signed APK and AAB
+      - name: Build signed APKs
         shell: bash
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/release.jks
@@ -78,9 +78,27 @@ jobs:
         run: |
           set -euxo pipefail
           chmod +x gradlew
-          ./gradlew :app:assembleRelease :app:bundleRelease :receiver:assembleRelease \
+          # ABI splits and Android App Bundles cannot be produced in the same
+          # Gradle invocation (AGP rejects them together), so build the APKs
+          # first and the AAB in a separate invocation.
+          ./gradlew :app:assembleRelease :receiver:assembleRelease \
             -PversionName="$VERSION_NAME" -PversionCode="$VERSION_CODE" \
             -PreceiverVersionName="$VERSION_NAME" -PreceiverVersionCode="$VERSION_CODE" \
+            --stacktrace
+
+      - name: Build signed Android App Bundle
+        shell: bash
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/release.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          VERSION_NAME: ${{ steps.version.outputs.version }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+        run: |
+          set -euxo pipefail
+          ./gradlew :app:bundleRelease \
+            -PversionName="$VERSION_NAME" -PversionCode="$VERSION_CODE" \
             --stacktrace
 
       - name: Prepare release assets and notes

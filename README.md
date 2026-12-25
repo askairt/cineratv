@@ -32,7 +32,8 @@ streaming addons, and play — with a lean, gesture-driven player that works on 
   languages in Settings; the player auto-selects matching embedded subtitles
   first, falling back to online subtitles.
 - **Customisable subtitles** — colour, size and background presets with a live
-  preview in Settings, and correct "Off" that also silences embedded captions.
+  preview in Settings, a ±5 s timing offset in the player, and correct "Off"
+  that also silences embedded captions.
 - **Configurable Home & Discover** — toggle Trending, Top Rated, New Releases,
   Kids and genre shelves in Settings → Home; choose a Trending or Random
   rotating hero banner; Discover has a Kids category and a source filter for
@@ -48,6 +49,9 @@ streaming addons, and play — with a lean, gesture-driven player that works on 
   mini-player keeps controls visible while you browse.
 - **Personalized Home** — Up Next and Because You Watched rows from local
   history, with an option to hide finished titles.
+- **Backup & Restore** — export or restore settings, library, watch history,
+  installed add-ons, recent streams and cast pairings as a JSON file through
+  Android's document picker; Kids Mode PIN and Simkl tokens are excluded.
 - **Picture-in-picture** on phones; Android TV leanback launcher support.
 
 ## Download

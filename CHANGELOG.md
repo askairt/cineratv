@@ -4,6 +4,45 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [261225-0830] - 2026-12-25
+
+### Added
+
+- **Backup & Restore.** Settings → Storage & Updates can export a JSON backup
+  of settings, library, watch history, installed add-ons, recent streams and
+  cast pairings through Android's document picker, and restore it after
+  validation and an overwrite confirmation. Kids Mode (PIN) and Simkl tokens
+  are never included and stay untouched.
+- **Subtitle timing offset.** The in-player subtitle panel can delay or advance
+  captions by up to ±5 s; the choice is saved and applied live to embedded and
+  online tracks.
+- **ABI-split release APKs.** Releases now publish `arm64-v8a`, `armeabi-v7a`,
+  `x86` and `x86_64` split APKs alongside the universal APK, and the in-app
+  updater picks the matching ABI automatically.
+- **Release integrity checks.** `SHA256SUMS.txt` is published with every
+  release, and CI verifies every APK's signature, package name, `versionName`
+  and `versionCode` before publishing.
+
+### Changed
+
+- **Much smaller downloads.** R8 minification and resource shrinking are now
+  enabled for app and receiver release builds: the universal APK drops from
+  90.8 MB to about 77 MB, split APKs are about 23–31 MB, the receiver APK drops
+  below 2 MB, and the AAB from 48.6 MB to about 42.7 MB. Release AABs no longer
+  embed native debug symbols.
+- **Release CI hardening.** Version resolution moved to
+  `scripts/release-version.sh` with a 101-case test suite run in CI; tag pushes
+  fail early when `CHANGELOG.md` has no matching section; action versions were
+  updated to current majors; Android Lint runs in CI against committed
+  baselines; Dependabot tracks Gradle and GitHub Actions dependencies weekly.
+- **Single-source version defaults.** Default `versionName`/`versionCode` now
+  live in `gradle.properties` and are shared by the app and receiver modules.
+
+### Fixed
+
+- **In-app updater on multi-APK releases.** Asset selection is now ABI-aware so
+  the updater downloads the correct split APK and never the TV receiver build.
+
 ## [261225-0022] - 2026-12-25
 
 ### Changed
