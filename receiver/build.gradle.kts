@@ -4,6 +4,13 @@ plugins {
   alias(libs.plugins.android.application)
 }
 
+// Defaults come from the root gradle.properties so :app and :receiver stay in
+// sync. Release CI overrides them with -PreceiverVersionName / -PreceiverVersionCode.
+val defaultVersionCode = (project.findProperty("cineratv.versionCode") as String?)?.toIntOrNull()
+  ?: error("cineratv.versionCode is missing from gradle.properties")
+val defaultVersionName = (project.findProperty("cineratv.versionName") as String?)
+  ?: error("cineratv.versionName is missing from gradle.properties")
+
 android {
   namespace = "io.github.askairt.cineratv.receiver"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -12,8 +19,8 @@ android {
     applicationId = "io.github.askairt.cineratv.receiver"
     minSdk = 23
     targetSdk = 36
-    versionCode = (project.findProperty("receiverVersionCode") as String?)?.toIntOrNull() ?: 612250022
-    versionName = (project.findProperty("receiverVersionName") as String?) ?: "261225-0022"
+    versionCode = (project.findProperty("receiverVersionCode") as String?)?.toIntOrNull() ?: defaultVersionCode
+    versionName = (project.findProperty("receiverVersionName") as String?) ?: defaultVersionName
   }
 
   signingConfigs {
@@ -39,7 +46,9 @@ android {
 
   buildTypes {
     release {
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
+      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       val releaseSigning = signingConfigs.getByName("release")
       if (releaseSigning.storeFile != null && releaseSigning.storePassword != null && releaseSigning.keyPassword != null) {
         signingConfig = releaseSigning
@@ -65,6 +74,11 @@ android {
         "META-INF/services/javax.annotation.processing.Processor"
       )
     }
+  }
+
+  lint {
+    baseline = file("lint-baseline.xml")
+    abortOnError = true
   }
 }
 

@@ -7,6 +7,13 @@ plugins {
   alias(libs.plugins.google.devtools.ksp)
 }
 
+// Defaults come from the root gradle.properties so :app and :receiver stay in
+// sync. Release CI overrides them with -PversionName / -PversionCode.
+val defaultVersionCode = (project.findProperty("cineratv.versionCode") as String?)?.toIntOrNull()
+  ?: error("cineratv.versionCode is missing from gradle.properties")
+val defaultVersionName = (project.findProperty("cineratv.versionName") as String?)
+  ?: error("cineratv.versionName is missing from gradle.properties")
+
 android {
   namespace = "io.github.askairt.cineratv"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -16,8 +23,8 @@ android {
     minSdk = 23
     targetSdk = 36
     // YYMMDD-HHMM versionName; versionCode uses (YY-20)MMDDHHMM to stay under Int.MAX_VALUE.
-    versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 612250022
-    versionName = (project.findProperty("versionName") as String?) ?: "261225-0022"
+    versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: defaultVersionCode
+    versionName = (project.findProperty("versionName") as String?) ?: defaultVersionName
 
     // Optional build-time Simkl client_id. Empty by default: users can paste
     // their own free Simkl developer key in Settings > Sync & Accounts.
@@ -59,7 +66,8 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       val releaseSigning = signingConfigs.getByName("release")
       if (releaseSigning.storeFile != null && releaseSigning.storePassword != null && releaseSigning.keyPassword != null) {
@@ -86,6 +94,11 @@ android {
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
+  }
+
+  lint {
+    baseline = file("lint-baseline.xml")
+    abortOnError = true
   }
 
   // The vendored extension API drags in JSON/HTML/JS/crypto jars with duplicate
@@ -120,7 +133,9 @@ android {
         "META-INF/NOTICE*",
         "META-INF/*.kotlin_module",
         "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
-        "META-INF/services/javax.annotation.processing.Processor"
+        "META-INF/services/javax.annotation.processing.Processor",
+        // Rhino ships a JSR-223 engine descriptor; javax.script is unavailable on Android.
+        "META-INF/services/javax.script.ScriptEngineFactory"
       )
     }
   }
