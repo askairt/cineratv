@@ -64,7 +64,8 @@ class AddonCatalogsTest {
             """
             {
               "metas": [
-                { "id": "tt1160419", "type": "movie", "name": "Dune", "poster": "https://example.com/dune.jpg" }
+                { "id": "tt1160419", "type": "movie", "name": "Dune", "poster": "https://example.com/dune.jpg" },
+                { "id": "tt1160419", "type": "movie", "name": "Dune (duplicate)", "poster": "https://example.com/dune2.jpg" }
               ]
             }
             """.trimIndent()
@@ -129,6 +130,7 @@ class AddonCatalogsTest {
     assertEquals("Trending Now", shelves[0].title)
     assertEquals("AIOmetadata", shelves[0].subtitle)
     assertEquals("Dune", shelves[0].items.first().title)
+    assertEquals(1, shelves[0].items.size)
 
     // Backfilled catalogsJson should preserve the required-extra flag so search-only stays skipped.
     val stored = fakeAddonDao.items.value.first()
@@ -137,6 +139,52 @@ class AddonCatalogsTest {
     assertTrue(decoded.first { it.id == "search_only" }.hasRequiredExtra)
 
     // Reset prefs so other tests stay clean.
+    HomePrefs.setReplaceCinemetaCatalogs(false)
+    HomePrefs.setShowOpenCinema(true)
+  }
+
+  @Test
+  fun `duplicate catalog definitions produce uniquely keyed shelves`() = runBlocking {
+    val baseUrl = server.url("").toString().trimEnd('/')
+    val duplicateDefs = encodeCatalogDefsJson(
+      listOf(
+        AddonCatalogDef(type = "movie", id = "trending_movies", name = "Trending Now"),
+        AddonCatalogDef(type = "movie", id = "trending_movies", name = "Trending Now (dup)")
+      )
+    )
+    val fakeAddonDao = FakeAddonDao(
+      listOf(
+        InstalledAddonEntity(
+          id = "org.aiometadata.test",
+          manifestUrl = "$baseUrl/manifest.json",
+          baseUrl = baseUrl,
+          name = "AIOmetadata",
+          description = "Test metadata addon",
+          version = "1.0.0",
+          logoUrl = null,
+          resourcesCsv = "catalog,meta",
+          typesCsv = "movie,series",
+          enabled = true,
+          catalogsJson = duplicateDefs
+        )
+      )
+    )
+    val repo = CineraRepository(
+      protocolClient = StremioProtocolClient(OkHttpClient()),
+      libraryDao = NoopLibraryDao,
+      historyDao = NoopHistoryDao,
+      addonDao = fakeAddonDao,
+      recentStreamDao = NoopRecentDao
+    )
+
+    HomePrefs.setShowAddonCatalogs(true)
+    HomePrefs.setReplaceCinemetaCatalogs(true)
+    HomePrefs.setShowOpenCinema(false)
+
+    val shelves = repo.loadHomeShelves()
+    assertEquals(1, shelves.size)
+    assertEquals(1, shelves.map { it.id }.distinct().size)
+
     HomePrefs.setReplaceCinemetaCatalogs(false)
     HomePrefs.setShowOpenCinema(true)
   }

@@ -72,6 +72,9 @@ import io.github.askairt.cineratv.model.MediaItem
 import io.github.askairt.cineratv.model.MediaType
 import io.github.askairt.cineratv.model.PlaybackRequest
 import io.github.askairt.cineratv.model.DiscoverFilters
+import io.github.askairt.cineratv.model.DiscoverSourceOption
+import io.github.askairt.cineratv.model.DiscoverSourceKind
+import io.github.askairt.cineratv.model.DiscoverSources
 import io.github.askairt.cineratv.model.DiscoverSort
 import io.github.askairt.cineratv.data.settings.KidsModePrefs
 import io.github.askairt.cineratv.ui.components.CinemaChip
@@ -262,6 +265,11 @@ fun DiscoverScreen(
 
       if (!kidsMode) {
       Box {
+        val selectedSourceOption = state.sources.firstOrNull { it.key == state.selectedSource }
+          ?: DiscoverSources.stremioOption()
+        val sourceFilters = state.sources.filter { it.kind == DiscoverSourceKind.STREMIO_ADDON }
+        val cs3Sources = state.sources.filter { it.kind == DiscoverSourceKind.CS3_PROVIDER }
+        val hasCustomSource = !DiscoverSources.isStremio(state.selectedSource)
         Surface(
           modifier = Modifier
             .height(38.dp)
@@ -272,7 +280,7 @@ fun DiscoverScreen(
           color = CinemaSurfaceHigh,
           border = BorderStroke(
             1.dp,
-            if (state.selectedProvider != null) ProjectorAmber.copy(alpha = 0.6f)
+            if (hasCustomSource) ProjectorAmber.copy(alpha = 0.6f)
             else AlabasterText.copy(alpha = 0.07f)
           )
         ) {
@@ -282,10 +290,10 @@ fun DiscoverScreen(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
           ) {
             Text(
-              text = state.selectedProvider ?: "Stremio",
+              text = selectedSourceOption.label,
               style = MaterialTheme.typography.labelSmall,
               fontFamily = JetBrainsMonoFontFamily,
-              color = if (state.selectedProvider != null) ProjectorAmber else MaterialTheme.colorScheme.onSurface,
+              color = if (hasCustomSource) ProjectorAmber else MaterialTheme.colorScheme.onSurface,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis
             )
@@ -303,16 +311,18 @@ fun DiscoverScreen(
           onDismissRequest = { providerMenuExpanded = false },
           modifier = Modifier.background(CinemaSurface)
         ) {
+          val stremioOption = DiscoverSources.stremioOption()
           DropdownMenuItem(
+            modifier = Modifier.testTag("discover_source_${DiscoverSources.STREMIO_KEY}"),
             text = {
               Text(
-                text = "Stremio (Cinemeta + OpenCinema)",
+                text = "${stremioOption.label} (${stremioOption.subtitle})",
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (state.selectedProvider == null) ProjectorAmber else MaterialTheme.colorScheme.onSurface
+                color = if (state.selectedSource == null) ProjectorAmber else MaterialTheme.colorScheme.onSurface
               )
             },
             trailingIcon = {
-              if (state.selectedProvider == null) {
+              if (state.selectedSource == null) {
                 Icon(
                   imageVector = Icons.Filled.Check,
                   contentDescription = null,
@@ -323,47 +333,41 @@ fun DiscoverScreen(
             },
             onClick = {
               providerMenuExpanded = false
-              viewModel.selectProvider(null)
+              viewModel.selectSource(null)
             }
           )
-          state.providerFilters.forEach { provider ->
-            val isSelected = state.selectedProvider == provider
-            DropdownMenuItem(
-              text = {
-                Text(
-                  text = "CS3 · $provider",
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = if (isSelected) ProjectorAmber else MaterialTheme.colorScheme.onSurface
-                )
-              },
-              trailingIcon = {
-                if (isSelected) {
-                  Icon(
-                    imageVector = Icons.Filled.Check,
-                    contentDescription = null,
-                    tint = ProjectorAmber,
-                    modifier = Modifier.size(16.dp)
-                  )
-                }
-              },
-              onClick = {
+          sourceFilters.forEach { option ->
+            DiscoverSourceMenuItem(
+              option = option,
+              isSelected = state.selectedSource == option.key,
+              onSelect = {
                 providerMenuExpanded = false
-                viewModel.selectProvider(provider)
+                viewModel.selectSource(option.key)
               }
             )
           }
-          if (state.providerFilters.isEmpty()) {
+          cs3Sources.forEach { option ->
+            DiscoverSourceMenuItem(
+              option = option,
+              isSelected = state.selectedSource == option.key,
+              onSelect = {
+                providerMenuExpanded = false
+                viewModel.selectSource(option.key)
+              }
+            )
+          }
+          if (sourceFilters.isEmpty() && cs3Sources.isEmpty()) {
             DropdownMenuItem(
               text = {
                 Text(
-                  text = "No CS3 plugins loaded — tap to refresh",
+                  text = "No Stremio add-ons or CS3 plugins loaded — tap to refresh",
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
               },
               onClick = {
                 providerMenuExpanded = false
-                viewModel.refreshProviderFilters()
+                viewModel.refreshSources()
               }
             )
           }
@@ -414,7 +418,7 @@ fun DiscoverScreen(
         }
       } else {
         items(viewModel.genres, key = { "genre_$it" }) { genre ->
-          val genreEnabled = state.selectedProvider == null
+          val genreEnabled = DiscoverSources.isStremio(state.selectedSource)
           CinemaChip(
             label = genre,
             selected = genreEnabled && state.selectedGenre == genre && state.query.isBlank(),
@@ -595,6 +599,52 @@ fun DiscoverScreen(
       }
     }
   }
+}
+
+@Composable
+private fun DiscoverSourceMenuItem(
+  option: DiscoverSourceOption,
+  isSelected: Boolean,
+  onSelect: () -> Unit
+) {
+  val prefix = when (option.kind) {
+    DiscoverSourceKind.STREMIO -> ""
+    DiscoverSourceKind.STREMIO_ADDON -> "Stremio · "
+    DiscoverSourceKind.CS3_PROVIDER -> "CS3 · "
+  }
+  val subtitle = if (option.kind == DiscoverSourceKind.CS3_PROVIDER) "" else option.subtitle
+  DropdownMenuItem(
+    modifier = Modifier.testTag("discover_source_${option.key}"),
+    text = {
+      Column {
+        Text(
+          text = "$prefix${option.label}",
+          style = MaterialTheme.typography.bodyMedium,
+          color = if (isSelected) ProjectorAmber else MaterialTheme.colorScheme.onSurface
+        )
+        if (subtitle.isNotBlank()) {
+          Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
+        }
+      }
+    },
+    trailingIcon = {
+      if (isSelected) {
+        Icon(
+          imageVector = Icons.Filled.Check,
+          contentDescription = null,
+          tint = ProjectorAmber,
+          modifier = Modifier.size(16.dp)
+        )
+      }
+    },
+    onClick = onSelect
+  )
 }
 
 @Composable

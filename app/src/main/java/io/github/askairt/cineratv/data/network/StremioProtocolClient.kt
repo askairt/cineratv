@@ -101,11 +101,15 @@ class StremioProtocolClient(
       val root = JSONObject(jsonText)
       val metas = root.optJSONArray("metas") ?: JSONArray()
       val items = mutableListOf<MediaItem>()
+      // Addons such as K-Drama Crush repeat the same meta id inside one catalog
+      // page; the Home LazyRow keys items by id, so duplicates crash composition.
+      val seenIds = HashSet<String>()
       for (i in 0 until metas.length()) {
         val m = metas.optJSONObject(i) ?: continue
         val itemId = m.optString("id")
         val title = m.optString("name")
         if (itemId.isBlank() || title.isBlank()) continue
+        if (!seenIds.add(itemId)) continue
         items.add(
           MediaItem(
             id = itemId,
@@ -118,6 +122,7 @@ class StremioProtocolClient(
             imdbRating = m.optString("imdbRating", ""),
             description = m.optString("description", ""),
             genres = parseStringList(m.optJSONArray("genres")),
+            country = parseCountry(m),
             sourceAddonBaseUrl = cleanBase
           )
         )
@@ -644,6 +649,16 @@ class StremioProtocolClient(
       value.startsWith("/") -> "https://image.tmdb.org/t/p/w185$value"
       else -> null
     }
+  }
+
+  /**
+   * Production countries from a meta object. Cinemeta sends a comma-separated
+   * string ("South Korea, United States"); some addons send an array.
+   */
+  private fun parseCountry(meta: JSONObject): String {
+    val arr = meta.optJSONArray("country")
+    if (arr != null) return parseStringList(arr).joinToString(", ")
+    return meta.optString("country", "").trim()
   }
 
   private fun parseStringList(array: JSONArray?): List<String> {

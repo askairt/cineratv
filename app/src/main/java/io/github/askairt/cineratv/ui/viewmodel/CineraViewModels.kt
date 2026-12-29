@@ -54,6 +54,9 @@ import io.github.askairt.cineratv.data.update.UpdateInfo
 import io.github.askairt.cineratv.model.AddonDirectoryItem
 import io.github.askairt.cineratv.model.CastMember
 import io.github.askairt.cineratv.model.CatalogShelf
+import io.github.askairt.cineratv.model.DiscoverFilters
+import io.github.askairt.cineratv.model.DiscoverSourceOption
+import io.github.askairt.cineratv.model.DiscoverSources
 import io.github.askairt.cineratv.model.EpisodeItem
 import io.github.askairt.cineratv.model.HomeUpNextItem
 import io.github.askairt.cineratv.model.MediaDetail
@@ -153,7 +156,9 @@ class HomeViewModel(
     refreshJob = viewModelScope.launch {
       _uiState.update { it.copy(isLoading = true, errorMessage = null) }
       try {
-        val shelves = repository.loadHomeShelves()
+        // LazyColumn item keys must be unique; guard here too in case any shelf
+        // source ever returns a duplicate id.
+        val shelves = repository.loadHomeShelves().distinctBy { it.id }
         val settings = HomePrefs.settings.value
         trendingCandidates = shelves
           .filter { it.id == "popular_movies" || it.id == "popular_series" || it.id.startsWith("addon_") }
@@ -341,8 +346,9 @@ data class DiscoverUiState(
   val selectedType: MediaType = MediaType.MOVIE,
   val query: String = "",
   val selectedGenre: String = "All",
-  val selectedProvider: String? = null,
-  val providerFilters: List<String> = emptyList(),
+  /** Selected [DiscoverSources] key; null/"stremio" means built-in Cinemeta + OpenCinema. */
+  val selectedSource: String? = null,
+  val sources: List<DiscoverSourceOption> = emptyList(),
   val isLoading: Boolean = true,
   val isLoadingMore: Boolean = false,
   val canLoadMore: Boolean = true,
@@ -357,7 +363,8 @@ class DiscoverViewModel(
 ) : ViewModel() {
   val genres = listOf(
     "All", "Kids", "Action", "Adventure", "Animation", "Comedy",
-    "Crime", "Documentary", "Drama", "Fantasy", "Horror", "Sci-Fi", "Thriller"
+    "Crime", "Documentary", "Drama", DiscoverFilters.ASIAN_DRAMA_GENRE,
+    "Fantasy", "Horror", "Sci-Fi", "Thriller"
   )
 
   private val _uiState = MutableStateFlow(DiscoverUiState())
@@ -367,7 +374,7 @@ class DiscoverViewModel(
   private var loadMoreJob: Job? = null
 
   init {
-    refreshProviderFilters()
+    refreshSources()
     loadCatalog()
   }
 
@@ -381,21 +388,26 @@ class DiscoverViewModel(
     loadCatalog()
   }
 
-  fun selectProvider(provider: String?) {
-    _uiState.update { it.copy(selectedProvider = provider) }
+  fun selectSource(source: String?) {
+    _uiState.update { it.copy(selectedSource = source?.takeIf { !DiscoverSources.isStremio(it) }) }
     loadCatalog()
   }
 
-  /** Locks Discover to the Kids category and clears any provider source. */
+  /** Kept for callers that still select a raw CloudStream provider name. */
+  fun selectProvider(provider: String?) {
+    selectSource(provider?.takeIf { it.isNotBlank() }?.let { DiscoverSources.providerKey(it) })
+  }
+
+  /** Locks Discover to the Kids category and clears any source selection. */
   fun enterKidsMode() {
     val state = _uiState.value
-    if (state.selectedGenre == "Kids" && state.selectedProvider == null) return
-    _uiState.update { it.copy(selectedGenre = "Kids", selectedProvider = null) }
+    if (state.selectedGenre == "Kids" && state.selectedSource == null) return
+    _uiState.update { it.copy(selectedGenre = "Kids", selectedSource = null) }
     loadCatalog()
   }
 
-  /** Installed CloudStream plugins can be used as a Discover filter. */
-  fun refreshProviderFilters() {
+  /** Reloads the installed Stremio addons and CloudStream (.cs3) sources. */
+  fun refreshSources() {
     viewModelScope.launch {
       runCatching {
         if (CloudStreamResolver.enabledProviders().isEmpty()) {
@@ -403,15 +415,20 @@ class DiscoverViewModel(
           CloudStreamHost.loadInstalled(appContext)
         }
       }
-      val filters = repository.providerFilters()
+      val sources = repository.discoverSources()
       _uiState.update { state ->
         state.copy(
-          providerFilters = filters,
-          selectedProvider = state.selectedProvider?.takeIf { it in filters }
+          sources = sources,
+          selectedSource = state.selectedSource?.takeIf { key ->
+            key == DiscoverSources.STREMIO_KEY || sources.any { it.key == key }
+          }
         )
       }
     }
   }
+
+  /** Kept for the old "tap to refresh" affordance. */
+  fun refreshProviderFilters() = refreshSources()
 
   fun updateQuery(query: String) {
     _uiState.update { it.copy(query = query) }
@@ -444,7 +461,7 @@ class DiscoverViewModel(
         type = state.selectedType,
         query = state.query,
         genre = state.selectedGenre.takeIf { it != "All" },
-        provider = state.selectedProvider,
+        source = state.selectedSource,
         providerPage = 1
       )
       result.onSuccess { items ->
@@ -476,14 +493,14 @@ class DiscoverViewModel(
         type = state.selectedType,
         query = state.query,
         genre = state.selectedGenre.takeIf { it != "All" },
-        provider = state.selectedProvider,
+        source = state.selectedSource,
         skip = state.items.size,
         providerPage = nextProviderPage
       )
       result.onSuccess { more ->
         _uiState.update { current ->
           if (current.selectedType != state.selectedType ||
-            current.selectedProvider != state.selectedProvider ||
+            current.selectedSource != state.selectedSource ||
             current.selectedGenre != state.selectedGenre ||
             current.query != state.query
           ) {

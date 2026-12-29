@@ -44,6 +44,8 @@ data class MediaItem(
   val imdbRating: String = "",
   val description: String = "",
   val genres: List<String> = emptyList(),
+  /** Comma-separated production countries reported by metadata addons (Cinemeta's `country`). */
+  val country: String = "",
   val sourceAddonBaseUrl: String = CINEMETA_BASE_URL,
   val isOpenCinema: Boolean = false,
   val providerName: String? = null,

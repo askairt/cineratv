@@ -17,11 +17,15 @@ import io.github.askairt.cineratv.data.provider.CloudStreamResolver
 import io.github.askairt.cineratv.data.provider.ProviderHealthStore
 import io.github.askairt.cineratv.data.settings.HomePrefs
 import io.github.askairt.cineratv.data.settings.KidsModePrefs
+import io.github.askairt.cineratv.model.AddonCatalogDef
 import io.github.askairt.cineratv.model.AddonDirectoryItem
 import io.github.askairt.cineratv.model.AddonManifest
 import io.github.askairt.cineratv.model.CINEMETA_BASE_URL
 import io.github.askairt.cineratv.model.CatalogShelf
 import io.github.askairt.cineratv.model.DiscoverFilters
+import io.github.askairt.cineratv.model.DiscoverSourceKind
+import io.github.askairt.cineratv.model.DiscoverSourceOption
+import io.github.askairt.cineratv.model.DiscoverSources
 import io.github.askairt.cineratv.model.MediaDetail
 import io.github.askairt.cineratv.model.MediaItem
 import io.github.askairt.cineratv.model.MediaType
@@ -54,7 +58,8 @@ class CineraRepository(
   private val libraryDao: LibraryDao,
   private val historyDao: WatchHistoryDao,
   private val addonDao: AddonDao,
-  private val recentStreamDao: RecentStreamDao
+  private val recentStreamDao: RecentStreamDao,
+  private val cinemetaBaseUrl: String = CINEMETA_BASE_URL
 ) {
 
   /**
@@ -68,6 +73,9 @@ class CineraRepository(
 
     /** Guide links load on the detail page, so they get their own short window. */
     const val WATCH_LINK_WINDOW_MS = 12_000L
+
+    /** Cinemeta `skip` offsets scanned for the Discover Asian Drama chip (4 x 50 top-rated dramas). */
+    val ASIAN_DRAMA_PAGE_SKIPS = listOf(0, 50, 100, 150)
 
     /** (shelf id, display label, Cinemeta genre) for the optional Home rows. */
     val HOME_GENRE_SHELVES = listOf(
@@ -270,7 +278,10 @@ class CineraRepository(
     }
     genreTasks.forEach { task -> task.await()?.let { shelves.add(it) } }
 
-    shelves
+    // Home lists shelves in a LazyColumn keyed by shelf id; a misbehaving addon
+    // can return two catalog definitions with the same type/id (or collide with
+    // a built-in shelf id), which would otherwise crash composition.
+    shelves.distinctBy { it.id }
   }
 
   /**
@@ -286,30 +297,14 @@ class CineraRepository(
     }
     if (enabled.isEmpty()) return@coroutineScope emptyList()
 
-    val candidates = mutableListOf<Pair<InstalledAddonEntity, io.github.askairt.cineratv.model.AddonCatalogDef>>()
+    val candidates = mutableListOf<Pair<InstalledAddonEntity, AddonCatalogDef>>()
     for (addon in enabled) {
       val resources = addon.resourcesCsv.split(",").map { it.trim().lowercase() }
-      var defs = decodeCatalogDefsJson(addon.catalogsJson)
-      val mayHaveCatalogs = resources.contains("catalog") || defs.isNotEmpty() || addon.catalogsJson == null
+      val storedDefs = decodeCatalogDefsJson(addon.catalogsJson)
+      val mayHaveCatalogs = resources.contains("catalog") || storedDefs.isNotEmpty() || addon.catalogsJson == null
       if (!mayHaveCatalogs) continue
 
-      if (addon.catalogsJson == null && addon.manifestUrl.isNotBlank()) {
-        val refreshed = withTimeoutOrNull(8_000L) {
-          protocolClient.fetchManifest(addon.manifestUrl).getOrNull()
-        }
-        if (refreshed != null) {
-          defs = refreshed.catalogs
-          addonDao.upsert(
-            addon.copy(
-              resourcesCsv = refreshed.resources.joinToString(","),
-              typesCsv = refreshed.types.joinToString(","),
-              catalogsJson = encodeCatalogDefsJson(refreshed.catalogs) ?: ""
-            )
-          )
-        }
-      }
-
-      defs
+      addonCatalogDefs(addon)
         .filter { !it.hasRequiredExtra }
         .forEach { def ->
           candidates.add(addon to def)
@@ -319,28 +314,91 @@ class CineraRepository(
     if (candidates.isEmpty()) return@coroutineScope emptyList()
 
     // Bound parallel addon catalog requests so Home stays snappy even with large AIOmetadata configs.
-    candidates.take(12).map { (addon, def) ->
-      async(Dispatchers.IO) {
-        val items = withTimeoutOrNull(10_000L) {
-          protocolClient.fetchCatalogByType(
-            baseUrl = addon.baseUrl,
-            typeApiValue = def.type,
-            catalogId = def.id
-          ).getOrDefault(emptyList())
-        }.orEmpty().take(24)
-        if (items.isEmpty()) {
-          null
-        } else {
-          val shelfTitle = def.name.ifBlank { def.id }
-          CatalogShelf(
-            id = "addon_${addon.id}_${def.type}_${def.id}",
-            title = shelfTitle,
-            subtitle = addon.name,
-            items = items
-          )
+    candidates
+      .distinctBy { (addon, def) -> "addon_${addon.id}_${def.type}_${def.id}" }
+      .take(12)
+      .map { (addon, def) ->
+        async(Dispatchers.IO) {
+          val items = withTimeoutOrNull(10_000L) {
+            protocolClient.fetchCatalogByType(
+              baseUrl = addon.baseUrl,
+              typeApiValue = def.type,
+              catalogId = def.id
+            ).getOrDefault(emptyList())
+          }.orEmpty().distinctBy { it.id }.take(24)
+          if (items.isEmpty()) {
+            null
+          } else {
+            val shelfTitle = def.name.ifBlank { def.id }
+            CatalogShelf(
+              id = "addon_${addon.id}_${def.type}_${def.id}",
+              title = shelfTitle,
+              subtitle = addon.name,
+              items = items
+            )
+          }
         }
+      }.awaitAll().filterNotNull().distinctBy { it.id }
+  }
+
+  /**
+   * Catalog definitions of one installed addon, backfilling `catalogsJson`
+   * from `manifest.json` for installs that predate the column.
+   */
+  private suspend fun addonCatalogDefs(addon: InstalledAddonEntity): List<AddonCatalogDef> {
+    var defs = decodeCatalogDefsJson(addon.catalogsJson)
+    if (addon.catalogsJson == null && addon.manifestUrl.isNotBlank()) {
+      val refreshed = withTimeoutOrNull(8_000L) {
+        protocolClient.fetchManifest(addon.manifestUrl).getOrNull()
       }
-    }.awaitAll().filterNotNull()
+      if (refreshed != null) {
+        defs = refreshed.catalogs
+        addonDao.upsert(
+          addon.copy(
+            resourcesCsv = refreshed.resources.joinToString(","),
+            typesCsv = refreshed.types.joinToString(","),
+            catalogsJson = encodeCatalogDefsJson(refreshed.catalogs) ?: ""
+          )
+        )
+      }
+    }
+    return defs
+  }
+
+  /**
+   * Sources for the Discover switcher: built-in Stremio (Cinemeta +
+   * OpenCinema), every enabled installed Stremio addon that exposes catalogs,
+   * and every enabled CloudStream (.cs3) provider.
+   */
+  suspend fun discoverSources(): List<DiscoverSourceOption> {
+    val options = mutableListOf(DiscoverSources.stremioOption())
+    addonDao.getEnabledAddons()
+      .filter { addon -> !addon.baseUrl.contains("v3-cinemeta.strem.io", ignoreCase = true) }
+      .forEach { addon ->
+      val defs = addonCatalogDefs(addon).filter { !it.hasRequiredExtra }
+      if (defs.isNotEmpty()) {
+        val types = defs.map { it.type.lowercase() }.distinct()
+            .map { type -> if (type == "movie") "Movies" else "Series" }
+        options.add(
+          DiscoverSourceOption(
+            key = DiscoverSources.addonKey(addon.id),
+            label = addon.name,
+            subtitle = types.joinToString(" · "),
+            kind = DiscoverSourceKind.STREMIO_ADDON
+          )
+        )
+      }
+    }
+    CloudStreamResolver.enabledProviderNames().forEach { provider ->
+      options.add(
+        DiscoverSourceOption(
+          key = DiscoverSources.providerKey(provider),
+          label = provider,
+          kind = DiscoverSourceKind.CS3_PROVIDER
+        )
+      )
+    }
+    return options
   }
 
   private suspend fun loadNewShelf(type: MediaType, year: Int): CatalogShelf? {
@@ -407,7 +465,7 @@ class CineraRepository(
     type: MediaType,
     query: String = "",
     genre: String? = null,
-    provider: String? = null,
+    source: String? = null,
     skip: Int = 0,
     providerPage: Int = 1
   ): Result<List<MediaItem>> {
@@ -415,27 +473,35 @@ class CineraRepository(
     val selectedGenre = genre?.takeIf { it.isNotBlank() && it != "All" }
     val kidsMode = KidsModePrefs.isEnabled
     val effectiveGenre = if (kidsMode) "Kids" else selectedGenre
-    val effectiveProvider = if (kidsMode) null else provider
-    if (!effectiveProvider.isNullOrBlank()) {
+    val effectiveSource = if (kidsMode) DiscoverSources.STREMIO_KEY else source
+    val addonId = DiscoverSources.addonIdOf(effectiveSource)
+    if (!kidsMode && addonId != null) {
+      return addonCatalog(type = type, addonId = addonId, query = cleanQuery, skip = skip)
+    }
+    val providerName = DiscoverSources.providerNameOf(effectiveSource)
+    if (!kidsMode && providerName != null) {
       return CloudStreamResolver.providerCatalog(
-        providerName = effectiveProvider,
+        providerName = providerName,
         query = cleanQuery,
         wantSeries = type == MediaType.SERIES,
         page = providerPage
       )
     }
+    if (effectiveGenre == DiscoverFilters.ASIAN_DRAMA_GENRE) {
+      return asianDramaCatalog(type = type, query = cleanQuery)
+    }
     if (effectiveGenre == "Kids") {
       return runCatching {
         val pageSkip = if (cleanQuery.isBlank()) skip else 0
         val family = protocolClient.fetchCatalog(
-          CINEMETA_BASE_URL,
+          cinemetaBaseUrl,
           type,
           "top",
           genre = "Family",
           skip = pageSkip
         ).getOrDefault(emptyList())
         val animation = protocolClient.fetchCatalog(
-          CINEMETA_BASE_URL,
+          cinemetaBaseUrl,
           type,
           "top",
           genre = "Animation",
@@ -456,7 +522,7 @@ class CineraRepository(
     }
 
     val remoteResult = protocolClient.fetchCatalog(
-      baseUrl = CINEMETA_BASE_URL,
+      baseUrl = cinemetaBaseUrl,
       type = type,
       catalogId = "top",
       searchQuery = cleanQuery.takeIf { it.isNotBlank() },
@@ -475,6 +541,67 @@ class CineraRepository(
     }
 
     return baseResult
+  }
+
+  /** Catalog page of an installed Stremio addon, filtered client-side by [query]. */
+  private suspend fun addonCatalog(
+    type: MediaType,
+    addonId: String,
+    query: String,
+    skip: Int
+  ): Result<List<MediaItem>> = runCatching {
+    val addon = addonDao.getEnabledAddons().firstOrNull { it.id == addonId }
+      ?: error("Addon is not installed or is disabled")
+    val def = addonCatalogDefs(addon)
+      .firstOrNull { !it.hasRequiredExtra && it.type.equals(type.apiValue, ignoreCase = true) }
+      ?: error("${addon.name} has no ${type.label} catalog")
+    val items = protocolClient.fetchCatalogByType(
+      baseUrl = addon.baseUrl,
+      typeApiValue = type.apiValue,
+      catalogId = def.id,
+      skip = skip.takeIf { it > 0 }
+    ).getOrThrow()
+    if (query.isBlank()) items else items.filter { DiscoverFilters.matchesQuery(it, query) }
+  }
+
+  /**
+   * Cinemeta has no Asian Drama genre: `genre=Asian Drama` returns an empty
+   * list. Instead scan the top-rated Drama pages and keep titles whose
+   * production country is East/Southeast Asian, dropping animation.
+   *
+   * Every page is read up front (four pages, fetched concurrently) because
+   * Asian titles are sparse (typically 0-7 per 50-item page), so a single
+   * Cinemeta page would look empty.
+   */
+  private suspend fun asianDramaCatalog(
+    type: MediaType,
+    query: String
+  ): Result<List<MediaItem>> = coroutineScope {
+    runCatching {
+      val pages = ASIAN_DRAMA_PAGE_SKIPS.map { pageSkip ->
+        async {
+          protocolClient.fetchCatalog(
+            baseUrl = cinemetaBaseUrl,
+            type = type,
+            catalogId = "imdbRating",
+            genre = "Drama",
+            skip = pageSkip
+          )
+        }
+      }.awaitAll()
+      val firstError = pages.firstNotNullOfOrNull { it.exceptionOrNull() }
+      val fetched = pages.mapNotNull { it.getOrNull() }
+      if (fetched.isEmpty() && firstError != null) throw firstError
+      val curated = fetched
+        .flatten()
+        .distinctBy { it.id }
+        .let { DiscoverFilters.filterAsianDrama(it) }
+        .filter { query.isBlank() || DiscoverFilters.matchesQuery(it, query) }
+      if (curated.isEmpty() && query.isBlank()) {
+        error("No Asian Drama titles found")
+      }
+      curated
+    }
   }
 
   fun providerFilters(): List<String> = CloudStreamResolver.enabledProviderNames()

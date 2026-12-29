@@ -4,7 +4,25 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [261229-0907] - 2026-12-29
+
+### Added
+
+- **Discover source picker is now dynamic.** The Discover dropdown reads the actual
+  installed Stremio add-ons (each add-on's catalog) and the installed CloudStream
+  providers instead of only the hardcoded "Stremio (Cinemeta + OpenCinema)" entry.
+- **Asian Drama category in Discover.** Cinemeta has no Asian Drama genre, so the
+  new chip scans the top-rated Drama pages, keeps titles whose production country is
+  East/Southeast Asian (using the Cinemeta `country` field), and drops animation.
+
 ## [261229-0356] - 2026-12-29
+
+### Fixed
+
+- **Home crash from duplicate catalog items.** Addons that repeat the same meta id
+  inside one catalog page (for example K-Drama Crush) crashed the Home LazyRow with
+  `Key "addon_..." was already used`. Catalog items are now de-duplicated by id, and
+  shelves are de-duplicated by id before rendering.
 
 ### Added
 

@@ -89,4 +89,40 @@ class DiscoverFiltersTest {
     assertFalse(DiscoverFilters.matchesQuery(items[0], "alpha beta"))
     assertTrue(DiscoverFilters.matchesQuery(items[0], "  "))
   }
+
+  @Test
+  fun `asian country detection matches multi-country strings`() {
+    assertTrue(DiscoverFilters.isAsianCountry("South Korea"))
+    assertTrue(DiscoverFilters.isAsianCountry("United States, Japan"))
+    assertTrue(DiscoverFilters.isAsianCountry("Hong Kong"))
+    assertFalse(DiscoverFilters.isAsianCountry("United States, United Kingdom"))
+    assertFalse(DiscoverFilters.isAsianCountry(""))
+  }
+
+  @Test
+  fun `asian drama filter keeps asian titles and drops animation`() {
+    val korean = MediaItem(
+      id = "k1",
+      type = MediaType.SERIES,
+      title = "Crash Landing on You",
+      country = "South Korea",
+      genres = listOf("Drama", "Romance")
+    )
+    val anime = MediaItem(
+      id = "a1",
+      type = MediaType.SERIES,
+      title = "Anime",
+      country = "Japan",
+      genres = listOf("Animation", "Drama")
+    )
+    val western = MediaItem(
+      id = "w1",
+      type = MediaType.SERIES,
+      title = "Western",
+      country = "United States",
+      genres = listOf("Drama")
+    )
+    val result = DiscoverFilters.filterAsianDrama(listOf(korean, anime, western))
+    assertEquals(listOf("k1"), result.map { it.id })
+  }
 }
