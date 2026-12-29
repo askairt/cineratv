@@ -4,6 +4,25 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [261229-0356] - 2026-12-29
+
+### Added
+
+- **Online Stremio add-on library from stremio-addons.net.** The Add-ons tab
+  now loads the community catalogue from
+  `https://stremio-addons.net/api/addon_catalog/all/stremio-addons.net.json`
+  (651 add-ons at the time of writing) with search, category and type filters,
+  paging, addon logos and one-tap install of any manifest.
+
+### Fixed
+
+- **Setup Wizard CloudStream Refresh only showed "Mega repository".** The
+  refresh now installs/loads the bundled MegaProvider first and imports the
+  community repository index (`repos-db.json`) inline via
+  `RepositoryManager.ensureCommunityRepositories()` instead of racing
+  MegaProvider's asynchronous `load()` coroutine, so community repositories and
+  the provider list appear on first run.
+
 ## [261225-1012] - 2026-12-25
 
 ### Added

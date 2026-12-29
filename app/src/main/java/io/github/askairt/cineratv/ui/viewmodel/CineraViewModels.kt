@@ -28,6 +28,8 @@ import io.github.askairt.cineratv.data.network.TriviaResolver
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import com.lagradost.cloudstream3.plugins.RepositoryManager
+import io.github.askairt.cineratv.data.provider.BundledExtensions
 import io.github.askairt.cineratv.data.provider.CloudStreamHost
 import io.github.askairt.cineratv.data.provider.CloudStreamResolver
 import io.github.askairt.cineratv.data.provider.LinkCache
@@ -995,6 +997,15 @@ data class AddonsUiState(
   val isLoadingCollection: Boolean = false,
   val curatedDirectory: List<AddonDirectoryItem> = emptyList(),
   val importedCollection: List<AddonDirectoryItem> = emptyList(),
+  // Online Stremio addon catalogue (stremio-addons.net)
+  val onlineCatalogItems: List<AddonDirectoryItem> = emptyList(),
+  val isLoadingOnlineCatalog: Boolean = false,
+  val onlineCatalogMessage: String? = null,
+  val onlineCatalogError: Boolean = false,
+  val onlineCatalogQuery: String = "",
+  val onlineCatalogCategory: String = "All",
+  val onlineCatalogType: String = "All",
+  val onlineCatalogPageSize: Int = 40,
   val statusMessage: String? = null,
   val isError: Boolean = false,
   val cacheSizeBytes: Long = 0L,
@@ -1410,6 +1421,64 @@ class AddonsAndMagnetViewModel(
           }
         }
     }
+  }
+
+  // --- Online Stremio addon catalogue (stremio-addons.net) ---
+
+  fun loadOnlineAddonCatalog(force: Boolean = false) {
+    val state = _uiState.value
+    if (state.isLoadingOnlineCatalog) return
+    if (!force && state.onlineCatalogItems.isNotEmpty()) return
+    viewModelScope.launch {
+      _uiState.update {
+        it.copy(
+          isLoadingOnlineCatalog = true,
+          onlineCatalogMessage = null,
+          onlineCatalogError = false
+        )
+      }
+      repository.loadStremioAddonsCatalog()
+        .onSuccess { items ->
+          _uiState.update {
+            it.copy(
+              isLoadingOnlineCatalog = false,
+              onlineCatalogItems = items,
+              onlineCatalogPageSize = ONLINE_CATALOG_PAGE_SIZE,
+              onlineCatalogMessage = if (items.isEmpty()) {
+                "stremio-addons.net returned no addons."
+              } else {
+                "Loaded ${items.size} addon(s) from stremio-addons.net"
+              },
+              onlineCatalogError = items.isEmpty()
+            )
+          }
+        }
+        .onFailure { err ->
+          _uiState.update {
+            it.copy(
+              isLoadingOnlineCatalog = false,
+              onlineCatalogMessage = "Could not load stremio-addons.net catalog: ${err.message ?: "Network error"}",
+              onlineCatalogError = true
+            )
+          }
+        }
+    }
+  }
+
+  fun updateOnlineCatalogQuery(value: String) {
+    _uiState.update { it.copy(onlineCatalogQuery = value, onlineCatalogPageSize = ONLINE_CATALOG_PAGE_SIZE) }
+  }
+
+  fun setOnlineCatalogCategory(category: String) {
+    _uiState.update { it.copy(onlineCatalogCategory = category, onlineCatalogPageSize = ONLINE_CATALOG_PAGE_SIZE) }
+  }
+
+  fun setOnlineCatalogType(type: String) {
+    _uiState.update { it.copy(onlineCatalogType = type, onlineCatalogPageSize = ONLINE_CATALOG_PAGE_SIZE) }
+  }
+
+  fun showMoreOnlineCatalog() {
+    _uiState.update { it.copy(onlineCatalogPageSize = it.onlineCatalogPageSize + ONLINE_CATALOG_PAGE_SIZE) }
   }
 
   fun installAllFromImportedCollection() {
@@ -1864,7 +1933,12 @@ class AddonsAndMagnetViewModel(
       _uiState.update { it.copy(isLoadingProviders = true, providerMessage = null, providerError = false) }
       runCatching {
         CloudStreamHost.boot(appContext)
-        CloudStreamHost.loadInstalled(appContext)
+        // MegaProvider only registers the community repositories from an async
+        // coroutine in load(), so first-run refreshes used to see just the
+        // prebuilt repo. Install/load the bundled plugin and import the index
+        // inline before listing anything.
+        BundledExtensions.installAndLoad(appContext)
+        RepositoryManager.ensureCommunityRepositories()
         val repos = ProviderCatalog.repositories()
         val providers = ProviderCatalog.availableProviders(appContext)
         repos to providers
@@ -2056,6 +2130,7 @@ class AddonsAndMagnetViewModel(
 
   private companion object {
     const val PAGE_SIZE = 40
+    const val ONLINE_CATALOG_PAGE_SIZE = 40
   }
 }
 

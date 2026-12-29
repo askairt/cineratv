@@ -31,8 +31,10 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
@@ -117,6 +119,12 @@ fun AddonsSettingsScreen(
       !uiState.isLoadingProviders
     ) {
       viewModel.refreshProviders()
+    }
+    if (selectedTab == AddonsTab.ADDONS &&
+      uiState.onlineCatalogItems.isEmpty() &&
+      !uiState.isLoadingOnlineCatalog
+    ) {
+      viewModel.loadOnlineAddonCatalog()
     }
   }
 
@@ -662,6 +670,186 @@ private fun androidx.compose.foundation.lazy.LazyListScope.addonsTab(
       isInstalled = installedUrls.contains(item.manifestUrl.trimEnd('/').lowercase()),
       onInstall = { viewModel.installAddon(item.manifestUrl) }
     )
+  }
+
+  val onlineQuery = uiState.onlineCatalogQuery.trim()
+  val onlineCategories = buildList {
+    add("All")
+    addAll(uiState.onlineCatalogItems.map { it.category }.distinct().sorted())
+  }
+  val onlineTypes = buildList {
+    add("All")
+    addAll(uiState.onlineCatalogItems.flatMap { it.types }.map { it.lowercase() }.distinct().sorted())
+  }
+  val filteredOnline = uiState.onlineCatalogItems.filter { item ->
+    (uiState.onlineCatalogCategory == "All" || item.category == uiState.onlineCatalogCategory) &&
+      (uiState.onlineCatalogType == "All" ||
+        item.types.any { it.equals(uiState.onlineCatalogType, ignoreCase = true) }) &&
+      (onlineQuery.isEmpty() ||
+        item.name.contains(onlineQuery, ignoreCase = true) ||
+        item.description.contains(onlineQuery, ignoreCase = true) ||
+        item.manifestUrl.contains(onlineQuery, ignoreCase = true))
+  }
+  val visibleOnline = filteredOnline.take(uiState.onlineCatalogPageSize)
+
+  item(key = "online_catalog_header") {
+    SectionHeading(
+      title = "Online Add-on Library",
+      subtitle = "Community catalogue from stremio-addons.net (${uiState.onlineCatalogItems.size} add-ons). Install any manifest directly."
+    )
+  }
+  item(key = "online_catalog_controls") {
+    OnlineCatalogControls(
+      uiState = uiState,
+      categories = onlineCategories,
+      types = onlineTypes,
+      totalCount = uiState.onlineCatalogItems.size,
+      matchedCount = filteredOnline.size,
+      onLoad = { viewModel.loadOnlineAddonCatalog(force = true) },
+      onQueryChange = viewModel::updateOnlineCatalogQuery,
+      onCategorySelected = viewModel::setOnlineCatalogCategory,
+      onTypeSelected = viewModel::setOnlineCatalogType
+    )
+  }
+  if (uiState.isLoadingOnlineCatalog && uiState.onlineCatalogItems.isEmpty()) {
+    item(key = "online_catalog_loading") {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .widthIn(max = 900.dp)
+          .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+      ) {
+        CircularProgressIndicator(
+          color = ProjectorAmber,
+          modifier = Modifier.size(22.dp),
+          strokeWidth = 2.dp
+        )
+        Text(
+          text = "Loading stremio-addons.net catalog...",
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+      }
+    }
+  }
+  if (uiState.onlineCatalogMessage != null) {
+    item(key = "online_catalog_status") {
+      StatusLine(uiState.onlineCatalogMessage, uiState.onlineCatalogError)
+    }
+  }
+  if (uiState.onlineCatalogItems.isNotEmpty() && visibleOnline.isEmpty()) {
+    item(key = "online_catalog_empty") {
+      EmptyPanel("No add-ons match the current filter.")
+    }
+  }
+  items(visibleOnline, key = { "online_${it.manifestUrl}" }) { item ->
+    AddonDirectoryRow(
+      item = item,
+      isInstalled = installedUrls.contains(item.manifestUrl.trimEnd('/').lowercase()),
+      onInstall = { viewModel.installAddon(item.manifestUrl) }
+    )
+  }
+  if (visibleOnline.size < filteredOnline.size) {
+    item(key = "online_catalog_show_more") {
+      TvActionButton(
+        label = "Show more (${filteredOnline.size - visibleOnline.size} left)",
+        icon = Icons.Filled.ExpandMore,
+        onClick = viewModel::showMoreOnlineCatalog,
+        primary = false,
+        tag = "online_catalog_show_more"
+      )
+    }
+  }
+}
+
+@Composable
+internal fun OnlineCatalogControls(
+  uiState: AddonsUiState,
+  categories: List<String>,
+  types: List<String>,
+  totalCount: Int,
+  matchedCount: Int,
+  onLoad: () -> Unit,
+  onQueryChange: (String) -> Unit,
+  onCategorySelected: (String) -> Unit,
+  onTypeSelected: (String) -> Unit
+) {
+  HubPanel(tag = "online_catalog_controls") {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+      OutlinedTextField(
+        value = uiState.onlineCatalogQuery,
+        onValueChange = onQueryChange,
+        placeholder = { Text("Search stremio-addons.net library") },
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = ProjectorAmber) },
+        singleLine = true,
+        shape = RoundedCornerShape(12.dp),
+        colors = addonFieldColors(),
+        modifier = Modifier
+          .weight(1f)
+          .testTag("online_catalog_search")
+      )
+      if (uiState.isLoadingOnlineCatalog) {
+        CircularProgressIndicator(
+          color = ProjectorAmber,
+          modifier = Modifier.size(28.dp),
+          strokeWidth = 3.dp
+        )
+      } else {
+        TvActionButton(
+          label = if (uiState.onlineCatalogItems.isEmpty()) "Load Catalog" else "Refresh Catalog",
+          icon = Icons.Filled.CloudDownload,
+          onClick = onLoad,
+          tag = "online_catalog_load"
+        )
+      }
+    }
+    if (totalCount > 0) {
+      Text(
+        text = if (uiState.onlineCatalogQuery.isBlank() && uiState.onlineCatalogCategory == "All") {
+          "$totalCount add-ons available"
+        } else {
+          "$matchedCount of $totalCount add-ons match"
+        },
+        style = MaterialTheme.typography.labelSmall,
+        fontFamily = JetBrainsMonoFontFamily,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+      )
+    }
+    if (totalCount > 0) {
+      LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(categories, key = { "online_cat_$it" }) { category ->
+          CinemaChip(
+            label = category,
+            selected = uiState.onlineCatalogCategory == category,
+            onClick = { onCategorySelected(category) },
+            tag = "online_catalog_category_${category.lowercase()}",
+            compact = true
+          )
+        }
+      }
+      if (types.size > 1) {
+        LazyRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier.testTag("online_catalog_type_row")
+        ) {
+          items(types, key = { "online_type_$it" }) { type ->
+            CinemaChip(
+              label = if (type == "All") "All types" else type.replaceFirstChar { it.uppercase() },
+              selected = uiState.onlineCatalogType == type,
+              onClick = { onTypeSelected(type) },
+              tag = "online_catalog_type_${type.lowercase()}",
+              compact = true
+            )
+          }
+        }
+      }
+    }
   }
 }
 

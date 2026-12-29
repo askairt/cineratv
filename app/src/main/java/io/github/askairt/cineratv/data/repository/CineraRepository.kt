@@ -963,6 +963,13 @@ class CineraRepository(
   fun parseAddonCollectionJson(rawJson: String): Result<List<AddonDirectoryItem>> =
     protocolClient.parseAddonCollectionJson(rawJson)
 
+  /** Full online addon library from stremio-addons.net. */
+  suspend fun loadStremioAddonsCatalog(): Result<List<AddonDirectoryItem>> =
+    protocolClient.fetchStremioAddonsCatalog()
+
+  fun parseStremioAddonsCatalog(rawJson: String): Result<List<AddonDirectoryItem>> =
+    protocolClient.parseStremioAddonsCatalog(rawJson)
+
   fun exportInstalledAddonsJson(addons: List<InstalledAddonEntity>): String {
     val root = org.json.JSONObject()
     root.put("name", "Cinera TV Exported Addons")

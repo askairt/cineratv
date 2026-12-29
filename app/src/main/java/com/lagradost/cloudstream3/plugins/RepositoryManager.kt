@@ -3,7 +3,17 @@ package com.lagradost.cloudstream3.plugins
 import android.content.Context
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.ui.settings.extensions.RepositoryData
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Repository registry. Provides the same surface CloudStream extensions expect:
@@ -11,6 +21,23 @@ import kotlinx.serialization.json.Json
  */
 object RepositoryManager {
     const val ONLINE_PLUGINS_FOLDER = "Extensions"
+
+    /**
+     * The community repository index that MegaProvider reads at startup. Fetching
+     * it here lets the host populate the repo list deterministically instead of
+     * racing MegaProvider's fire-and-forget coroutine.
+     */
+    const val COMMUNITY_REPOS_DB_URL =
+        "https://raw.githubusercontent.com/recloudstream/cs-repos/master/repos-db.json"
+
+    private val lock = Any()
+    private val communityImportMutex = Mutex()
+
+    @Volatile
+    private var communityImported = false
+
+    /** Per-repo metadata timeout while importing the community index. */
+    private const val REPO_METADATA_TIMEOUT_MS = 8_000L
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -38,6 +65,8 @@ object RepositoryManager {
 
     fun init(ctx: Context) {
         context = ctx.applicationContext
+        // A new application context is a new process/store lifetime.
+        communityImported = false
     }
 
     /** Rewrites raw GitHub URLs through jsDelivr (works where raw is blocked). */
@@ -126,7 +155,7 @@ object RepositoryManager {
     }
 
     private fun prefs() = context!!.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    private fun readStored(): List<RepositoryData> {
+    private fun readStored(): List<RepositoryData> = synchronized(lock) {
         val raw = prefs().getString(KEY_REPOS, null) ?: return emptyList()
         return runCatching {
             json.decodeFromString<List<RepositoryData>>(raw)
@@ -134,7 +163,9 @@ object RepositoryManager {
     }
 
     private fun writeStored(list: List<RepositoryData>) {
-        prefs().edit().putString(KEY_REPOS, json.encodeToString(list)).apply()
+        synchronized(lock) {
+            prefs().edit().putString(KEY_REPOS, json.encodeToString(list)).apply()
+        }
     }
 
     /** Stored + prebuilt repositories, de-duplicated by URL. */
@@ -151,10 +182,105 @@ object RepositoryManager {
 
     suspend fun addRepository(data: RepositoryData) {
         if (data.url.isBlank()) return
-        val current = readStored().toMutableList()
-        val index = current.indexOfFirst { it.url == data.url }
-        if (index == -1) current.add(data) else current[index] = data
-        writeStored(current)
+        synchronized(lock) {
+            val current = readStored().toMutableList()
+            val index = current.indexOfFirst { it.url == data.url }
+            if (index == -1) current.add(data) else current[index] = data
+            writeStored(current)
+        }
+    }
+
+    /**
+     * Parses the CloudStream community repository index (`repos-db.json`): a JSON
+     * array whose entries are either a bare URL string or an object with `url` (plus
+     * `verified`). Non-http entries and duplicates are dropped.
+     */
+    fun parseCommunityRepoUrls(rawJson: String): Result<List<String>> = runCatching {
+        val trimmed = rawJson.trim()
+        if (trimmed.isBlank()) error("Repository index is empty.")
+        val array: JSONArray = if (trimmed.startsWith("[")) {
+            JSONArray(trimmed)
+        } else {
+            val root = JSONObject(trimmed)
+            root.optJSONArray("repositories")
+                ?: root.optJSONArray("repos")
+                ?: root.optJSONArray("addons")
+                ?: error("Expected a repository array.")
+        }
+        buildList {
+            for (i in 0 until array.length()) {
+                val entry = array.opt(i)
+                val url = when (entry) {
+                    is String -> entry.trim()
+                    is JSONObject -> entry.optString("url").trim()
+                    else -> ""
+                }
+                if (url.startsWith("http://", ignoreCase = true) ||
+                    url.startsWith("https://", ignoreCase = true)
+                ) {
+                    add(url)
+                }
+            }
+        }.distinct()
+    }
+
+    suspend fun fetchCommunityRepoUrls(
+        dbUrl: String = COMMUNITY_REPOS_DB_URL
+    ): Result<List<String>> = runCatching {
+        val body = getText(dbUrl) ?: error("Could not reach $dbUrl")
+        parseCommunityRepoUrls(body).getOrThrow()
+    }
+
+    /**
+     * Imports the community repository index into the repository store before the
+     * caller lists repositories.
+     *
+     * MegaProvider does the same thing from its `load()`, but in a fire-and-forget
+     * coroutine, so first-run callers (the Setup Wizard in particular) raced it and
+     * only ever saw the prebuilt "Mega repository". Running the import inline here,
+     * serialised by a mutex and guarded by [communityImported], makes the list
+     * deterministic. Returns the number of newly added repositories.
+     */
+    suspend fun ensureCommunityRepositories(
+        dbUrl: String = COMMUNITY_REPOS_DB_URL,
+        force: Boolean = false
+    ): Int = withContext(Dispatchers.IO) {
+        communityImportMutex.withLock {
+            if (communityImported && !force) return@withLock 0
+            val urls = fetchCommunityRepoUrls(dbUrl).getOrNull().orEmpty()
+            if (urls.isEmpty()) return@withLock 0
+            val known = getRepositories().map { it.url }.toSet()
+            val missing = urls.filterNot { it in known }
+            val metadata = coroutineScope {
+                missing.map { url ->
+                    async {
+                        val repo = runCatching {
+                            withTimeoutOrNull(REPO_METADATA_TIMEOUT_MS) { parseRepository(url) }
+                        }.getOrNull()
+                        Triple(url, repo?.name?.takeIf { it.isNotBlank() }, repo)
+                    }
+                }.awaitAll()
+            }
+            var added = 0
+            for ((url, name, repo) in metadata) {
+                addRepository(
+                    RepositoryData(
+                        iconUrl = repo?.iconUrl,
+                        name = name ?: "No name",
+                        url = url,
+                        description = repo?.description
+                    )
+                )
+                added++
+            }
+            communityImported = true
+            added
+        }
+    }
+
+    /** Test hook: forget the in-memory "already imported" flag. */
+    internal fun resetCommunityImportStateForTest() {
+        communityImported = false
     }
 
     suspend fun parseRepository(url: String): Repository? {

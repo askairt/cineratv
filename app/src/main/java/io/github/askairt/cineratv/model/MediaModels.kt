@@ -203,7 +203,8 @@ data class AddonDirectoryItem(
   val manifestUrl: String,
   val description: String = "",
   val category: String = "Collection",
-  val types: List<String> = emptyList()
+  val types: List<String> = emptyList(),
+  val logoUrl: String? = null
 )
 
 data class CatalogShelf(

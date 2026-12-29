@@ -24,7 +24,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class StremioProtocolClient(
-  private val okHttpClient: OkHttpClient = defaultClient()
+  private val okHttpClient: OkHttpClient = defaultClient(),
+  private val stremioAddonsCatalogUrl: String = STREMIO_ADDONS_CATALOG_URL
 ) {
 
   suspend fun fetchManifest(rawUrl: String): Result<AddonManifest> = withContext(Dispatchers.IO) {
@@ -375,6 +376,98 @@ class StremioProtocolClient(
     items.distinctBy { it.manifestUrl }
   }
 
+  /**
+   * Fetches the community addon catalogue published by stremio-addons.net.
+   * The endpoint is a single static JSON document with every listed addon,
+   * so the whole library is loaded once and filtered locally.
+   */
+  suspend fun fetchStremioAddonsCatalog(
+    catalogUrl: String = stremioAddonsCatalogUrl
+  ): Result<List<AddonDirectoryItem>> = withContext(Dispatchers.IO) {
+    runCatching {
+      parseStremioAddonsCatalog(executeGet(catalogUrl)).getOrThrow()
+    }
+  }
+
+  /**
+   * Parses the stremio-addons.net catalogue format:
+   * `{ "addons": [ { "transportUrl": "https://.../manifest.json",
+   * "manifest": { "id", "name", "description", "logo", "types", "resources" }, "transportName": "http" } ] }`
+   *
+   * Entries can also be plain strings or a top-level array, which keeps the
+   * parser tolerant of older/newer catalogue snapshots. Only `http(s)`
+   * transport URLs are accepted; an addon without a manifest URL is skipped.
+   */
+  fun parseStremioAddonsCatalog(rawJson: String): Result<List<AddonDirectoryItem>> = runCatching {
+    val trimmed = rawJson.trim()
+    if (trimmed.isBlank()) throw IOException("Addon catalogue is empty.")
+
+    val addonsArray: JSONArray = if (trimmed.startsWith("[")) {
+      JSONArray(trimmed)
+    } else {
+      val root = JSONObject(trimmed)
+      root.optJSONArray("addons")
+        ?: root.optJSONArray("items")
+        ?: throw IOException("Expected an 'addons' array in the catalogue.")
+    }
+
+    val items = mutableListOf<AddonDirectoryItem>()
+    for (i in 0 until addonsArray.length()) {
+      val entry = addonsArray.opt(i) ?: continue
+      val manifest: JSONObject?
+      val rawUrl: String
+      when (entry) {
+        is String -> {
+          manifest = null
+          rawUrl = entry.trim()
+        }
+        is JSONObject -> {
+          manifest = entry.optJSONObject("manifest")
+          rawUrl = entry.optString("transportUrl")
+            .ifBlank { entry.optString("manifestUrl") }
+            .ifBlank { entry.optString("url") }
+            .trim()
+        }
+        else -> continue
+      }
+      if (!rawUrl.startsWith("http://", ignoreCase = true) &&
+        !rawUrl.startsWith("https://", ignoreCase = true)
+      ) {
+        continue
+      }
+      val manifestUrl = normalizeManifestUrl(rawUrl)
+      val types = parseStringList(manifest?.optJSONArray("types"))
+      val resources = parseResources(manifest?.optJSONArray("resources"))
+      val name = manifest?.optString("name")?.trim().orEmpty()
+        .ifBlank { manifestUrl.removePrefix("https://").removePrefix("http://").substringBefore("/") }
+      val description = manifest?.optString("description")?.trim().orEmpty()
+      val logo = manifest?.optString("logo")?.trim()?.takeIf { it.isNotBlank() }
+      items.add(
+        AddonDirectoryItem(
+          name = name,
+          manifestUrl = manifestUrl,
+          description = description.ifBlank { "Community addon listed on stremio-addons.net." },
+          category = stremioAddonCategory(resources),
+          types = types,
+          logoUrl = logo
+        )
+      )
+    }
+
+    items
+      .filter { it.name.isNotBlank() && it.manifestUrl.isNotBlank() }
+      .distinctBy { it.manifestUrl }
+  }
+
+  /** Category bucket for a catalogue entry, based on the resources it serves. */
+  private fun stremioAddonCategory(resources: List<String>): String = when {
+    resources.any { it.equals("stream", ignoreCase = true) } -> "Streams"
+    resources.any { it.equals("subtitles", ignoreCase = true) } -> "Subtitles"
+    resources.any { it.equals("catalog", ignoreCase = true) } -> "Catalogs"
+    resources.any { it.equals("meta", ignoreCase = true) } -> "Metadata"
+    else -> "Other"
+  }
+
   private fun resolveLanguageDisplayName(code: String): String {
     val mapped = when (code.lowercase()) {
       "eng", "en" -> "English"
@@ -653,6 +746,13 @@ class StremioProtocolClient(
   }
 
   companion object {
+    /** Public JSON feed behind https://stremio-addons.net/ (all listed addons). */
+    const val STREMIO_ADDONS_CATALOG_URL =
+      "https://stremio-addons.net/api/addon_catalog/all/stremio-addons.net.json"
+
+    /** Human-facing directory page for the same catalogue. */
+    const val STREMIO_ADDONS_SITE_URL = "https://stremio-addons.net/"
+
     fun defaultClient(): OkHttpClient = TlsSupport.applyTo(
       OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
