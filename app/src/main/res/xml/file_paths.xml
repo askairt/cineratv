@@ -4,4 +4,6 @@
          devices without external storage) so the installer can read them through FileProvider. -->
     <external-files-path name="updates_external" path="updates/" />
     <files-path name="updates_internal" path="updates/" />
+    <external-files-path name="reports_external" path="reports/" />
+    <files-path name="reports_internal" path="reports/" />
 </paths>

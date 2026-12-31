@@ -1055,6 +1055,8 @@ data class AddonsUiState(
   val isCheckingUpdate: Boolean = false,
   val updateInfo: UpdateInfo? = null,
   val updateAvailable: Boolean = false,
+  val updateForced: Boolean = false,
+  val showUpdateDialog: Boolean = false,
   val isDownloadingUpdate: Boolean = false,
   val updateBytesDone: Long = 0L,
   val updateBytesTotal: Long = 0L,
@@ -1787,6 +1789,25 @@ class AddonsAndMagnetViewModel(
   private var downloadedUpdateFile: java.io.File? = null
   private var updateChecked = false
 
+  private fun updatePrefs() =
+    appContext.getSharedPreferences("cinera_prefs", android.content.Context.MODE_PRIVATE)
+
+  private fun isUpdateSnoozed(version: String): Boolean {
+    val prefs = updatePrefs()
+    val snoozedVersion = prefs.getString(KEY_DEFERRED_UPDATE_VERSION, null) ?: return false
+    if (snoozedVersion != version) return false
+    val snoozedAt = prefs.getLong(KEY_DEFERRED_UPDATE_AT, 0L)
+    val elapsed = System.currentTimeMillis() - snoozedAt
+    return elapsed in 0L until UPDATE_SNOOZE_MS
+  }
+
+  private fun snoozeUpdate(version: String) {
+    updatePrefs().edit()
+      .putString(KEY_DEFERRED_UPDATE_VERSION, version)
+      .putLong(KEY_DEFERRED_UPDATE_AT, System.currentTimeMillis())
+      .apply()
+  }
+
   /** Checks GitHub for a newer release. Runs without a message when [manual] is false. */
   fun checkForUpdates(manual: Boolean = true) {
     val state = _uiState.value
@@ -1803,11 +1824,15 @@ class AddonsAndMagnetViewModel(
         .onSuccess { info ->
           updateChecked = true
           val available = AppUpdateParser.isNewer(info.version, BuildConfig.VERSION_NAME)
+          val forced = AppUpdateParser.isForced(info, BuildConfig.VERSION_NAME)
+          val showPopup = available && (forced || (!manual && !isUpdateSnoozed(info.version)))
           _uiState.update {
             it.copy(
               isCheckingUpdate = false,
               updateInfo = info,
               updateAvailable = available,
+              updateForced = forced,
+              showUpdateDialog = showPopup,
               updateReadyToInstall = false,
               updateBytesDone = 0L,
               updateBytesTotal = info.apkSizeBytes,
@@ -1830,6 +1855,14 @@ class AddonsAndMagnetViewModel(
           }
         }
     }
+  }
+
+  /** Dismisses an optional update prompt and snoozes it for 24 hours. */
+  fun dismissUpdateDialog() {
+    val state = _uiState.value
+    if (state.updateForced || state.isDownloadingUpdate) return
+    state.updateInfo?.let { snoozeUpdate(it.version) }
+    _uiState.update { it.copy(showUpdateDialog = false) }
   }
 
   /** Auto check when Settings opens; only runs until the first successful check. */
@@ -2148,6 +2181,9 @@ class AddonsAndMagnetViewModel(
   private companion object {
     const val PAGE_SIZE = 40
     const val ONLINE_CATALOG_PAGE_SIZE = 40
+    const val KEY_DEFERRED_UPDATE_VERSION = "deferred_update_version"
+    const val KEY_DEFERRED_UPDATE_AT = "deferred_update_at_ms"
+    const val UPDATE_SNOOZE_MS = 24L * 60L * 60L * 1000L
   }
 }
 

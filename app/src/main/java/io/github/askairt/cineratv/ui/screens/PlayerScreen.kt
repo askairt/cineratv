@@ -94,6 +94,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -201,6 +202,7 @@ fun PlayerScreen(
   val watchedEpisodeIds by viewModel.watchedEpisodeIds.collectAsStateWithLifecycle()
 
   val rootFocusRequester = remember { FocusRequester() }
+  val playPauseFocusRequester = remember { FocusRequester() }
   val activity = context.findActivity()
   var showControls by remember { mutableStateOf(true) }
   var showSubtitlePicker by remember { mutableStateOf(false) }
@@ -950,6 +952,28 @@ fun PlayerScreen(
     }
   }
 
+  var isBufferingCancelFocused by remember { mutableStateOf(false) }
+  val magnetWaiting = uiState.isMagnetPlayback && uiState.resolvedStreamUrl == null
+  val directInitialBuffering =
+    !uiState.isMagnetPlayback &&
+      playerError == null &&
+      (uiState.resolvedStreamUrl == null || !directBufferReady || (!hasRenderedFirstFrame && !directOverlayReleased))
+  val showLogoBuffering = (magnetWaiting || directInitialBuffering) && !inPip
+
+  LaunchedEffect(showControls, anyModalOpen, inPip, showLogoBuffering, playerError) {
+    if (showLogoBuffering && !anyModalOpen && !inPip) {
+      isBufferingCancelFocused = false
+      runCatching { rootFocusRequester.requestFocus() }
+    } else if (!anyModalOpen && !inPip && !showLogoBuffering && playerError == null) {
+      if (showControls) {
+        delay(60L)
+        runCatching { playPauseFocusRequester.requestFocus() }
+      } else {
+        runCatching { rootFocusRequester.requestFocus() }
+      }
+    }
+  }
+
   Box(
     modifier = modifier
       .fillMaxSize()
@@ -959,6 +983,14 @@ fun PlayerScreen(
       .onPreviewKeyEvent { keyEvent ->
         if (anyModalOpen) return@onPreviewKeyEvent false
         if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        if (showLogoBuffering) {
+          return@onPreviewKeyEvent when (keyEvent.nativeKeyEvent.keyCode) {
+            AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+            AndroidKeyEvent.KEYCODE_ENTER,
+            AndroidKeyEvent.KEYCODE_NUMPAD_ENTER -> !isBufferingCancelFocused
+            else -> false
+          }
+        }
         when (keyEvent.nativeKeyEvent.keyCode) {
           AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
           AndroidKeyEvent.KEYCODE_SPACE -> {
@@ -966,7 +998,8 @@ fun PlayerScreen(
             true
           }
           AndroidKeyEvent.KEYCODE_DPAD_CENTER,
-          AndroidKeyEvent.KEYCODE_ENTER -> {
+          AndroidKeyEvent.KEYCODE_ENTER,
+          AndroidKeyEvent.KEYCODE_NUMPAD_ENTER -> {
             if (!showControls) {
               togglePlayPause()
               true
@@ -1035,12 +1068,6 @@ fun PlayerScreen(
     )
 
     // 2. Logo-Fill Buffering Overlay (shown during initial torrent AND CloudStream / Direct HTTP buffering)
-    val magnetWaiting = uiState.isMagnetPlayback && uiState.resolvedStreamUrl == null
-    val directInitialBuffering =
-      !uiState.isMagnetPlayback &&
-        playerError == null &&
-        (uiState.resolvedStreamUrl == null || !directBufferReady || (!hasRenderedFirstFrame && !directOverlayReleased))
-    val showLogoBuffering = (magnetWaiting || directInitialBuffering) && !inPip
     if (showLogoBuffering) {
       LogoFillBufferingOverlay(
         title = uiState.request?.title ?: if (uiState.isMagnetPlayback) "Magnet Stream" else "Loading Stream",
@@ -1053,7 +1080,8 @@ fun PlayerScreen(
         directBufferedAheadMs = directBufferedAheadMs,
         directBufferTargetMs = directBufferTargetMs,
         showBufferInfo = playerSettings.showBufferInfo,
-        onCancel = exitPlayer
+        onCancel = exitPlayer,
+        onCancelFocusChanged = { isBufferingCancelFocused = it }
       )
     } else if (playerError != null) {
       // 3. Playback Error Card
@@ -1278,7 +1306,8 @@ fun PlayerScreen(
               PlayerPrefs.setDecoderMode(mode)
               Toast.makeText(context, "Decoder: ${mode.label}", Toast.LENGTH_SHORT).show()
             }
-          }
+          },
+          playPauseFocusRequester = playPauseFocusRequester
         )
       }
 
@@ -1622,7 +1651,8 @@ private fun LogoFillBufferingOverlay(
   directBufferedAheadMs: Long = 0L,
   directBufferTargetMs: Long = DIRECT_BUFFER_FALLBACK_MS,
   showBufferInfo: Boolean = true,
-  onCancel: () -> Unit
+  onCancel: () -> Unit,
+  onCancelFocusChanged: (Boolean) -> Unit = {}
 ) {
   var logoLoadFailed by remember(logoUrl) { mutableStateOf(false) }
 
@@ -1834,7 +1864,8 @@ private fun LogoFillBufferingOverlay(
         icon = Icons.Filled.Close,
         onClick = onCancel,
         primary = false,
-        tag = "magnet_cancel_button"
+        tag = "magnet_cancel_button",
+        modifier = Modifier.onFocusChanged { onCancelFocusChanged(it.hasFocus) }
       )
     }
   }

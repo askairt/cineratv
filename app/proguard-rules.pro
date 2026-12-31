@@ -37,11 +37,13 @@
 -keep class kotlinx.coroutines.** { *; }
 -keep class kotlinx.serialization.** { *; }
 -keep class com.fasterxml.jackson.** { *; }
+-keep class com.google.gson.** { *; }
 -keep class org.mozilla.javascript.** { *; }
 -keep class org.jsoup.** { *; }
 -keep class okhttp3.** { *; }
 -keep class okio.** { *; }
 -dontwarn com.fasterxml.jackson.**
+-dontwarn com.google.gson.**
 -dontwarn org.mozilla.javascript.**
 -dontwarn org.jsoup.**
 -dontwarn javax.script.**

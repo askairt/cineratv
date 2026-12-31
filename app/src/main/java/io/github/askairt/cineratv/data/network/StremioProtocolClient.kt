@@ -138,7 +138,7 @@ class StremioProtocolClient(
   ): Result<MediaDetail> = withContext(Dispatchers.IO) {
     runCatching {
       val cleanBase = baseUrl.trimEnd('/')
-      val encodedId = URLEncoder.encode(id, "UTF-8")
+      val encodedId = URLEncoder.encode(id, "UTF-8").replace("+", "%20").replace("%3A", ":")
       val url = "$cleanBase/meta/${type.apiValue}/$encodedId.json"
       val jsonText = executeGet(url)
       val root = JSONObject(jsonText)

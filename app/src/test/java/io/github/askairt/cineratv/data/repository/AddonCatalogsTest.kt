@@ -13,6 +13,8 @@ import io.github.askairt.cineratv.data.local.encodeCatalogDefsJson
 import io.github.askairt.cineratv.data.network.StremioProtocolClient
 import io.github.askairt.cineratv.data.settings.HomePrefs
 import io.github.askairt.cineratv.model.AddonCatalogDef
+import io.github.askairt.cineratv.model.DiscoverSources
+import io.github.askairt.cineratv.model.MediaType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -24,6 +26,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -187,6 +190,179 @@ class AddonCatalogsTest {
 
     HomePrefs.setReplaceCinemetaCatalogs(false)
     HomePrefs.setShowOpenCinema(true)
+  }
+
+  @Test
+  fun `loadDetail routes non-IMDb catalog item id to source addon instead of Cinemeta`() = runBlocking {
+    val cncId = "cnc:UGxheUZ5SG==test"
+    val encodedCncId = "cnc:UGxheUZ5SG%3D%3Dtest"
+    val cinemetaRequests = mutableListOf<String>()
+    val addonRequests = mutableListOf<String>()
+
+    val cinemetaServer = MockWebServer()
+    cinemetaServer.dispatcher = object : Dispatcher() {
+      override fun dispatch(request: RecordedRequest): MockResponse {
+        cinemetaRequests.add(request.path.orEmpty())
+        return MockResponse().setResponseCode(404)
+      }
+    }
+    val addonServer = MockWebServer()
+    addonServer.dispatcher = object : Dispatcher() {
+      override fun dispatch(request: RecordedRequest): MockResponse {
+        val path = request.path.orEmpty()
+        addonRequests.add(path)
+        return when {
+          path == "/catalog/movie/cs_latest.json" -> MockResponse().setBody(
+            """
+            {
+              "metas": [
+                { "id": "$cncId", "type": "movie", "name": "CloudStream Movie" }
+              ]
+            }
+            """.trimIndent()
+          )
+          path == "/meta/movie/$encodedCncId.json" -> MockResponse().setBody(
+            """
+            {
+              "meta": {
+                "id": "$cncId",
+                "type": "movie",
+                "name": "CloudStream Movie",
+                "description": "Resolved from addon meta"
+              }
+            }
+            """.trimIndent()
+          )
+          else -> MockResponse().setResponseCode(404)
+        }
+      }
+    }
+
+    cinemetaServer.start()
+    addonServer.start()
+    try {
+      val cinemetaUrl = cinemetaServer.url("").toString().trimEnd('/')
+      val addonUrl = addonServer.url("").toString().trimEnd('/')
+      val defs = encodeCatalogDefsJson(
+        listOf(AddonCatalogDef(type = "movie", id = "cs_latest", name = "Latest"))
+      )
+      val fakeAddonDao = FakeAddonDao(
+        listOf(
+          InstalledAddonEntity(
+            id = "org.cloudstream.bridge",
+            manifestUrl = "$addonUrl/manifest.json",
+            baseUrl = addonUrl,
+            name = "CS Bridge",
+            description = "Catalog + Meta",
+            version = "1.0.0",
+            logoUrl = null,
+            resourcesCsv = "catalog,meta,stream",
+            typesCsv = "movie,series",
+            enabled = true,
+            catalogsJson = defs
+          )
+        )
+      )
+      val repo = CineraRepository(
+        protocolClient = StremioProtocolClient(OkHttpClient()),
+        libraryDao = NoopLibraryDao,
+        historyDao = NoopHistoryDao,
+        addonDao = fakeAddonDao,
+        recentStreamDao = NoopRecentDao,
+        cinemetaBaseUrl = cinemetaUrl
+      )
+
+      val catalog = repo.discoverCatalog(
+        type = MediaType.MOVIE,
+        source = DiscoverSources.addonKey("org.cloudstream.bridge")
+      ).getOrThrow()
+      assertEquals(1, catalog.size)
+
+      val detail = repo.loadDetail(MediaType.MOVIE, cncId).getOrThrow()
+      assertEquals("CloudStream Movie", detail.title)
+      assertEquals("Resolved from addon meta", detail.description)
+      assertTrue(addonRequests.contains("/meta/movie/$encodedCncId.json"))
+      assertFalse(cinemetaRequests.any { it.startsWith("/meta/") })
+    } finally {
+      cinemetaServer.shutdown()
+      addonServer.shutdown()
+    }
+  }
+
+  @Test
+  fun `loadDetail resolves non-IMDb id via enabled meta addons even with cold catalog cache`() = runBlocking {
+    val cncId = "cnc:Q29sZENhY2hl=="
+    val encodedCncId = "cnc:Q29sZENhY2hl%3D%3D"
+    val cinemetaRequests = mutableListOf<String>()
+
+    val cinemetaServer = MockWebServer()
+    cinemetaServer.dispatcher = object : Dispatcher() {
+      override fun dispatch(request: RecordedRequest): MockResponse {
+        cinemetaRequests.add(request.path.orEmpty())
+        return MockResponse().setResponseCode(404)
+      }
+    }
+    val addonServer = MockWebServer()
+    addonServer.dispatcher = object : Dispatcher() {
+      override fun dispatch(request: RecordedRequest): MockResponse {
+        val path = request.path.orEmpty()
+        return if (path == "/meta/movie/$encodedCncId.json") {
+          MockResponse().setBody(
+            """
+            {
+              "meta": {
+                "id": "$cncId",
+                "type": "movie",
+                "name": "Cold Cache Title",
+                "description": "Loaded directly from meta addon"
+              }
+            }
+            """.trimIndent()
+          )
+        } else {
+          MockResponse().setResponseCode(404)
+        }
+      }
+    }
+
+    cinemetaServer.start()
+    addonServer.start()
+    try {
+      val cinemetaUrl = cinemetaServer.url("").toString().trimEnd('/')
+      val addonUrl = addonServer.url("").toString().trimEnd('/')
+      val fakeAddonDao = FakeAddonDao(
+        listOf(
+          InstalledAddonEntity(
+            id = "org.cloudstream.bridge",
+            manifestUrl = "$addonUrl/manifest.json",
+            baseUrl = addonUrl,
+            name = "CS Bridge",
+            description = "Catalog + Meta",
+            version = "1.0.0",
+            logoUrl = null,
+            resourcesCsv = "catalog,meta",
+            typesCsv = "movie",
+            enabled = true,
+            catalogsJson = null
+          )
+        )
+      )
+      val repo = CineraRepository(
+        protocolClient = StremioProtocolClient(OkHttpClient()),
+        libraryDao = NoopLibraryDao,
+        historyDao = NoopHistoryDao,
+        addonDao = fakeAddonDao,
+        recentStreamDao = NoopRecentDao,
+        cinemetaBaseUrl = cinemetaUrl
+      )
+
+      val detail = repo.loadDetail(MediaType.MOVIE, cncId).getOrThrow()
+      assertEquals("Cold Cache Title", detail.title)
+      assertTrue(cinemetaRequests.isEmpty())
+    } finally {
+      cinemetaServer.shutdown()
+      addonServer.shutdown()
+    }
   }
 
   private class FakeAddonDao(initial: List<InstalledAddonEntity>) : AddonDao {

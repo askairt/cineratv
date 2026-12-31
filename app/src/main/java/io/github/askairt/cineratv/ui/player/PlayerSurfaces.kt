@@ -11,7 +11,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -79,6 +78,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -848,7 +849,6 @@ private fun SubtitleTimingButton(
       .testTag(tag)
       .height(30.dp)
       .clip(RoundedCornerShape(8.dp))
-      .focusable(interactionSource = interactionSource)
       .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
     shape = RoundedCornerShape(8.dp),
     color = when {
@@ -890,7 +890,6 @@ private fun SubtitleStyleChip(
       .testTag(tag)
       .height(30.dp)
       .clip(RoundedCornerShape(8.dp))
-      .focusable(interactionSource = interactionSource)
       .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
     shape = RoundedCornerShape(8.dp),
     color = when {
@@ -1181,7 +1180,8 @@ fun PlayerOverlay(
   onOpenExternalPlayer: (() -> Unit)? = null,
   decoderBadge: String? = null,
   decoderMode: DecoderMode = DecoderMode.AUTO,
-  onSelectDecoderMode: (DecoderMode) -> Unit = {}
+  onSelectDecoderMode: (DecoderMode) -> Unit = {},
+  playPauseFocusRequester: FocusRequester? = null
 ) {
   Box(
     modifier = Modifier
@@ -1208,19 +1208,13 @@ fun PlayerOverlay(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-      IconButton(
+      CircleTransportButton(
+        icon = Icons.AutoMirrored.Filled.ArrowBack,
+        description = "Back",
         onClick = onBack,
-        modifier = Modifier
-          .size(38.dp)
-          .testTag("player_back_button")
-      ) {
-        Icon(
-          imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-          contentDescription = "Back",
-          tint = MaterialTheme.colorScheme.onSurface,
-          modifier = Modifier.size(20.dp)
-        )
-      }
+        tag = "player_back_button",
+        size = 38.dp
+      )
       Column(modifier = Modifier.weight(1f)) {
         Text(
           text = title,
@@ -1246,17 +1240,33 @@ fun PlayerOverlay(
 
       if (!decoderBadge.isNullOrBlank()) {
         var decoderMenuOpen by remember { mutableStateOf(false) }
+        val badgeInteraction = remember { MutableInteractionSource() }
+        val badgeFocused by badgeInteraction.collectIsFocusedAsState()
         val isSw = decoderBadge.equals("SW", ignoreCase = true) || decoderMode == DecoderMode.SOFTWARE
         Box {
           Surface(
             modifier = Modifier
               .testTag("player_decoder_badge")
               .height(30.dp)
+              .scale(if (badgeFocused) 1.05f else 1f)
               .clip(RoundedCornerShape(8.dp))
-              .clickable { decoderMenuOpen = true },
+              .clickable(
+                interactionSource = badgeInteraction,
+                indication = null
+              ) { decoderMenuOpen = true },
             shape = RoundedCornerShape(8.dp),
-            color = if (isSw) ProjectorAmber.copy(alpha = 0.18f) else CinemaObsidian.copy(alpha = 0.55f),
-            border = BorderStroke(1.dp, if (isSw) ProjectorAmber else CinemaOutline.copy(alpha = 0.45f))
+            color = when {
+              badgeFocused -> CinemaSurfaceHigh
+              isSw -> ProjectorAmber.copy(alpha = 0.18f)
+              else -> CinemaObsidian.copy(alpha = 0.55f)
+            },
+            border = BorderStroke(
+              1.dp,
+              when {
+                badgeFocused || isSw -> ProjectorAmber
+                else -> CinemaOutline.copy(alpha = 0.45f)
+              }
+            )
           ) {
             Box(
               modifier = Modifier.padding(horizontal = 8.dp),
@@ -1265,7 +1275,7 @@ fun PlayerOverlay(
               Text(
                 text = decoderBadge,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (isSw) ProjectorAmber else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
+                color = if (badgeFocused || isSw) ProjectorAmber else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
               )
             }
           }
@@ -1388,7 +1398,12 @@ fun PlayerOverlay(
             onClick = onTogglePlay,
             tag = "player_play_pause_button",
             size = 46.dp,
-            primary = true
+            primary = true,
+            modifier = if (playPauseFocusRequester != null) {
+              Modifier.focusRequester(playPauseFocusRequester)
+            } else {
+              Modifier
+            }
           )
           if (isBuffering) {
             CircularProgressIndicator(
@@ -1561,6 +1576,7 @@ private fun CircleTransportButton(
   onClick: () -> Unit,
   tag: String,
   size: Dp,
+  modifier: Modifier = Modifier,
   primary: Boolean = false
 ) {
   val interactionSource = remember { MutableInteractionSource() }
@@ -1579,12 +1595,11 @@ private fun CircleTransportButton(
   }
 
   Surface(
-    modifier = Modifier
+    modifier = modifier
       .testTag(tag)
       .size(size)
       .scale(if (isFocused) 1.06f else 1f)
       .clip(CircleShape)
-      .focusable(interactionSource = interactionSource)
       .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
     shape = CircleShape,
     color = container,
@@ -1632,7 +1647,6 @@ fun RailChip(
       .testTag(tag)
       .height(if (dense) 30.dp else 36.dp)
       .clip(RoundedCornerShape(if (dense) 8.dp else 9.dp))
-      .focusable(interactionSource = interactionSource)
       .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
     shape = RoundedCornerShape(if (dense) 8.dp else 9.dp),
     color = container,

@@ -273,7 +273,6 @@ private fun XRayTabButton(
         .height(40.dp)
         .clip(shape)
         .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-        .focusable(interactionSource = interactionSource)
         .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
       shape = shape,
       color = if (selected) ProjectorAmber.copy(alpha = 0.16f) else CinemaObsidian.copy(alpha = 0.45f),
@@ -612,7 +611,6 @@ fun PlayerTriviaSnippetChip(
           )
         )
       )
-      .focusable(interactionSource = interactionSource)
       .clickable(
         interactionSource = interactionSource,
         indication = null,

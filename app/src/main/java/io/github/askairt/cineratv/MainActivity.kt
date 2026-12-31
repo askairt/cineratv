@@ -12,6 +12,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -23,6 +24,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.lifecycleScope
+import io.github.askairt.cineratv.data.diagnostics.IssueReportBuilder
+import io.github.askairt.cineratv.data.diagnostics.IssueReporter
 import io.github.askairt.cineratv.data.provider.BundledExtensions
 import io.github.askairt.cineratv.data.settings.ThemePrefs
 import io.github.askairt.cineratv.di.AppContainer
@@ -112,6 +115,31 @@ class MainActivity : ComponentActivity() {
       isFocusable = true
       addView(body)
     }
+    val reportButton = Button(this).apply {
+      text = "Report on GitHub"
+      setOnClickListener {
+        IssueReporter.copyToClipboard(this@MainActivity, log)
+        IssueReporter.saveLogFile(this@MainActivity, log)
+        val body = IssueReportBuilder.buildIssueBody(
+          description = "App crashed on previous launch.",
+          environment = IssueReporter.environmentSummary(),
+          crashLog = log,
+          recentLogs = null
+        )
+        val url = IssueReportBuilder.buildGitHubIssueUrl(
+          title = "Crash report (v${BuildConfig.VERSION_NAME})",
+          body = body
+        )
+        val opened = IssueReporter.openGitHubIssue(this@MainActivity, url)
+        if (!opened) {
+          Toast.makeText(
+            this@MainActivity,
+            "No browser app found. Crash log copied to clipboard.",
+            Toast.LENGTH_LONG
+          ).show()
+        }
+      }
+    }
     val button = Button(this).apply {
       text = "Close and try again"
       setOnClickListener {
@@ -119,9 +147,17 @@ class MainActivity : ComponentActivity() {
         recreate()
       }
     }
-    button.setOnKeyListener { _, keyCode, event ->
+    reportButton.setOnKeyListener { _, keyCode, event ->
       if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_UP) {
         scroll.requestFocus()
+        true
+      } else {
+        false
+      }
+    }
+    button.setOnKeyListener { _, keyCode, event ->
+      if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+        reportButton.requestFocus()
         true
       } else {
         false
@@ -133,6 +169,7 @@ class MainActivity : ComponentActivity() {
       setPadding(pad, pad, pad, pad)
       addView(title, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
       addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+      addView(reportButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
       addView(button, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
     setContentView(root)

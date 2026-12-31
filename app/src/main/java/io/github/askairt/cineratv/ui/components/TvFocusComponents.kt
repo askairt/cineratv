@@ -61,6 +61,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -157,7 +159,6 @@ fun TvFocusableSurface(
       modifier = Modifier
         .fillMaxWidth()
         .clip(shape)
-        .focusable(interactionSource = interactionSource)
         .then(clickModifier),
       shape = shape,
       color = bg
@@ -174,7 +175,8 @@ fun TvActionButton(
   modifier: Modifier = Modifier,
   icon: ImageVector? = null,
   primary: Boolean = true,
-  tag: String = "tv_action_button"
+  tag: String = "tv_action_button",
+  focusRequester: FocusRequester? = null
 ) {
   val interactionSource = remember { MutableInteractionSource() }
   val isFocused by interactionSource.collectIsFocusedAsState()
@@ -200,7 +202,7 @@ fun TvActionButton(
       modifier = Modifier
         .heightIn(min = if (compactUi) 40.dp else 46.dp)
         .clip(buttonShape)
-        .focusable(interactionSource = interactionSource)
+        .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
         .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
       shape = buttonShape,
       color = containerColor
@@ -268,7 +270,6 @@ fun CinemaChip(
       modifier = Modifier
         .heightIn(min = if (dense) 34.dp else if (compactUi) 36.dp else 44.dp)
         .clip(chipShape)
-        .focusable(interactionSource = interactionSource)
         .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
       shape = chipShape,
       color = bgColor,

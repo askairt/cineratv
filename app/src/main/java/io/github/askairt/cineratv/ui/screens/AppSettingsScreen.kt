@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
@@ -81,6 +82,8 @@ import io.github.askairt.cineratv.BuildConfig
 import io.github.askairt.cineratv.cast.CastUiState
 import io.github.askairt.cineratv.data.backup.BackupImportPreview
 import io.github.askairt.cineratv.data.backup.defaultBackupFileName
+import io.github.askairt.cineratv.data.diagnostics.IssueReportBuilder
+import io.github.askairt.cineratv.data.diagnostics.IssueReporter
 import io.github.askairt.cineratv.data.provider.LinkCache
 import io.github.askairt.cineratv.data.settings.HeroMode
 import io.github.askairt.cineratv.data.settings.HomePrefs
@@ -94,6 +97,7 @@ import io.github.askairt.cineratv.data.settings.ThemeMode
 import io.github.askairt.cineratv.data.settings.ThemePrefs
 import io.github.askairt.cineratv.data.settings.XRayDisplayMode
 import io.github.askairt.cineratv.ui.components.CinemaChip
+import io.github.askairt.cineratv.ui.components.IssueReportDialog
 import io.github.askairt.cineratv.ui.components.TvActionButton
 import io.github.askairt.cineratv.ui.components.editorialDoubleRing
 import io.github.askairt.cineratv.ui.components.formatBytes
@@ -311,7 +315,6 @@ private fun SettingsRailItem(
         .background(
           if (selected) ProjectorAmber.copy(alpha = 0.14f) else Color.Transparent
         )
-        .focusable(interactionSource = interactionSource)
         .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
         .padding(horizontal = 12.dp, vertical = 11.dp),
       verticalAlignment = Alignment.CenterVertically,
@@ -356,6 +359,9 @@ private fun SettingsContentPane(
   horizontalPadding: Dp,
   modifier: Modifier = Modifier
 ) {
+  val context = LocalContext.current
+  var showIssueReportDialog by remember { mutableStateOf(false) }
+
   Column(
     modifier = modifier
       .verticalScroll(rememberScrollState())
@@ -1052,6 +1058,9 @@ private fun SettingsContentPane(
               Text(
                 text = when {
                   uiState.isCheckingUpdate -> "Checking GitHub for the latest release…"
+                  info != null && uiState.updateAvailable && uiState.updateForced ->
+                    "Required update ${info.version} is available" +
+                      if (info.apkSizeBytes > 0L) " (${formatBytes(info.apkSizeBytes)})" else ""
                   info != null && uiState.updateAvailable ->
                     "New version ${info.version} is available" +
                       if (info.apkSizeBytes > 0L) " (${formatBytes(info.apkSizeBytes)})" else ""
@@ -1183,9 +1192,74 @@ private fun SettingsContentPane(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
           )
+          TvActionButton(
+            label = "Report Issue on GitHub",
+            icon = Icons.Filled.BugReport,
+            onClick = { showIssueReportDialog = true },
+            primary = false,
+            tag = "settings_report_issue"
+          )
         }
       }
     }
+  }
+
+  if (showIssueReportDialog) {
+    IssueReportDialog(
+      onDismiss = { showIssueReportDialog = false },
+      collectReport = { IssueReporter.collectReport(context) },
+      onOpenGitHub = { issueTitle, issueDesc, includeLogs, collected ->
+        val resolvedTitle = issueTitle.trim().ifBlank {
+          "Bug report (v${BuildConfig.VERSION_NAME})"
+        }
+        val env = collected?.environment ?: IssueReporter.environmentSummary()
+        val body = IssueReportBuilder.buildIssueBody(
+          description = issueDesc,
+          environment = env,
+          crashLog = collected?.crashLog,
+          recentLogs = collected?.recentLogs,
+          includeLogs = includeLogs
+        )
+        val url = IssueReportBuilder.buildGitHubIssueUrl(
+          title = resolvedTitle,
+          body = body
+        )
+        if (includeLogs && collected != null) {
+          IssueReporter.copyToClipboard(context, collected.fullText)
+          IssueReporter.saveLogFile(context, collected.fullText)
+        }
+        if (IssueReporter.openGitHubIssue(context, url)) {
+          if (includeLogs) {
+            "Opened GitHub issue page (full log also copied to clipboard)."
+          } else {
+            "Opened GitHub issue page."
+          }
+        } else {
+          if (includeLogs && collected != null) {
+            "No browser app found. Full log copied to clipboard & saved to app files/reports."
+          } else {
+            "No browser app found to open GitHub."
+          }
+        }
+      },
+      onCopyLog = { collected ->
+        if (IssueReporter.copyToClipboard(context, collected.fullText)) {
+          "Diagnostic log copied to clipboard."
+        } else {
+          "Could not copy diagnostic log to clipboard."
+        }
+      },
+      onShareLog = { collected ->
+        val saved = IssueReporter.saveLogFile(context, collected.fullText).getOrNull()
+        if (saved != null && IssueReporter.shareLogFile(context, saved)) {
+          "Opened share sheet for ${saved.name}."
+        } else if (saved != null) {
+          "Saved log to ${saved.absolutePath}."
+        } else {
+          "Could not save diagnostic log file."
+        }
+      }
+    )
   }
 }
 
@@ -1311,7 +1385,6 @@ private fun PaletteCard(
         .widthIn(min = 168.dp)
         .testTag(tag)
         .clip(shape)
-        .focusable(interactionSource = interactionSource)
         .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
       shape = shape,
       color = when {

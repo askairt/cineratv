@@ -700,7 +700,6 @@ private fun HeroProgressPill(
       .testTag(tag)
       .editorialDoubleRing(focused = isFocused, shape = pillShape, scaleOnFocus = 1.15f)
       .clip(pillShape)
-      .focusable(interactionSource = interactionSource)
       .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
       .padding(vertical = 6.dp)
       .width(width)

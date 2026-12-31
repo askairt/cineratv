@@ -232,6 +232,7 @@ dependencies {
   implementation(project(":cast-protocol"))
   // The CloudStream host-compatibility layer builds its HTTP client from NiceHttp.
   implementation(libs.nicehttp)
+  implementation(libs.gson)
   implementation(libs.jsoup)
   implementation(libs.kotlinx.datetime)
   implementation(libs.logging.interceptor)

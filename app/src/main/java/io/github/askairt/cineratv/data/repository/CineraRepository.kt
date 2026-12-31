@@ -88,6 +88,8 @@ class CineraRepository(
     )
   }
 
+  private val itemAddonBaseUrls = java.util.concurrent.ConcurrentHashMap<String, String>()
+
   val libraryItems: Flow<List<MediaItem>> = libraryDao.observeLibrary().map { list ->
     list.map {
       MediaItem(
@@ -329,6 +331,8 @@ class CineraRepository(
           if (items.isEmpty()) {
             null
           } else {
+            val cleanAddonBaseUrl = addon.baseUrl.trimEnd('/')
+            items.forEach { itemAddonBaseUrls[it.id] = cleanAddonBaseUrl }
             val shelfTitle = def.name.ifBlank { def.id }
             CatalogShelf(
               id = "addon_${addon.id}_${def.type}_${def.id}",
@@ -561,6 +565,8 @@ class CineraRepository(
       catalogId = def.id,
       skip = skip.takeIf { it > 0 }
     ).getOrThrow()
+    val cleanAddonBaseUrl = addon.baseUrl.trimEnd('/')
+    items.forEach { itemAddonBaseUrls[it.id] = cleanAddonBaseUrl }
     if (query.isBlank()) items else items.filter { DiscoverFilters.matchesQuery(it, query) }
   }
 
@@ -733,7 +739,56 @@ class CineraRepository(
 
   suspend fun loadDetail(type: MediaType, id: String): Result<MediaDetail> {
     OpenCinemaCatalog.getDetailById(id)?.let { return Result.success(it) }
-    return protocolClient.fetchMetaDetail(CINEMETA_BASE_URL, type, id)
+
+    val cinemetaTrimmed = cinemetaBaseUrl.trimEnd('/')
+    val originBaseUrl = itemAddonBaseUrls[id]
+      ?.takeIf { !it.contains("v3-cinemeta.strem.io", ignoreCase = true) && it != cinemetaTrimmed }
+    val metaAddonUrls = enabledMetaAddons(type).map { it.baseUrl.trimEnd('/') }
+
+    val candidates = if (id.startsWith("tt")) {
+      listOf(cinemetaTrimmed) + listOfNotNull(originBaseUrl) + metaAddonUrls
+    } else {
+      listOfNotNull(originBaseUrl) + metaAddonUrls + cinemetaTrimmed
+    }.distinct()
+
+    var firstAddonFailure: Result<MediaDetail>? = null
+    var lastFailure: Result<MediaDetail>? = null
+    for (baseUrl in candidates) {
+      val result = protocolClient.fetchMetaDetail(baseUrl, type, id)
+      if (result.isSuccess) return result
+      val isCinemeta = baseUrl.contains("v3-cinemeta.strem.io", ignoreCase = true) ||
+        baseUrl == cinemetaTrimmed
+      if (!isCinemeta && firstAddonFailure == null) {
+        firstAddonFailure = result
+      }
+      lastFailure = result
+    }
+    return firstAddonFailure
+      ?: lastFailure
+      ?: Result.failure(IllegalStateException("No metadata source available for $id"))
+  }
+
+  private suspend fun enabledMetaAddons(type: MediaType): List<InstalledAddonEntity> {
+    val cinemetaTrimmed = cinemetaBaseUrl.trimEnd('/')
+    return addonDao.getEnabledAddons()
+      .filter { addon ->
+        val cleanBase = addon.baseUrl.trimEnd('/')
+        val isCinemeta = cleanBase.contains("v3-cinemeta.strem.io", ignoreCase = true) ||
+          cleanBase == cinemetaTrimmed
+        if (isCinemeta) return@filter false
+        val resources = addon.resourcesCsv
+          .split(",")
+          .map { it.trim().lowercase() }
+          .filter { it.isNotBlank() }
+        resources.contains("meta")
+      }
+      .sortedBy { addon ->
+        val types = addon.typesCsv
+          .split(",")
+          .map { it.trim().lowercase() }
+          .filter { it.isNotBlank() }
+        if (types.isEmpty() || types.contains(type.apiValue)) 0 else 1
+      }
   }
 
   suspend fun queryAllStreams(
@@ -904,8 +959,8 @@ class CineraRepository(
    */
   private suspend fun enabledStreamAddons(type: MediaType): List<InstalledAddonEntity> =
     addonDao.getEnabledAddons().filter { addon ->
-      val resources = addon.resourcesCsv.split(",").map { it.trim().lowercase() }
-      val types = addon.typesCsv.split(",").map { it.trim().lowercase() }
+      val resources = addon.resourcesCsv.split(",").map { it.trim().lowercase() }.filter { it.isNotBlank() }
+      val types = addon.typesCsv.split(",").map { it.trim().lowercase() }.filter { it.isNotBlank() }
       val supportsStream = resources.isEmpty() || resources.contains("stream")
       val supportsType = types.isEmpty() || types.contains(type.apiValue)
       supportsStream && supportsType

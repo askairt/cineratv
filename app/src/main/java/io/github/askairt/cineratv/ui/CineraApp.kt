@@ -74,6 +74,7 @@ import io.github.askairt.cineratv.data.settings.KidsModePrefs
 import io.github.askairt.cineratv.data.settings.OnboardingPrefs
 import io.github.askairt.cineratv.model.MediaType
 import io.github.askairt.cineratv.model.PlaybackRequest
+import io.github.askairt.cineratv.ui.components.AppUpdateDialog
 import io.github.askairt.cineratv.ui.components.CineraDynamicLogoHeader
 import io.github.askairt.cineratv.ui.components.ImmersiveSystemBars
 import io.github.askairt.cineratv.ui.components.editorialDoubleRing
@@ -160,6 +161,7 @@ fun CineraApp(
   val playerViewModel: PlayerViewModel = viewModel(factory = factory)
   val castViewModel: CastViewModel = viewModel(factory = factory)
   val castState by castViewModel.uiState.collectAsStateWithLifecycle()
+  val addonsState by addonsViewModel.uiState.collectAsStateWithLifecycle()
   val kidsSettings by KidsModePrefs.settings.collectAsStateWithLifecycle()
   val kidsMode = kidsSettings.enabled
 
@@ -260,6 +262,11 @@ fun CineraApp(
   }
 
   val resolvedStart = startDestination
+  LaunchedEffect(resolvedStart) {
+    if (resolvedStart != null) {
+      addonsViewModel.checkForUpdatesIfNeeded()
+    }
+  }
   if (resolvedStart == null) {
     Box(
       modifier = Modifier
@@ -342,6 +349,28 @@ fun CineraApp(
           )
         }
       }
+    }
+
+    val pendingUpdate = addonsState.updateInfo
+    if (
+      addonsState.showUpdateDialog &&
+      pendingUpdate != null &&
+      (addonsState.updateForced || !isPlayerRoute)
+    ) {
+      AppUpdateDialog(
+        info = pendingUpdate,
+        currentVersion = addonsState.currentVersion,
+        isForced = addonsState.updateForced,
+        isDownloading = addonsState.isDownloadingUpdate,
+        bytesDone = addonsState.updateBytesDone,
+        bytesTotal = addonsState.updateBytesTotal,
+        readyToInstall = addonsState.updateReadyToInstall,
+        statusMessage = addonsState.updateMessage,
+        isError = addonsState.updateError,
+        onUpdateNow = addonsViewModel::downloadAndInstallUpdate,
+        onInstallNow = addonsViewModel::installDownloadedUpdate,
+        onLater = addonsViewModel::dismissUpdateDialog
+      )
     }
   }
 }
@@ -542,7 +571,6 @@ private fun CineraBottomBar(
             modifier = Modifier
               .fillMaxWidth()
               .clip(itemShape)
-              .focusable(interactionSource = interactionSource)
               .clickable(interactionSource = interactionSource, indication = null) {
                 onSelectRoute(dest.route)
               }
@@ -651,7 +679,6 @@ private fun TvCinemaNavRail(
                   else -> Color.Transparent
                 }
               )
-              .focusable(interactionSource = interactionSource)
               .clickable(interactionSource = interactionSource, indication = null) {
                 onSelectRoute(dest.route)
               }

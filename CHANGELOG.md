@@ -4,6 +4,36 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [261231-1735] - 2026-12-31
+
+### Fixed
+
+- **Fire TV remote Select & player controls (#4).** Removed duplicate nested
+  `.focusable()` modifiers before `.clickable()`/`.combinedClickable()` across TV
+  components so `DPAD_CENTER` / `ENTER` / `NUMPAD_ENTER` activate focused items,
+  focused `Play/Pause` when the player overlay appears, styled `player_back_button`
+  with a visible focus ring, and prevented accidental `Select` cancellation while
+  the initial buffering screen is active unless `Cancel` is explicitly focused.
+- **TAMILMV and Gson-based `.cs3` plugin loading (#3).** Bundled
+  `com.google.code.gson:gson` (`2.11.0`) and kept `com.google.gson.**` through R8
+  so third-party CloudStream extensions referencing Gson install and load cleanly.
+- **CloudStream / Stremio addon catalog metadata routing (#2).** Tracked each
+  catalog item's origin addon URL and enabled `meta`-capable addons so non-IMDb
+  IDs (such as `cnc:...`) resolve against their source/meta addons instead of
+  failing with a Cinemeta HTTP 404.
+
+### Added
+
+- **In-app update popup & forced update support.** Added `AppUpdateDialog` with
+  a scrollable changelog, `"Update Now"` / `"Later"` actions, 24-hour snooze for
+  optional updates, and forced-update directives (`force-update: true` /
+  `min-version: <ver>`) in GitHub release notes.
+- **In-app GitHub issue reporter with diagnostic logs.** Added `IssueReporter`
+  and `IssueReportDialog` under **Settings → About** (plus a `"Report on GitHub"`
+  button on the crash screen) to collect device/environment info, crash traces,
+  and redacted `logcat` output, copy/share `.txt` logs, and open prefilled
+  GitHub issues.
+
 ## [261229-0907] - 2026-12-29
 
 ### Added

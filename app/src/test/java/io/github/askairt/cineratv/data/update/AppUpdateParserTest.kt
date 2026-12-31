@@ -267,4 +267,77 @@ class AppUpdateParserTest {
       AppUpdateParser.parseRelease(json, supportedAbis = listOf("unknown-abi"))!!.apkUrl
     )
   }
+
+  @Test
+  fun `forced update and min-version directives are parsed and stripped from changelog`() {
+    val json = """
+      {
+        "tag_name": "v261230-1200",
+        "name": "Cinera TV v261230-1200",
+        "body": "<!-- force-update: true -->\n<!-- min-version: 261229-0907 -->\n### Fixed\n- Fire TV remote navigation\n- TAMILMV Gson crash",
+        "html_url": "https://github.com/askairt/cineratv/releases/tag/v261230-1200",
+        "assets": [
+          {
+            "name": "CineraTV-v261230-1200-release.apk",
+            "size": 500,
+            "browser_download_url": "https://example.test/CineraTV-v261230-1200-release.apk"
+          }
+        ]
+      }
+    """.trimIndent()
+
+    val info = AppUpdateParser.parseRelease(json)!!
+    assertTrue(info.forceUpdate)
+    assertEquals("261229-0907", info.minVersion)
+    assertEquals("### Fixed\n- Fire TV remote navigation\n- TAMILMV Gson crash", info.changelog)
+  }
+
+  @Test
+  fun `title or body tag enables forced update without min version`() {
+    val json = """
+      {
+        "tag_name": "v261230-1200",
+        "name": "Cinera TV v261230-1200 [FORCE UPDATE]",
+        "body": "### Fixed\n- Critical patch",
+        "assets": []
+      }
+    """.trimIndent()
+
+    val info = AppUpdateParser.parseRelease(json)!!
+    assertTrue(info.forceUpdate)
+    assertNull(info.minVersion)
+    assertEquals("### Fixed\n- Critical patch", info.changelog)
+  }
+
+  @Test
+  fun `isForced honors forceUpdate flag and minVersion threshold`() {
+    val flagForced = UpdateInfo(
+      version = "261230-1200",
+      tagName = "v261230-1200",
+      title = "Cinera TV",
+      changelog = "",
+      apkUrl = null,
+      apkSizeBytes = 0L,
+      htmlUrl = "",
+      forceUpdate = true
+    )
+    assertTrue(AppUpdateParser.isForced(flagForced, "261225-1012"))
+    assertFalse(AppUpdateParser.isForced(flagForced, "261230-1200"))
+    assertFalse(AppUpdateParser.isForced(flagForced, "261231-0001"))
+
+    val minVerForced = UpdateInfo(
+      version = "261230-1200",
+      tagName = "v261230-1200",
+      title = "Cinera TV",
+      changelog = "",
+      apkUrl = null,
+      apkSizeBytes = 0L,
+      htmlUrl = "",
+      forceUpdate = false,
+      minVersion = "261229-0907"
+    )
+    assertTrue(AppUpdateParser.isForced(minVerForced, "261225-1012"))
+    assertFalse(AppUpdateParser.isForced(minVerForced, "261229-0907"))
+    assertFalse(AppUpdateParser.isForced(minVerForced, "261230-0100"))
+  }
 }

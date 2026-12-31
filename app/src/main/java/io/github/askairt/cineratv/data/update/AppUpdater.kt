@@ -33,7 +33,9 @@ data class UpdateInfo(
   val changelog: String,
   val apkUrl: String?,
   val apkSizeBytes: Long,
-  val htmlUrl: String
+  val htmlUrl: String,
+  val forceUpdate: Boolean = false,
+  val minVersion: String? = null
 )
 
 /**
@@ -91,17 +93,49 @@ object AppUpdateParser {
       }
       .orEmpty()
     val apk = selectApk(assets, version, supportedAbis)
+    val title = root.string("name").trim().ifBlank { "Cinera TV $tagName" }
+    val rawBody = root.string("body")
+    val forceUpdate = FORCE_UPDATE_DIRECTIVE.containsMatchIn(rawBody) ||
+      FORCE_UPDATE_TAG.containsMatchIn(rawBody) ||
+      FORCE_UPDATE_TAG.containsMatchIn(title)
+    val minVersion = MIN_VERSION_DIRECTIVE.find(rawBody)
+      ?.groupValues
+      ?.getOrNull(1)
+      ?.let(::normalizeVersion)
+      ?.takeIf { it.isNotEmpty() }
 
     return UpdateInfo(
       version = version,
       tagName = tagName,
-      title = root.string("name").trim().ifBlank { "Cinera TV $tagName" },
-      changelog = root.string("body"),
+      title = title,
+      changelog = cleanChangelog(rawBody),
       apkUrl = apk?.url,
       apkSizeBytes = apk?.size ?: 0L,
-      htmlUrl = root.string("html_url")
+      htmlUrl = root.string("html_url"),
+      forceUpdate = forceUpdate,
+      minVersion = minVersion
     )
   }
+
+  private val FORCE_UPDATE_DIRECTIVE =
+    Regex("""(?i)(?:<!--\s*)?force[-_ ]?update\s*:\s*true(?:\s*-->)?""")
+  private val FORCE_UPDATE_TAG =
+    Regex("""(?i)\[(?:force[-_ ]?update|forced|required)\]""")
+  private val MIN_VERSION_DIRECTIVE =
+    Regex("""(?i)(?:<!--\s*)?min[-_ ]?version\s*:\s*v?([0-9][0-9A-Za-z._-]*)(?:\s*-->)?""")
+  private val HTML_DIRECTIVE_LINE =
+    Regex("""(?i)^\s*<!--[^>]*(?:force[-_ ]?update|min[-_ ]?version)[^>]*-->\s*$""")
+  private val BARE_DIRECTIVE_LINE =
+    Regex("""(?i)^\s*(?:force[-_ ]?update\s*:\s*(?:true|false)|min[-_ ]?version\s*:\s*v?[0-9][0-9A-Za-z._-]*)\s*$""")
+
+  private fun cleanChangelog(rawBody: String): String =
+    rawBody
+      .lines()
+      .filterNot { line ->
+        HTML_DIRECTIVE_LINE.matches(line) || BARE_DIRECTIVE_LINE.matches(line)
+      }
+      .joinToString("\n")
+      .trim()
 
   /**
    * Picks the phone APK: ABI split matching [supportedAbis] in preference order,
@@ -188,6 +222,18 @@ object AppUpdateParser {
       if (left != right) return left > right
     }
     return false
+  }
+
+  /**
+   * True when updating from [currentVersion] to [info] is mandatory: either the
+   * release explicitly requests a forced update or [currentVersion] is older
+   * than [UpdateInfo.minVersion]. Never forces if [info] is not newer.
+   */
+  fun isForced(info: UpdateInfo, currentVersion: String): Boolean {
+    if (!isNewer(info.version, currentVersion)) return false
+    if (info.forceUpdate) return true
+    val minVer = info.minVersion?.takeIf { it.isNotBlank() } ?: return false
+    return isNewer(minVer, currentVersion)
   }
 }
 

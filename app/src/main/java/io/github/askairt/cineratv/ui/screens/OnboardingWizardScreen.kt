@@ -310,7 +310,6 @@ private fun OnboardingTextAction(
       color = if (isFocused) AlabasterText else MaterialTheme.colorScheme.onSurfaceVariant,
       modifier = Modifier
         .clip(shape)
-        .focusable(interactionSource = interactionSource)
         .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
         .padding(horizontal = 12.dp, vertical = 8.dp)
     )
@@ -1070,7 +1069,6 @@ private fun OnboardingPaletteChip(
     Surface(
       modifier = Modifier
         .clip(shape)
-        .focusable(interactionSource = interactionSource)
         .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
       shape = shape,
       color = if (selected) {
