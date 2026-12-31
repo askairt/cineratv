@@ -196,9 +196,15 @@ object IssueReporter {
     val process = ProcessBuilder(command)
       .redirectErrorStream(true)
       .start()
-    val finished = process.waitFor(3, TimeUnit.SECONDS)
     val output = process.inputStream.bufferedReader().use { it.readText() }
-    if (!finished) process.destroyForcibly()
+    val finished = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      process.waitFor(3, TimeUnit.SECONDS).also { done ->
+        if (!done) process.destroyForcibly()
+      }
+    } else {
+      process.waitFor()
+      true
+    }
     if (finished && process.exitValue() == 0) output else null
   }.getOrNull()
 
