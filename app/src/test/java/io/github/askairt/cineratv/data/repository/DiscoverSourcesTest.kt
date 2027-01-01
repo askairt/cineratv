@@ -243,6 +243,47 @@ class DiscoverSourcesTest {
       assertEquals("No Asian Drama titles found", result.exceptionOrNull()?.message)
     }
 
+  @Test
+  fun `asian drama genre paginates across cinemeta skip batches`() = runBlocking {
+    val requestedPaths = mutableListOf<String>()
+    server.dispatcher = object : Dispatcher() {
+      override fun dispatch(request: RecordedRequest): MockResponse {
+        val path = request.path.orEmpty()
+        requestedPaths.add(path)
+        return when (path) {
+          "/catalog/series/imdbRating/genre=Drama.json",
+          "/catalog/series/imdbRating/genre=Drama&skip=50.json",
+          "/catalog/series/imdbRating/genre=Drama&skip=100.json",
+          "/catalog/series/imdbRating/genre=Drama&skip=150.json" -> MockResponse().setBody(
+            """{"metas":[{"id":"tt10919420","type":"series","name":"Squid Game","genres":["Drama"],"country":"South Korea"}]}"""
+          )
+          "/catalog/series/imdbRating/genre=Drama&skip=200.json" -> MockResponse().setBody(
+            """{"metas":[{"id":"tt1312222","type":"series","name":"My Mister","genres":["Drama"],"country":"South Korea"}]}"""
+          )
+          "/catalog/series/imdbRating/genre=Drama&skip=250.json",
+          "/catalog/series/imdbRating/genre=Drama&skip=300.json",
+          "/catalog/series/imdbRating/genre=Drama&skip=350.json" -> MockResponse().setBody(
+            """{"metas":[]}"""
+          )
+          else -> MockResponse().setBody("""{"metas":[]}""")
+        }
+      }
+    }
+    val baseUrl = server.url("").toString().trimEnd('/')
+    val repo = repository(emptyList(), cinemetaBaseUrl = baseUrl)
+
+    val page1 = repo.discoverCatalog(type = MediaType.SERIES, genre = "Asian Drama", providerPage = 1).getOrThrow()
+    assertEquals(listOf("Squid Game"), page1.map { it.title })
+
+    val page2 = repo.discoverCatalog(type = MediaType.SERIES, genre = "Asian Drama", providerPage = 2).getOrThrow()
+    assertEquals(listOf("My Mister"), page2.map { it.title })
+    assertTrue(requestedPaths.contains("/catalog/series/imdbRating/genre=Drama&skip=200.json"))
+    assertTrue(requestedPaths.contains("/catalog/series/imdbRating/genre=Drama&skip=350.json"))
+
+    val page3 = repo.discoverCatalog(type = MediaType.SERIES, genre = "Asian Drama", providerPage = 3).getOrThrow()
+    assertTrue(page3.isEmpty())
+  }
+
   private class FakeProvider(
     providerName: String
   ) : MainAPI() {

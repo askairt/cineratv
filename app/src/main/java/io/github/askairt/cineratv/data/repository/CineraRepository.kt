@@ -74,8 +74,9 @@ class CineraRepository(
     /** Guide links load on the detail page, so they get their own short window. */
     const val WATCH_LINK_WINDOW_MS = 12_000L
 
-    /** Cinemeta `skip` offsets scanned for the Discover Asian Drama chip (4 x 50 top-rated dramas). */
+    /** Cinemeta `skip` offsets scanned per Discover Asian Drama page batch (4 x 50 top-rated dramas). */
     val ASIAN_DRAMA_PAGE_SKIPS = listOf(0, 50, 100, 150)
+    const val ASIAN_DRAMA_BATCH_SPAN = 200
 
     /** (shelf id, display label, Cinemeta genre) for the optional Home rows. */
     val HOME_GENRE_SHELVES = listOf(
@@ -492,7 +493,7 @@ class CineraRepository(
       )
     }
     if (effectiveGenre == DiscoverFilters.ASIAN_DRAMA_GENRE) {
-      return asianDramaCatalog(type = type, query = cleanQuery)
+      return asianDramaCatalog(type = type, query = cleanQuery, page = providerPage)
     }
     if (effectiveGenre == "Kids") {
       return runCatching {
@@ -581,17 +582,20 @@ class CineraRepository(
    */
   private suspend fun asianDramaCatalog(
     type: MediaType,
-    query: String
+    query: String,
+    page: Int = 1
   ): Result<List<MediaItem>> = coroutineScope {
     runCatching {
-      val pages = ASIAN_DRAMA_PAGE_SKIPS.map { pageSkip ->
+      val normalizedPage = page.coerceAtLeast(1)
+      val baseSkip = (normalizedPage - 1) * ASIAN_DRAMA_BATCH_SPAN
+      val pages = ASIAN_DRAMA_PAGE_SKIPS.map { offset ->
         async {
           protocolClient.fetchCatalog(
             baseUrl = cinemetaBaseUrl,
             type = type,
             catalogId = "imdbRating",
             genre = "Drama",
-            skip = pageSkip
+            skip = baseSkip + offset
           )
         }
       }.awaitAll()
@@ -603,7 +607,7 @@ class CineraRepository(
         .distinctBy { it.id }
         .let { DiscoverFilters.filterAsianDrama(it) }
         .filter { query.isBlank() || DiscoverFilters.matchesQuery(it, query) }
-      if (curated.isEmpty() && query.isBlank()) {
+      if (curated.isEmpty() && normalizedPage == 1 && query.isBlank()) {
         error("No Asian Drama titles found")
       }
       curated

@@ -4,6 +4,16 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [270101-0735] - 2027-01-01
+
+### Fixed
+
+- **Discover Asian Drama pagination.** `asianDramaCatalog` now advances Cinemeta
+  `imdbRating`/`Drama` `skip` offsets in 200-item batches (`0..150`, `200..350`,
+  `400..550`, ...) across **Show more** pages instead of repeating page 1.
+- **API 23 Lint compatibility in IssueReporter.** Guarded
+  `Process.waitFor(timeout)` / `destroyForcibly()` behind API 26 checks.
+
 ## [261231-1735] - 2026-12-31
 
 ### Fixed
