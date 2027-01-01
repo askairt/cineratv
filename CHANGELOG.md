@@ -4,6 +4,24 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [270101-1124] - 2027-01-01
+
+### Added
+
+- **SmoothMotion Optical-Flow Interpolation (`flowsync`).** Ported real-time
+  optical-flow frame interpolation (`Off`, `Auto Hz`, `60 FPS`, `90 FPS`, `120 FPS`,
+  `2× Source`), motion profiles (`Adaptive`, `Cinema Film`, `Sports`, `Anime`),
+  compute backend selector (`Auto`, `GPU`, `CPU`), `Choreographer` VSync pacer,
+  and live FPS/compute telemetry into the video player (`Enhance` chip & drawer)
+  and **Settings > Player & Subtitles**.
+- **Fused GPU Video Enhance.** Single-pass OpenGL ES shader pipeline supporting
+  `CAS Sharp` and `Anime4K-lite` upscalers, 8-bit `Deband`, Cinema `Color Look`
+  presets (`Neutral`, `OLED Punch`, `Anime Vibrant`, `Warm 35mm`, `Night Eye-Care`),
+  ACES HDR-to-SDR tone-mapping, and dynamic `Ambilight` letterbox glow.
+- **Zero-overhead default.** SmoothMotion and GPU Video Enhance default to `Off`,
+  keeping standard `PlayerView` active unless enabled, with dual-surface live
+  switching and API 23+ guarded display/thermal hooks.
+
 ## [270101-0735] - 2027-01-01
 
 ### Fixed

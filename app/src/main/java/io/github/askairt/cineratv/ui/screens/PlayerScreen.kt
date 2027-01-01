@@ -118,6 +118,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
@@ -155,6 +156,7 @@ import io.github.askairt.cineratv.ui.components.findActivity
 import io.github.askairt.cineratv.ui.player.ExternalPlayerHelper
 import io.github.askairt.cineratv.ui.player.PlayerAudioOption
 import io.github.askairt.cineratv.ui.player.PlayerAudioPanel
+import io.github.askairt.cineratv.ui.player.PlayerEnhancePanel
 import io.github.askairt.cineratv.ui.player.PlayerEpisodeStreamPanel
 import io.github.askairt.cineratv.ui.player.PlayerEpisodesPanel
 import io.github.askairt.cineratv.ui.player.PlayerGestureSurface
@@ -165,6 +167,13 @@ import io.github.askairt.cineratv.ui.player.PlayerSubtitleOverlay
 import io.github.askairt.cineratv.ui.player.PlayerSubtitlePanel
 import io.github.askairt.cineratv.ui.player.SubtitleOffsetParserFactory
 import io.github.askairt.cineratv.ui.player.SubtitleStyle
+import io.github.askairt.cineratv.ui.player.smoothmotion.InterpolationTelemetry
+import io.github.askairt.cineratv.ui.player.smoothmotion.SmoothMotionSurface
+import io.github.askairt.cineratv.ui.player.smoothmotion.VideoColorMetadata
+import io.github.askairt.cineratv.ui.player.smoothmotion.VideoColorRange
+import io.github.askairt.cineratv.ui.player.smoothmotion.VideoColorSpace
+import io.github.askairt.cineratv.ui.player.smoothmotion.VideoColorTransfer
+import io.github.askairt.cineratv.ui.player.smoothmotion.VideoScaleMode
 import io.github.askairt.cineratv.ui.components.CinemaChip
 import io.github.askairt.cineratv.ui.components.StreamSourceMetadataRow
 import io.github.askairt.cineratv.ui.components.TvActionButton
@@ -211,7 +220,13 @@ fun PlayerScreen(
   var showSourcesDrawer by remember { mutableStateOf(false) }
   var showCastDialog by remember { mutableStateOf(false) }
   var showXRay by remember { mutableStateOf(false) }
+  var showEnhancePanel by remember { mutableStateOf(false) }
   var xrayInitialTab by remember { mutableStateOf(PlayerXRayTab.CAST) }
+  var videoWidth by remember { mutableIntStateOf(0) }
+  var videoHeight by remember { mutableIntStateOf(0) }
+  var sourceFrameRate by remember { mutableFloatStateOf(0f) }
+  var videoColorMetadata by remember { mutableStateOf(VideoColorMetadata.empty()) }
+  var motionTelemetry by remember { mutableStateOf(InterpolationTelemetry()) }
   var audioTracks by remember { mutableStateOf<List<PlayerAudioOption>>(emptyList()) }
   var isPlaying by remember { mutableStateOf(true) }
   var isBuffering by remember { mutableStateOf(true) }
@@ -256,6 +271,23 @@ fun PlayerScreen(
     SubtitleOffsetParserFactory(subtitleOffsetMs)
   }
   val playerSettings by PlayerPrefs.settings.collectAsStateWithLifecycle()
+  val svpConfig = playerSettings.svpConfig
+  val useGlSurface = svpConfig.requiresGlPipeline && !inPip && !exiting
+  val (displayRefreshRates, maxDisplayHz) = remember(context) {
+    val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      context.display
+    } else {
+      @Suppress("DEPRECATION")
+      activity?.windowManager?.defaultDisplay
+    }
+    val rates = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && display != null) {
+      display.supportedModes.map { it.refreshRate }.filter { it >= 24f }.distinct().sorted()
+    } else {
+      emptyList()
+    }
+    val maxHz = rates.maxOrNull() ?: display?.refreshRate?.takeIf { it >= 24f } ?: 60f
+    (if (rates.isEmpty()) listOf(maxHz) else rates) to maxHz
+  }
   var subtitleCues by remember { mutableStateOf<List<String>>(emptyList()) }
   val audioManager = remember(context) {
     context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -359,6 +391,7 @@ fun PlayerScreen(
     if (!exiting) {
       exiting = true
       runCatching { exoPlayer.pause() }
+      runCatching { exoPlayer.clearVideoSurface() }
       playerViewRef.value?.let { view ->
         runCatching { view.player = null }
         view.visibility = View.GONE
@@ -561,8 +594,19 @@ fun PlayerScreen(
         }
       }
 
+      override fun onVideoSizeChanged(videoSize: VideoSize) {
+        if (videoSize.width > 0 && videoSize.height > 0) {
+          videoWidth = videoSize.width
+          videoHeight = videoSize.height
+        }
+      }
+
       override fun onTracksChanged(tracks: Tracks) {
         audioTracks = extractAudioTracks(tracks)
+        extractSelectedVideoMetadata(tracks)?.let { (fps, meta) ->
+          if (fps > 1f) sourceFrameRate = fps
+          videoColorMetadata = meta
+        }
         val urlKey = loadedUrlKey
         val preferredSub = playerSettings.subtitleCode
         if (
@@ -899,7 +943,7 @@ fun PlayerScreen(
     (uiState.pendingEpisodeStreams.isNotEmpty() || uiState.pendingEpisodeDone)
 
   val anyModalOpen = showSubtitlePicker || showAudioPicker || showEpisodesDrawer ||
-    showSourcesDrawer || episodeStreamVisible || showCastDialog || showXRay
+    showSourcesDrawer || episodeStreamVisible || showCastDialog || showXRay || showEnhancePanel
 
   // Keep the PlayerView's fit mode in sync with the Screen chip.
   LaunchedEffect(screenMode) {
@@ -916,6 +960,7 @@ fun PlayerScreen(
       showEpisodesDrawer = false
       showSourcesDrawer = false
       showXRay = false
+      showEnhancePanel = false
       viewModel.clearPendingEpisodeStreams()
       viewModel.cancelWatchSources()
     }
@@ -925,6 +970,10 @@ fun PlayerScreen(
     when {
       showXRay -> {
         showXRay = false
+        bumpControls()
+      }
+      showEnhancePanel -> {
+        showEnhancePanel = false
         bumpControls()
       }
       episodeStreamVisible -> {
@@ -1044,28 +1093,69 @@ fun PlayerScreen(
       }
       .testTag("player_screen")
   ) {
-    // 1. Media3 Video Surface (renders video + external SRT/VTT subtitles)
-    AndroidView(
-      factory = { ctx ->
-        PlayerView(ctx).apply {
-          player = exoPlayer
-          useController = false
-          keepScreenOn = true
-          resizeMode = screenMode.resizeMode
-          // Captions are drawn by PlayerSubtitleOverlay in Compose; hiding the
-          // built-in SubtitleView stops it being zoomed/cropped in Fill mode.
-          subtitleView?.visibility = View.GONE
-          playerViewRef.value = this
-        }
-      },
-      update = { view ->
-        if (view.player !== exoPlayer) {
-          view.player = exoPlayer
-        }
-        view.resizeMode = screenMode.resizeMode
-      },
-      modifier = Modifier.fillMaxSize()
-    )
+    // 1. Video Surface: SmoothMotion + GPU Enhance GLSurfaceView when active, else PlayerView
+    if (useGlSurface) {
+      val glScaleMode = when (screenMode) {
+        PlayerScreenMode.FIT, PlayerScreenMode.ORIGINAL -> VideoScaleMode.FIT
+        PlayerScreenMode.FILL -> VideoScaleMode.CROP
+        PlayerScreenMode.STRETCH -> VideoScaleMode.STRETCH
+      }
+      SmoothMotionSurface(
+        config = svpConfig,
+        scaleMode = glScaleMode,
+        videoWidth = videoWidth,
+        videoHeight = videoHeight,
+        sourceFrameRate = sourceFrameRate,
+        hdrSource = videoColorMetadata.isHdr,
+        videoColorMetadata = videoColorMetadata,
+        isPlaying = isPlaying,
+        streamResetToken = loadedUrlKey,
+        displayRefreshRates = displayRefreshRates,
+        maxDisplayHz = maxDisplayHz,
+        onDecoderSurfaceReady = { surface ->
+          playerViewRef.value?.let { it.player = null }
+          playerViewRef.value = null
+          exoPlayer.setVideoSurface(surface)
+        },
+        onDecoderSurfaceReleased = { surface ->
+          if (surface != null) {
+            runCatching { exoPlayer.clearVideoSurface(surface) }
+          } else {
+            runCatching { exoPlayer.clearVideoSurface() }
+          }
+        },
+        onTelemetryUpdate = { motionTelemetry = it },
+        modifier = Modifier.fillMaxSize()
+      )
+    } else {
+      AndroidView(
+        factory = { ctx ->
+          PlayerView(ctx).apply {
+            player = exoPlayer
+            useController = false
+            keepScreenOn = true
+            resizeMode = screenMode.resizeMode
+            // Captions are drawn by PlayerSubtitleOverlay in Compose; hiding the
+            // built-in SubtitleView stops it being zoomed/cropped in Fill mode.
+            subtitleView?.visibility = View.GONE
+            playerViewRef.value = this
+          }
+        },
+        update = { view ->
+          if (view.player !== exoPlayer) {
+            view.player = exoPlayer
+          }
+          view.resizeMode = screenMode.resizeMode
+        },
+        onRelease = { view ->
+          runCatching { view.player = null }
+          if (playerViewRef.value === view) {
+            playerViewRef.value = null
+          }
+        },
+        modifier = Modifier.fillMaxSize()
+      )
+    }
 
     // 2. Logo-Fill Buffering Overlay (shown during initial torrent AND CloudStream / Direct HTTP buffering)
     if (showLogoBuffering) {
@@ -1307,6 +1397,11 @@ fun PlayerScreen(
               Toast.makeText(context, "Decoder: ${mode.label}", Toast.LENGTH_SHORT).show()
             }
           },
+          enhanceActive = svpConfig.requiresGlPipeline,
+          onOpenEnhance = {
+            showEnhancePanel = true
+            bumpControls()
+          },
           playPauseFocusRequester = playPauseFocusRequester
         )
       }
@@ -1451,6 +1546,24 @@ fun PlayerScreen(
         onRefresh = { viewModel.loadOnlineSubtitles() },
         onDismiss = {
           showSubtitlePicker = false
+          bumpControls()
+        }
+      )
+
+      PlayerEnhancePanel(
+        visible = showEnhancePanel && !inPip,
+        targetFpsMode = playerSettings.targetFpsMode,
+        svpProfile = playerSettings.svpProfile,
+        computeBackend = playerSettings.computeBackend,
+        enhance = playerSettings.videoEnhance,
+        telemetry = motionTelemetry,
+        pipelineActive = svpConfig.requiresGlPipeline,
+        onTargetFpsChange = PlayerPrefs::setSmoothMotionTargetFps,
+        onProfileChange = PlayerPrefs::setSmoothMotionProfile,
+        onBackendChange = PlayerPrefs::setSmoothMotionBackend,
+        onEnhanceChange = PlayerPrefs::setVideoEnhance,
+        onDismiss = {
+          showEnhancePanel = false
           bumpControls()
         }
       )
@@ -2059,4 +2172,41 @@ private fun matchesLanguageCode(
     if (aliases.any { alias -> alias.length >= 3 && label.contains(alias) }) return true
   }
   return false
+}
+
+@OptIn(androidx.media3.common.util.UnstableApi::class)
+private fun extractSelectedVideoMetadata(tracks: Tracks): Pair<Float, VideoColorMetadata>? {
+  for (group in tracks.groups) {
+    if (group.type != C.TRACK_TYPE_VIDEO || !group.isSelected) continue
+    for (i in 0 until group.length) {
+      if (!group.isTrackSelected(i)) continue
+      val format = group.getTrackFormat(i)
+      val ci = format.colorInfo
+      val transfer = when (ci?.colorTransfer) {
+        C.COLOR_TRANSFER_ST2084 -> VideoColorTransfer.PQ_HDR10
+        C.COLOR_TRANSFER_HLG -> VideoColorTransfer.HLG
+        else -> VideoColorTransfer.SDR
+      }
+      val space = when (ci?.colorSpace) {
+        C.COLOR_SPACE_BT2020 -> VideoColorSpace.BT2020
+        C.COLOR_SPACE_BT601 -> VideoColorSpace.BT601
+        else -> VideoColorSpace.BT709
+      }
+      val range = if (ci?.colorRange == C.COLOR_RANGE_FULL) {
+        VideoColorRange.FULL
+      } else {
+        VideoColorRange.LIMITED
+      }
+      val meta = VideoColorMetadata.fromCodecAndColor(
+        codecMime = format.sampleMimeType,
+        codecs = format.codecs,
+        bitDepth = ci?.lumaBitdepth?.takeIf { it > 0 },
+        colorTransfer = transfer,
+        colorSpace = space,
+        colorRange = range
+      ) ?: VideoColorMetadata.empty()
+      return format.frameRate to meta
+    }
+  }
+  return null
 }

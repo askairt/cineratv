@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -34,13 +35,16 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -74,6 +78,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import io.github.askairt.cineratv.data.settings.DecoderMode
+import io.github.askairt.cineratv.ui.player.smoothmotion.ColorLookPreset
+import io.github.askairt.cineratv.ui.player.smoothmotion.ComputeBackend
+import io.github.askairt.cineratv.ui.player.smoothmotion.InterpolationTelemetry
+import io.github.askairt.cineratv.ui.player.smoothmotion.SvpProfile
+import io.github.askairt.cineratv.ui.player.smoothmotion.TargetFpsMode
+import io.github.askairt.cineratv.ui.player.smoothmotion.UpscalerMode
+import io.github.askairt.cineratv.ui.player.smoothmotion.VideoEnhanceConfig
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -1181,6 +1192,8 @@ fun PlayerOverlay(
   decoderBadge: String? = null,
   decoderMode: DecoderMode = DecoderMode.AUTO,
   onSelectDecoderMode: (DecoderMode) -> Unit = {},
+  enhanceActive: Boolean = false,
+  onOpenEnhance: () -> Unit = {},
   playPauseFocusRequester: FocusRequester? = null
 ) {
   Box(
@@ -1520,6 +1533,14 @@ fun PlayerOverlay(
           active = playbackSpeed != 1.0f,
           dense = true
         )
+        RailChip(
+          label = "Enhance",
+          icon = Icons.Filled.AutoAwesome,
+          onClick = onOpenEnhance,
+          tag = "player_enhance_button",
+          active = enhanceActive,
+          dense = true
+        )
         if (isSeries) {
           RailChip(
             label = "Episodes",
@@ -1693,3 +1714,184 @@ data class PlayerAudioOption(
   val details: String,
   val isSelected: Boolean
 )
+
+/** Side drawer for live SmoothMotion optical flow & GPU Video Enhance tuning. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PlayerEnhancePanel(
+  visible: Boolean,
+  targetFpsMode: TargetFpsMode,
+  svpProfile: SvpProfile,
+  computeBackend: ComputeBackend,
+  enhance: VideoEnhanceConfig,
+  telemetry: InterpolationTelemetry,
+  pipelineActive: Boolean,
+  onTargetFpsChange: (TargetFpsMode) -> Unit,
+  onProfileChange: (SvpProfile) -> Unit,
+  onBackendChange: (ComputeBackend) -> Unit,
+  onEnhanceChange: (VideoEnhanceConfig) -> Unit,
+  onDismiss: () -> Unit
+) {
+  PlayerSidePanel(
+    visible = visible,
+    side = PlayerPanelSide.RIGHT,
+    onDismiss = onDismiss,
+    widthFraction = 0.44f,
+    maxWidth = 620.dp,
+    testTag = "player_enhance_panel"
+  ) {
+    PlayerPaneHeader(
+      eyebrow = "FlowSync Engine",
+      title = "SmoothMotion & Enhance",
+      subtitle = if (pipelineActive && telemetry.outputFps > 1f) {
+        "${telemetry.sourceFps.toInt()} -> ${telemetry.outputFps.toInt()} FPS • ${telemetry.activeBackendLabel}"
+      } else if (pipelineActive) {
+        "OpenGL ES pipeline active"
+      } else {
+        "Off (using native ExoPlayer surface)"
+      },
+      onDismiss = onDismiss,
+      tagPrefix = "player_enhance"
+    )
+
+    Column(
+      modifier = Modifier
+        .weight(1f)
+        .verticalScroll(rememberScrollState()),
+      verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+      Text(
+        text = "SmoothMotion FPS",
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurface
+      )
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        listOf(
+          TargetFpsMode.OFF,
+          TargetFpsMode.MATCH_DISPLAY,
+          TargetFpsMode.FPS_60,
+          TargetFpsMode.FPS_90,
+          TargetFpsMode.FPS_120,
+          TargetFpsMode.MULTIPLIER_2X
+        ).forEach { mode ->
+          SubtitleStyleChip(
+            label = mode.label,
+            selected = targetFpsMode == mode,
+            onClick = { onTargetFpsChange(mode) },
+            tag = "player_enhance_fps_${mode.name.lowercase()}"
+          )
+        }
+      }
+
+      if (targetFpsMode != TargetFpsMode.OFF) {
+        Text(
+          text = "Motion Profile",
+          style = MaterialTheme.typography.titleSmall,
+          color = MaterialTheme.colorScheme.onSurface
+        )
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          SvpProfile.entries.forEach { profile ->
+            SubtitleStyleChip(
+              label = profile.label,
+              selected = svpProfile == profile,
+              onClick = { onProfileChange(profile) },
+              tag = "player_enhance_profile_${profile.name.lowercase()}"
+            )
+          }
+        }
+
+        Text(
+          text = "Compute Backend",
+          style = MaterialTheme.typography.titleSmall,
+          color = MaterialTheme.colorScheme.onSurface
+        )
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          ComputeBackend.entries.forEach { backend ->
+            SubtitleStyleChip(
+              label = backend.label,
+              selected = computeBackend == backend,
+              onClick = { onBackendChange(backend) },
+              tag = "player_enhance_backend_${backend.name.lowercase()}"
+            )
+          }
+        }
+      }
+
+      Text(
+        text = "GPU Upscaler",
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurface
+      )
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        UpscalerMode.entries.forEach { mode ->
+          SubtitleStyleChip(
+            label = mode.label,
+            selected = enhance.upscalerMode == mode,
+            onClick = { onEnhanceChange(enhance.copy(upscalerMode = mode)) },
+            tag = "player_enhance_upscaler_${mode.name.lowercase()}"
+          )
+        }
+      }
+
+      Text(
+        text = "Color Look",
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurface
+      )
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        ColorLookPreset.entries.forEach { preset ->
+          SubtitleStyleChip(
+            label = preset.label,
+            selected = enhance.colorLook == preset,
+            onClick = { onEnhanceChange(enhance.copy(colorLook = preset)) },
+            tag = "player_enhance_look_${preset.name.lowercase()}"
+          )
+        }
+      }
+
+      Text(
+        text = "GPU Post-Processing",
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurface
+      )
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        SubtitleStyleChip(
+          label = if (enhance.debandEnabled) "8-bit Deband: On" else "8-bit Deband: Off",
+          selected = enhance.debandEnabled,
+          onClick = { onEnhanceChange(enhance.copy(debandEnabled = !enhance.debandEnabled)) },
+          tag = "player_enhance_deband"
+        )
+        SubtitleStyleChip(
+          label = if (enhance.hdrToneMapEnabled) "HDR Tone-Map: On" else "HDR Tone-Map: Off",
+          selected = enhance.hdrToneMapEnabled,
+          onClick = { onEnhanceChange(enhance.copy(hdrToneMapEnabled = !enhance.hdrToneMapEnabled)) },
+          tag = "player_enhance_hdr"
+        )
+        SubtitleStyleChip(
+          label = if (enhance.ambientGlowEnabled) "Ambilight: On" else "Ambilight: Off",
+          selected = enhance.ambientGlowEnabled,
+          onClick = { onEnhanceChange(enhance.copy(ambientGlowEnabled = !enhance.ambientGlowEnabled)) },
+          tag = "player_enhance_ambilight"
+        )
+      }
+    }
+  }
+}

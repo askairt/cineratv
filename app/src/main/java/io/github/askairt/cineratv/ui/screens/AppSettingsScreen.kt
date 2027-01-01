@@ -105,6 +105,11 @@ import io.github.askairt.cineratv.ui.player.SubtitleBackgroundOption
 import io.github.askairt.cineratv.ui.player.SubtitleColorOption
 import io.github.askairt.cineratv.ui.player.SubtitleSizeOption
 import io.github.askairt.cineratv.ui.player.SubtitleStyle
+import io.github.askairt.cineratv.ui.player.smoothmotion.ColorLookPreset
+import io.github.askairt.cineratv.ui.player.smoothmotion.ComputeBackend
+import io.github.askairt.cineratv.ui.player.smoothmotion.SvpProfile
+import io.github.askairt.cineratv.ui.player.smoothmotion.TargetFpsMode
+import io.github.askairt.cineratv.ui.player.smoothmotion.UpscalerMode
 import io.github.askairt.cineratv.ui.theme.AlabasterText
 import io.github.askairt.cineratv.ui.theme.CinemaObsidian
 import io.github.askairt.cineratv.ui.theme.CinemaOutline
@@ -783,6 +788,163 @@ private fun SettingsContentPane(
                 compact = true
               )
             }
+          }
+        }
+
+        val enhance = playerSettings.videoEnhance
+        SettingsCard(title = "SmoothMotion & GPU Video Enhance", tag = "settings_smooth_motion_card") {
+          Text(
+            text = "Real-time FlowSync optical flow interpolation and single-pass OpenGL ES " +
+              "video enhancements. Keep Off for zero GPU overhead on low-power TV sticks.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+
+          Text(
+            text = "SmoothMotion Target FPS",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            listOf(
+              TargetFpsMode.OFF,
+              TargetFpsMode.MATCH_DISPLAY,
+              TargetFpsMode.FPS_60,
+              TargetFpsMode.FPS_90,
+              TargetFpsMode.FPS_120,
+              TargetFpsMode.MULTIPLIER_2X
+            ).forEach { mode ->
+              CinemaChip(
+                label = mode.label,
+                selected = playerSettings.targetFpsMode == mode,
+                onClick = { PlayerPrefs.setSmoothMotionTargetFps(mode) },
+                tag = "settings_smooth_fps_${mode.name.lowercase()}",
+                compact = true
+              )
+            }
+          }
+
+          if (playerSettings.targetFpsMode != TargetFpsMode.OFF) {
+            Text(
+              text = "Motion Profile",
+              style = MaterialTheme.typography.titleMedium,
+              color = MaterialTheme.colorScheme.onSurface
+            )
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              SvpProfile.entries.forEach { profile ->
+                CinemaChip(
+                  label = profile.label,
+                  selected = playerSettings.svpProfile == profile,
+                  onClick = { PlayerPrefs.setSmoothMotionProfile(profile) },
+                  tag = "settings_smooth_profile_${profile.name.lowercase()}",
+                  compact = true
+                )
+              }
+            }
+
+            Text(
+              text = "Compute Backend",
+              style = MaterialTheme.typography.titleMedium,
+              color = MaterialTheme.colorScheme.onSurface
+            )
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              ComputeBackend.entries.forEach { backend ->
+                CinemaChip(
+                  label = backend.label,
+                  selected = playerSettings.computeBackend == backend,
+                  onClick = { PlayerPrefs.setSmoothMotionBackend(backend) },
+                  tag = "settings_smooth_backend_${backend.name.lowercase()}",
+                  compact = true
+                )
+              }
+            }
+          }
+
+          Text(
+            text = "GPU Upscaler",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            UpscalerMode.entries.forEach { mode ->
+              CinemaChip(
+                label = mode.label,
+                selected = enhance.upscalerMode == mode,
+                onClick = { PlayerPrefs.setVideoEnhance(enhance.copy(upscalerMode = mode)) },
+                tag = "settings_enhance_upscaler_${mode.name.lowercase()}",
+                compact = true
+              )
+            }
+          }
+
+          Text(
+            text = "Color Look",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            ColorLookPreset.entries.forEach { preset ->
+              CinemaChip(
+                label = preset.label,
+                selected = enhance.colorLook == preset,
+                onClick = { PlayerPrefs.setVideoEnhance(enhance.copy(colorLook = preset)) },
+                tag = "settings_enhance_look_${preset.name.lowercase()}",
+                compact = true
+              )
+            }
+          }
+
+          Text(
+            text = "GPU Post-Processing",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            CinemaChip(
+              label = if (enhance.debandEnabled) "8-bit Deband: On" else "8-bit Deband: Off",
+              selected = enhance.debandEnabled,
+              onClick = {
+                PlayerPrefs.setVideoEnhance(enhance.copy(debandEnabled = !enhance.debandEnabled))
+              },
+              tag = "settings_enhance_deband",
+              compact = true
+            )
+            CinemaChip(
+              label = if (enhance.hdrToneMapEnabled) "HDR Tone-Map: On" else "HDR Tone-Map: Off",
+              selected = enhance.hdrToneMapEnabled,
+              onClick = {
+                PlayerPrefs.setVideoEnhance(enhance.copy(hdrToneMapEnabled = !enhance.hdrToneMapEnabled))
+              },
+              tag = "settings_enhance_hdr",
+              compact = true
+            )
+            CinemaChip(
+              label = if (enhance.ambientGlowEnabled) "Ambilight: On" else "Ambilight: Off",
+              selected = enhance.ambientGlowEnabled,
+              onClick = {
+                PlayerPrefs.setVideoEnhance(enhance.copy(ambientGlowEnabled = !enhance.ambientGlowEnabled))
+              },
+              tag = "settings_enhance_ambilight",
+              compact = true
+            )
           }
         }
       }
