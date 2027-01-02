@@ -85,7 +85,8 @@ data class PlayerLanguageSettings(
   val smoothMotionTargetFps: String = TargetFpsMode.OFF.name,
   val smoothMotionProfile: String = SvpProfile.ADAPTIVE_2M.name,
   val smoothMotionBackend: String = ComputeBackend.AUTO_HYBRID.name,
-  val videoEnhanceEncoded: String = VideoEnhanceConfig().encode()
+  val videoEnhanceEncoded: String = VideoEnhanceConfig().encode(),
+  val showEnhanceHud: Boolean = false
 ) {
   val audioOption: AudioLanguageOption get() = AudioLanguageOption.fromName(audioLanguage)
   val subtitleOption: SubtitleLanguageOption get() = SubtitleLanguageOption.fromName(subtitleLanguage)
@@ -127,6 +128,7 @@ object PlayerPrefs {
   private const val KEY_SMOOTH_PROFILE = "smooth_motion_profile"
   private const val KEY_SMOOTH_BACKEND = "smooth_motion_backend"
   private const val KEY_VIDEO_ENHANCE = "video_enhance_config"
+  private const val KEY_SHOW_ENHANCE_HUD = "show_enhance_hud"
 
   const val SUBTITLE_OFF_CODE = "off"
 
@@ -149,7 +151,8 @@ object PlayerPrefs {
       smoothMotionProfile = SvpProfile.fromPersistedName(store.getString(KEY_SMOOTH_PROFILE, null)).name,
       smoothMotionBackend = ComputeBackend.fromName(store.getString(KEY_SMOOTH_BACKEND, null)).name,
       videoEnhanceEncoded = (VideoEnhanceConfig.decode(store.getString(KEY_VIDEO_ENHANCE, null))
-        ?: VideoEnhanceConfig()).encode()
+        ?: VideoEnhanceConfig()).encode(),
+      showEnhanceHud = store.getBoolean(KEY_SHOW_ENHANCE_HUD, false)
     )
   }
 
@@ -189,6 +192,29 @@ object PlayerPrefs {
     update { it.copy(videoEnhanceEncoded = config.sanitized().encode()) }
   }
 
+  fun setShowEnhanceHud(show: Boolean) {
+    update { it.copy(showEnhanceHud = show) }
+  }
+
+  fun applyEnhancePreset(preset: io.github.askairt.cineratv.ui.player.smoothmotion.EnhancePreset) {
+    update { current ->
+      val nextEnhance = if (preset == io.github.askairt.cineratv.ui.player.smoothmotion.EnhancePreset.OFF) {
+        VideoEnhanceConfig()
+      } else {
+        current.videoEnhance.copy(
+          upscalerMode = preset.upscalerMode,
+          colorLook = preset.colorLook,
+          debandEnabled = preset.debandEnabled
+        ).sanitized()
+      }
+      current.copy(
+        smoothMotionTargetFps = preset.targetFpsMode.name,
+        smoothMotionProfile = preset.profile.name,
+        videoEnhanceEncoded = nextEnhance.encode()
+      )
+    }
+  }
+
   private fun update(transform: (PlayerLanguageSettings) -> PlayerLanguageSettings) {
     val next = transform(_settings.value)
     _settings.value = next
@@ -202,6 +228,7 @@ object PlayerPrefs {
       ?.putString(KEY_SMOOTH_PROFILE, next.smoothMotionProfile)
       ?.putString(KEY_SMOOTH_BACKEND, next.smoothMotionBackend)
       ?.putString(KEY_VIDEO_ENHANCE, next.videoEnhanceEncoded)
+      ?.putBoolean(KEY_SHOW_ENHANCE_HUD, next.showEnhanceHud)
       ?.apply()
   }
 

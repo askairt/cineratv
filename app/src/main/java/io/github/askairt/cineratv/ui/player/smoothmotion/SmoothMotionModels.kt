@@ -353,6 +353,86 @@ data class SvpConfig(
     get() = targetFpsMode != TargetFpsMode.OFF ||
       !videoEnhance.isNeutral ||
       !pictureTuning.isNeutral
+
+  /**
+   * Returns true when optical-flow interpolation should run for [sourceFps].
+   * High-FPS sources (>= 50 FPS) automatically bypass interpolation to save GPU/battery
+   * while still allowing GPU Video Enhance shaders to run on native frames.
+   */
+  fun shouldInterpolate(
+    sourceFps: Float,
+    displayHz: Float,
+    allowsInterpolation: Boolean = true
+  ): Boolean {
+    if (targetFpsMode == TargetFpsMode.OFF || !allowsInterpolation) return false
+    if (sourceFps >= HIGH_FPS_BYPASS_THRESHOLD) return false
+    val targetFps = targetFpsMode.resolveTargetFps(sourceFps, displayHz)
+    return targetFps > sourceFps * 1.05f
+  }
+
+  companion object {
+    const val HIGH_FPS_BYPASS_THRESHOLD = 50f
+  }
+}
+
+enum class EnhancePreset(
+  val label: String,
+  val targetFpsMode: TargetFpsMode,
+  val profile: SvpProfile,
+  val upscalerMode: UpscalerMode,
+  val colorLook: ColorLookPreset,
+  val debandEnabled: Boolean
+) {
+  OFF(
+    label = "Off",
+    targetFpsMode = TargetFpsMode.OFF,
+    profile = SvpProfile.ADAPTIVE_2M,
+    upscalerMode = UpscalerMode.OFF,
+    colorLook = ColorLookPreset.NONE,
+    debandEnabled = false
+  ),
+  CINEMA(
+    label = "Cinema",
+    targetFpsMode = TargetFpsMode.FPS_60,
+    profile = SvpProfile.CINEMA_FILM,
+    upscalerMode = UpscalerMode.CAS_SHARP,
+    colorLook = ColorLookPreset.NONE,
+    debandEnabled = false
+  ),
+  ANIME(
+    label = "Anime",
+    targetFpsMode = TargetFpsMode.FPS_60,
+    profile = SvpProfile.ANIME,
+    upscalerMode = UpscalerMode.ANIME4K_LITE,
+    colorLook = ColorLookPreset.ANIME_VIBRANT,
+    debandEnabled = true
+  ),
+  SPORTS(
+    label = "Sports",
+    targetFpsMode = TargetFpsMode.FPS_60,
+    profile = SvpProfile.SMOOTH_SPORTS,
+    upscalerMode = UpscalerMode.CAS_SHARP,
+    colorLook = ColorLookPreset.NONE,
+    debandEnabled = false
+  );
+
+  companion object {
+    fun matching(
+      targetFpsMode: TargetFpsMode,
+      profile: SvpProfile,
+      enhance: VideoEnhanceConfig
+    ): EnhancePreset? {
+      if (targetFpsMode == TargetFpsMode.OFF && enhance.isNeutral) return OFF
+      return entries.firstOrNull { preset ->
+        preset != OFF &&
+          preset.targetFpsMode == targetFpsMode &&
+          preset.profile == profile &&
+          preset.upscalerMode == enhance.upscalerMode &&
+          preset.colorLook == enhance.colorLook &&
+          preset.debandEnabled == enhance.debandEnabled
+      }
+    }
+  }
 }
 
 data class GpuCapabilities(

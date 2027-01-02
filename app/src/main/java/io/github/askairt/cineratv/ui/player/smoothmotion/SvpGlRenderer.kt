@@ -603,11 +603,10 @@ class SvpGlRenderer(
         // 3. Compute sub-frame interpolation phase alpha in [0, 1]
         val sourceFps = currentSourceFps()
         val targetFps = cfg.targetFpsMode.resolveTargetFps(sourceFps, maxDisplayHz)
-        // SEVERE thermal pressure drops to native passthrough until the device recovers.
-        val interpolationEnabled = cfg.targetFpsMode != TargetFpsMode.OFF &&
-            thermalTier.allowsInterpolation &&
-            decodedFrameCount >= 2 &&
-            targetFps > sourceFps * 1.05f
+        // SEVERE thermal pressure or high-FPS (>= 50 FPS) sources drop to native passthrough
+        // while keeping any active GPU Video Enhance shaders running on native frames.
+        val interpolationEnabled = decodedFrameCount >= 2 &&
+            cfg.shouldInterpolate(sourceFps, maxDisplayHz, thermalTier.allowsInterpolation)
 
         val elapsedSinceFrameNs = if (lastDecodedWallNs > 0L) (drawStartNs - lastDecodedWallNs) else 0L
         val rawAlpha = if (!isPlaybackPlaying || decodedFrameCount < 2) {

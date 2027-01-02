@@ -4,6 +4,26 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [270102-0439] - 2027-01-02
+
+### Added
+
+- **One-click SmoothMotion & Enhance presets.** Added **Quick Presets** (`Off`,
+  `Cinema`, `Anime`, `Sports`) to the in-player **Enhance** drawer with atomic
+  persistence and active-preset highlighting.
+- **Optional compact telemetry HUD pill.** Added a **Stats HUD: On/Off** toggle
+  in the **Enhance** drawer and a corner `SmoothMotionHudPill` overlay showing
+  live FPS and backend status (or high-FPS bypass).
+- **High-FPS auto-bypass (>= 50 FPS).** Automatically skips optical-flow
+  interpolation on ≥ 50 FPS streams to save GPU/battery while keeping active GPU
+  Video Enhance shaders running on native frames.
+
+### Improved
+
+- **Pause-aware `keepScreenOn`.** Tied `keepScreenOn` on both `PlayerView` and
+  `SmoothMotionSurface` to `isPlaying || isBuffering` so displays can sleep
+  normally when paused to prevent OLED burn-in.
+
 ## [270102-0327] - 2027-01-02
 
 ### Fixed

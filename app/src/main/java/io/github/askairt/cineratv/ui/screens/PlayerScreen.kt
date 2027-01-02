@@ -1094,6 +1094,7 @@ fun PlayerScreen(
       .testTag("player_screen")
   ) {
     // 1. Video Surface: SmoothMotion + GPU Enhance GLSurfaceView when active, else PlayerView
+    val keepScreenAwake = isPlaying || isBuffering
     if (useGlSurface) {
       val glScaleMode = when (screenMode) {
         PlayerScreenMode.FIT, PlayerScreenMode.ORIGINAL -> VideoScaleMode.FIT
@@ -1109,6 +1110,7 @@ fun PlayerScreen(
         hdrSource = videoColorMetadata.isHdr,
         videoColorMetadata = videoColorMetadata,
         isPlaying = isPlaying,
+        keepScreenAwake = keepScreenAwake,
         streamResetToken = loadedUrlKey,
         displayRefreshRates = displayRefreshRates,
         maxDisplayHz = maxDisplayHz,
@@ -1133,7 +1135,7 @@ fun PlayerScreen(
           PlayerView(ctx).apply {
             player = exoPlayer
             useController = false
-            keepScreenOn = true
+            keepScreenOn = keepScreenAwake
             resizeMode = screenMode.resizeMode
             // Captions are drawn by PlayerSubtitleOverlay in Compose; hiding the
             // built-in SubtitleView stops it being zoomed/cropped in Fill mode.
@@ -1145,6 +1147,7 @@ fun PlayerScreen(
           if (view.player !== exoPlayer) {
             view.player = exoPlayer
           }
+          view.keepScreenOn = keepScreenAwake
           view.resizeMode = screenMode.resizeMode
         },
         onRelease = { view ->
@@ -1556,17 +1559,44 @@ fun PlayerScreen(
         svpProfile = playerSettings.svpProfile,
         computeBackend = playerSettings.computeBackend,
         enhance = playerSettings.videoEnhance,
+        showEnhanceHud = playerSettings.showEnhanceHud,
         telemetry = motionTelemetry,
         pipelineActive = svpConfig.requiresGlPipeline,
+        onApplyPreset = PlayerPrefs::applyEnhancePreset,
         onTargetFpsChange = PlayerPrefs::setSmoothMotionTargetFps,
         onProfileChange = PlayerPrefs::setSmoothMotionProfile,
         onBackendChange = PlayerPrefs::setSmoothMotionBackend,
         onEnhanceChange = PlayerPrefs::setVideoEnhance,
+        onShowEnhanceHudChange = PlayerPrefs::setShowEnhanceHud,
         onDismiss = {
           showEnhancePanel = false
           bumpControls()
         }
       )
+
+      if (playerSettings.showEnhanceHud &&
+        svpConfig.requiresGlPipeline &&
+        !inPip &&
+        !isBuffering &&
+        !showControls &&
+        !anyModalOpen
+      ) {
+        val effectiveSourceFps = if (motionTelemetry.sourceFps > 1f) {
+          motionTelemetry.sourceFps
+        } else {
+          sourceFrameRate
+        }
+        val bypassedHighFps =
+          playerSettings.targetFpsMode != io.github.askairt.cineratv.ui.player.smoothmotion.TargetFpsMode.OFF &&
+            effectiveSourceFps >= io.github.askairt.cineratv.ui.player.smoothmotion.SvpConfig.HIGH_FPS_BYPASS_THRESHOLD
+        io.github.askairt.cineratv.ui.player.SmoothMotionHudPill(
+          telemetry = motionTelemetry,
+          bypassedHighFps = bypassedHighFps,
+          modifier = Modifier
+            .align(Alignment.TopEnd)
+            .padding(top = 14.dp, end = 16.dp)
+        )
+      }
 
       PlayerEpisodeStreamPanel(
         visible = episodeStreamVisible && !inPip,

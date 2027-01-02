@@ -48,6 +48,7 @@ fun SmoothMotionSurface(
   videoColorMetadata: VideoColorMetadata = VideoColorMetadata.empty(),
   hdrPassthroughActive: Boolean = false,
   isPlaying: Boolean,
+  keepScreenAwake: Boolean = isPlaying,
   streamResetToken: Any? = null,
   displayRefreshRates: List<Float> = listOf(60f),
   maxDisplayHz: Float = 60f,
@@ -165,7 +166,7 @@ fun SmoothMotionSurface(
       setEGLContextClientVersion(if (reqGlEs >= 0x30000) 3 else 2)
       setEGLConfigChooser(SafeHdrEglConfigChooser(prefer10Bit = hdrPassthroughActive))
       preserveEGLContextOnPause = true
-      keepScreenOn = true
+      keepScreenOn = keepScreenAwake
       setRenderer(renderer)
       renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
     }.also { glViewRef.set(it) }
@@ -203,6 +204,10 @@ fun SmoothMotionSurface(
     renderer.updatePlayingState(isPlaying)
     pacerWakeRef.get().invoke()
     glSurfaceView.requestRender()
+  }
+
+  LaunchedEffect(keepScreenAwake) {
+    glSurfaceView.keepScreenOn = keepScreenAwake
   }
 
   LaunchedEffect(thermalTier) {
@@ -262,7 +267,9 @@ fun SmoothMotionSurface(
             parked = true
             return
           }
-        } else if (cfg.targetFpsMode == TargetFpsMode.OFF) {
+        } else if (cfg.targetFpsMode == TargetFpsMode.OFF ||
+          renderer.currentSourceFps() >= SvpConfig.HIGH_FPS_BYPASS_THRESHOLD
+        ) {
           nextRenderDeadlineNs = 0L
           if (renderer.hasPendingDecodedFrame()) {
             glSurfaceView.requestRender()

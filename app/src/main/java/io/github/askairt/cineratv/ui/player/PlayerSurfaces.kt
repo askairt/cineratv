@@ -1724,14 +1724,22 @@ fun PlayerEnhancePanel(
   svpProfile: SvpProfile,
   computeBackend: ComputeBackend,
   enhance: VideoEnhanceConfig,
+  showEnhanceHud: Boolean,
   telemetry: InterpolationTelemetry,
   pipelineActive: Boolean,
+  onApplyPreset: (io.github.askairt.cineratv.ui.player.smoothmotion.EnhancePreset) -> Unit,
   onTargetFpsChange: (TargetFpsMode) -> Unit,
   onProfileChange: (SvpProfile) -> Unit,
   onBackendChange: (ComputeBackend) -> Unit,
   onEnhanceChange: (VideoEnhanceConfig) -> Unit,
+  onShowEnhanceHudChange: (Boolean) -> Unit,
   onDismiss: () -> Unit
 ) {
+  val activePreset = io.github.askairt.cineratv.ui.player.smoothmotion.EnhancePreset.matching(
+    targetFpsMode = targetFpsMode,
+    profile = svpProfile,
+    enhance = enhance
+  )
   PlayerSidePanel(
     visible = visible,
     side = PlayerPanelSide.RIGHT,
@@ -1760,6 +1768,25 @@ fun PlayerEnhancePanel(
         .verticalScroll(rememberScrollState()),
       verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+      Text(
+        text = "Quick Presets",
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurface
+      )
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        io.github.askairt.cineratv.ui.player.smoothmotion.EnhancePreset.entries.forEach { preset ->
+          SubtitleStyleChip(
+            label = preset.label,
+            selected = activePreset == preset,
+            onClick = { onApplyPreset(preset) },
+            tag = "player_enhance_preset_${preset.name.lowercase()}"
+          )
+        }
+      }
+
       Text(
         text = "SmoothMotion FPS",
         style = MaterialTheme.typography.titleSmall,
@@ -1891,7 +1918,43 @@ fun PlayerEnhancePanel(
           onClick = { onEnhanceChange(enhance.copy(ambientGlowEnabled = !enhance.ambientGlowEnabled)) },
           tag = "player_enhance_ambilight"
         )
+        SubtitleStyleChip(
+          label = if (showEnhanceHud) "Stats HUD: On" else "Stats HUD: Off",
+          selected = showEnhanceHud,
+          onClick = { onShowEnhanceHudChange(!showEnhanceHud) },
+          tag = "player_enhance_hud"
+        )
       }
     }
+  }
+}
+
+/** Compact corner HUD pill showing live SmoothMotion FPS & backend status. */
+@Composable
+fun SmoothMotionHudPill(
+  telemetry: InterpolationTelemetry,
+  bypassedHighFps: Boolean,
+  modifier: Modifier = Modifier
+) {
+  val text = when {
+    bypassedHighFps && telemetry.sourceFps > 1f ->
+      "${telemetry.sourceFps.toInt()} FPS • Bypass"
+    telemetry.outputFps > 1f ->
+      "${telemetry.sourceFps.toInt()} → ${telemetry.outputFps.toInt()} FPS • ${telemetry.activeBackendLabel}"
+    else -> "SmoothMotion • Active"
+  }
+  val accent = if (bypassedHighFps) MaterialTheme.colorScheme.onSurfaceVariant else ProjectorAmber
+  Surface(
+    modifier = modifier.testTag("player_enhance_hud_pill"),
+    shape = RoundedCornerShape(8.dp),
+    color = CinemaObsidian.copy(alpha = 0.65f),
+    border = BorderStroke(1.dp, accent.copy(alpha = 0.5f))
+  ) {
+    Text(
+      text = text,
+      style = MaterialTheme.typography.labelSmall,
+      color = accent,
+      modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+    )
   }
 }

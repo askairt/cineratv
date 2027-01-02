@@ -101,4 +101,39 @@ class SmoothMotionEngineTest {
       FlowWorkGate.decide(sourceFps = 24f, thermalTier = ThermalThrottleTier.NONE, meanLumaDiff = 0.002f)
     )
   }
+
+  @Test
+  fun `high-fps sources auto-bypass interpolation while presets match expected configurations`() {
+    val cfg60 = SvpConfig(targetFpsMode = TargetFpsMode.FPS_60)
+    assertTrue(cfg60.shouldInterpolate(sourceFps = 24f, displayHz = 60f))
+    assertTrue(cfg60.shouldInterpolate(sourceFps = 30f, displayHz = 60f))
+    assertFalse(cfg60.shouldInterpolate(sourceFps = 50f, displayHz = 120f))
+    assertFalse(cfg60.shouldInterpolate(sourceFps = 60f, displayHz = 120f))
+    assertFalse(cfg60.shouldInterpolate(sourceFps = 24f, displayHz = 60f, allowsInterpolation = false))
+
+    assertEquals(
+      EnhancePreset.OFF,
+      EnhancePreset.matching(TargetFpsMode.OFF, SvpProfile.ADAPTIVE_2M, VideoEnhanceConfig())
+    )
+    assertEquals(
+      EnhancePreset.ANIME,
+      EnhancePreset.matching(
+        TargetFpsMode.FPS_60,
+        SvpProfile.ANIME,
+        VideoEnhanceConfig(
+          upscalerMode = UpscalerMode.ANIME4K_LITE,
+          colorLook = ColorLookPreset.ANIME_VIBRANT,
+          debandEnabled = true
+        )
+      )
+    )
+    assertEquals(
+      EnhancePreset.CINEMA,
+      EnhancePreset.matching(
+        TargetFpsMode.FPS_60,
+        SvpProfile.CINEMA_FILM,
+        VideoEnhanceConfig(upscalerMode = UpscalerMode.CAS_SHARP)
+      )
+    )
+  }
 }
