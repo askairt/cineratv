@@ -4,6 +4,15 @@ All notable changes to Cinera TV are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [270102-0327] - 2027-01-02
+
+### Fixed
+
+- **Screen dimming / sleep during SmoothMotion playback.** Set
+  `keepScreenOn = true` on `SmoothMotionSurface` (`CineraGLSurfaceView`),
+  matching `PlayerView`, so Android does not dim or sleep the display while
+  SmoothMotion or GPU Video Enhance is active.
+
 ## [270101-1124] - 2027-01-01
 
 ### Added

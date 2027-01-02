@@ -165,6 +165,7 @@ fun SmoothMotionSurface(
       setEGLContextClientVersion(if (reqGlEs >= 0x30000) 3 else 2)
       setEGLConfigChooser(SafeHdrEglConfigChooser(prefer10Bit = hdrPassthroughActive))
       preserveEGLContextOnPause = true
+      keepScreenOn = true
       setRenderer(renderer)
       renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
     }.also { glViewRef.set(it) }
